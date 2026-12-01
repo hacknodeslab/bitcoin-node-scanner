@@ -2,9 +2,9 @@
 # On-host deploy for bitcoin-node-scanner: pull, install, migrate, build the
 # Next.js dashboard, activate it, restart both systemd units, smoke-test.
 #
-# This is the only deploy path: production is the LXC on frodo (the HackNodes
-# Proxmox on the lab LAN), which GitHub Actions cannot reach, so the frontend
-# is built on the host itself instead of in a CI runner.
+# CI deploys reach this script through Cloudflare Access (see
+# .github/workflows/deploy.yml and docs/deploy-frodo.md); it can also be run
+# by hand on the host. The frontend is built on the host itself, not in CI.
 #
 # Usage (as the deploy user, after scripts/bootstrap-host.sh):
 #   bash scripts/deploy.sh                 # full deploy of origin/main
@@ -14,6 +14,8 @@
 #   BRANCH=feature/x bash scripts/deploy.sh
 #
 # Env overrides: REPO_DIR, FRONTEND_RUNTIME_DIR, BRANCH, NEXT_PUBLIC_API_BASE_URL.
+# EXPECTED_SHA (set by scripts/ci-deploy-command.sh) is only logged about:
+# when HEAD moved past it, the newer commit deploys itself.
 
 set -euo pipefail
 
@@ -38,7 +40,7 @@ step() { printf '\n→ %s\n' "$*"; }
 die()  { echo "✗ $*" >&2; exit 1; }
 
 cd "$REPO_DIR"
-[[ -f .env ]] || die ".env missing in $REPO_DIR — copy env.example and set WEB_API_KEY at least"
+[[ -f .env ]] || die ".env missing in $REPO_DIR — copy .env.example and set WEB_API_KEY at least"
 
 # Export .env so alembic (DATABASE_URL) and the frontend build (WEB_API_KEY)
 # see the same values the systemd unit loads via EnvironmentFile=.
@@ -50,11 +52,18 @@ set +a
 
 if (( DO_PULL )); then
     step "git: updating $BRANCH"
+    if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
+        git status --porcelain --untracked-files=no >&2
+        die "uncommitted changes to tracked files in $REPO_DIR — refusing to pull over them (commit or clean them on the host, or use --no-pull to deploy the tree as-is)"
+    fi
     git fetch --quiet origin "$BRANCH"
     git checkout --quiet "$BRANCH"
     git pull --ff-only --quiet origin "$BRANCH"
 fi
 echo "Deploying $(git rev-parse --short HEAD) ($(git log -1 --format=%s | cut -c1-70))"
+if [[ -n "${EXPECTED_SHA:-}" && "$EXPECTED_SHA" != "$(git rev-parse HEAD)" ]]; then
+    echo "note: HEAD moved past EXPECTED_SHA $EXPECTED_SHA — the newer commit deploys itself"
+fi
 
 if (( DO_BACKEND )); then
     step "backend: python deps"
@@ -107,9 +116,14 @@ if (( DO_FRONTEND )); then
 fi
 
 step "smoke tests"
-curl -fsS -o /dev/null "http://127.0.0.1:${WEB_PORT:-8000}/api/v1/csrf-token" && echo "✓ backend  :${WEB_PORT:-8000}"
-curl -fsS -o /dev/null http://127.0.0.1:3000/ && echo "✓ frontend :3000"
-curl -fsS -o /dev/null http://127.0.0.1/api/v1/csrf-token && curl -fsS -o /dev/null http://127.0.0.1/ && echo "✓ nginx    :80"
+curl -fsS -o /dev/null "http://127.0.0.1:${WEB_PORT:-8000}/api/v1/csrf-token" || die "smoke test failed: backend on :${WEB_PORT:-8000}"
+echo "✓ backend  :${WEB_PORT:-8000}"
+curl -fsS -o /dev/null http://127.0.0.1:3000/ || die "smoke test failed: frontend on :3000"
+echo "✓ frontend :3000"
+curl -fsS -o /dev/null http://127.0.0.1/api/v1/csrf-token || die "smoke test failed: nginx :80 (api)"
+curl -fsS -o /dev/null http://127.0.0.1/ || die "smoke test failed: nginx :80 (web)"
+echo "✓ nginx    :80"
 
+git rev-parse HEAD > .deployed-sha
 echo
 echo "Deployed $(git rev-parse --short HEAD)."

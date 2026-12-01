@@ -78,6 +78,9 @@ electrum_monitor.db*
 # Local dev runner state (Makefile up/down)
 .dev/
 
+# Deploy marker written by scripts/deploy.sh after green smoke tests
+.deployed-sha
+
 # Claude and Agents
 .claude/
 bitcoin_scanner.db
