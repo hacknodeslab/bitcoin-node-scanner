@@ -14,8 +14,8 @@
 #   BRANCH=feature/x bash scripts/deploy.sh
 #
 # Env overrides: REPO_DIR, FRONTEND_RUNTIME_DIR, BRANCH, NEXT_PUBLIC_API_BASE_URL.
-# EXPECTED_SHA (set by scripts/ci-deploy-command.sh) is only logged about:
-# when HEAD moved past it, the newer commit deploys itself.
+# EXPECTED_SHA (set by scripts/ci-deploy-command.sh) is enforced: the deploy
+# fast-forwards to exactly that commit or fails — never an untested one.
 
 set -euo pipefail
 
@@ -58,12 +58,14 @@ if (( DO_PULL )); then
     fi
     git fetch --quiet origin "$BRANCH"
     git checkout --quiet "$BRANCH"
-    git pull --ff-only --quiet origin "$BRANCH"
+    if [[ -n "${EXPECTED_SHA:-}" ]]; then
+        git merge --ff-only --quiet "$EXPECTED_SHA" \
+            || die "EXPECTED_SHA $EXPECTED_SHA is not a fast-forward of local $BRANCH — refusing to deploy an untested commit"
+    else
+        git pull --ff-only --quiet origin "$BRANCH"
+    fi
 fi
 echo "Deploying $(git rev-parse --short HEAD) ($(git log -1 --format=%s | cut -c1-70))"
-if [[ -n "${EXPECTED_SHA:-}" && "$EXPECTED_SHA" != "$(git rev-parse HEAD)" ]]; then
-    echo "note: HEAD moved past EXPECTED_SHA $EXPECTED_SHA — the newer commit deploys itself"
-fi
 
 if (( DO_BACKEND )); then
     step "backend: python deps"
@@ -124,6 +126,10 @@ curl -fsS -o /dev/null http://127.0.0.1/api/v1/csrf-token || die "smoke test fai
 curl -fsS -o /dev/null http://127.0.0.1/ || die "smoke test failed: nginx :80 (web)"
 echo "✓ nginx    :80"
 
-git rev-parse HEAD > .deployed-sha
+if (( DO_BACKEND && DO_FRONTEND )); then
+    git rev-parse HEAD > .deployed-sha
+else
+    echo "partial deploy — not recording .deployed-sha (CI will re-deploy fully)"
+fi
 echo
 echo "Deployed $(git rev-parse --short HEAD)."

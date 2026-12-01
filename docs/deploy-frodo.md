@@ -180,9 +180,12 @@ Two guards worth knowing:
   resetting or stashing anything). `--no-pull` skips the guard on purpose —
   that is the hot-fix path.
 - After the smoke tests pass it records the deployed commit in
-  `.deployed-sha` (git-ignored); CI reads it via `status` to skip deploys
-  where everything since that commit is docs-only. The marker is written only
-  on success, so it never claims a failed deploy is live.
+  `.deployed-sha` (git-ignored) — but only on a **full** deploy; a
+  `--backend-only` / `--frontend-only` run leaves the marker alone so CI
+  can't mistake a partial deploy for a complete one. CI reads it via
+  `status` to skip deploys where everything since that commit is docs-only.
+  The marker is written only on success, so it never claims a failed deploy
+  is live.
 
 From the LAN:
 

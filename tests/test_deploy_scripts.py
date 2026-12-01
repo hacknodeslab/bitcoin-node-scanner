@@ -208,10 +208,40 @@ def test_no_pull_deploys_dirty_tree(work_repo, runner):
     assert (work_repo / "file.txt").read_text() == "one\nhand edit\n"
 
 
-def test_expected_sha_note(work_repo, runner):
-    result = runner(work_repo / "scripts" / "deploy.sh", env_extra={"EXPECTED_SHA": "0" * 40})
+def test_expected_sha_fast_forwards(work_repo, runner):
+    """CI deploys exactly the tested commit, even if origin/main moved past it."""
+    origin = work_repo.parent / "origin"
+    _write(origin / "file.txt", "two\n")
+    _git(origin, "add", ".")
+    _git(origin, "commit", "-m", "c2")
+    c2 = subprocess.run(
+        ["git", "-C", str(origin), "rev-parse", "HEAD"],
+        capture_output=True, text=True, check=True,
+    ).stdout.strip()
+
+    result = runner(work_repo / "scripts" / "deploy.sh", env_extra={"EXPECTED_SHA": c2})
     assert result.returncode == 0, result.stderr
-    assert "note: HEAD moved past EXPECTED_SHA" in result.stdout
+    head = subprocess.run(
+        ["git", "-C", str(work_repo), "rev-parse", "HEAD"],
+        capture_output=True, text=True, check=True,
+    ).stdout.strip()
+    assert head == c2
+
+
+def test_expected_sha_rejects_non_fast_forward(work_repo, runner):
+    """An unreachable EXPECTED_SHA refuses the deploy (never an untested commit)."""
+    result = runner(work_repo / "scripts" / "deploy.sh", env_extra={"EXPECTED_SHA": "0" * 40})
+    assert result.returncode != 0
+    assert "not a fast-forward" in result.stderr
+    assert not (work_repo / ".deployed-sha").exists()
+
+
+def test_marker_not_written_on_partial_deploy(work_repo, runner):
+    """--backend-only must not record a full deploy (frontend could lag behind)."""
+    result = runner(work_repo / "scripts" / "deploy.sh", args=("--backend-only",))
+    assert result.returncode == 0, result.stderr
+    assert "partial deploy" in result.stdout
+    assert not (work_repo / ".deployed-sha").exists()
 
 
 def test_marker_not_written_when_smoke_test_fails(work_repo, runner):

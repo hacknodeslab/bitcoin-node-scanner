@@ -14,7 +14,7 @@
 
 **1. Trigger on `workflow_run` of "CI Pipeline" (success, branch `main`, event `push`).** The deploy reuses the existing checks instead of re-running tests (alt-bitnodes runs `pytest` inside its deploy workflow). The job checks `github.event.workflow_run.conclusion == 'success'` and `head_branch == 'main'`; it deploys `workflow_run.head_sha`. `workflow_dispatch` (no inputs) deploys current `main`. *Alternative:* `push` + `needs: tests` in a single workflow — rejected: duplicates CI or forces merging the two workflow files. *Trade-off:* a red SonarCloud gate blocks deploys; that is intended (it is a required check).
 
-**2. Deploy exactly the tested commit when possible.** The SSH command passes `EXPECTED_SHA=<head_sha>`; `deploy.sh` (unchanged logic otherwise) pulls `main` and logs a note if `HEAD` moved past `EXPECTED_SHA` (a newer commit has its own CI run and will deploy itself). It never checks out an older commit than `origin/main`.
+**2. Deploy exactly the tested commit.** The SSH command passes `EXPECTED_SHA=<head_sha>`; `deploy.sh` fast-forwards `main` to exactly that commit (`git merge --ff-only`) and fails if it is not a fast-forward. This closes the window where CI for commit A is green but `origin/main` already moved to an untested B: deploying the tip would put an untested commit in production. A `HEAD` already at or past `EXPECTED_SHA` merges as "already up to date", so a later green run still deploys the newer commit. *First draft:* pull the tip and only log a note when `HEAD` moved past `EXPECTED_SHA` — rejected in review: an untested tip could be deployed.
 
 **3. Forced-command key, not a shell.** A new ed25519 key used only by CI is installed as:
 

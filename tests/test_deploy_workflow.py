@@ -2,16 +2,26 @@
 
 The workflow skips the automatic deploy when every changed path between the
 recorded deploy and the target commit matches docs/**, openspec/** or *.md.
-The matcher is the grep -vE pattern in the "Deploy or skip" step; this test
-exercises that exact pattern against representative diffs. A change here must
-be mirrored in the workflow.
+The pattern is read from the workflow file itself, so this test fails if
+someone edits one copy without the other.
 """
 
+import re
 import subprocess
+from pathlib import Path
 
 import pytest
 
-PATTERN = r"^docs/|^openspec/|\.md$"
+WORKFLOW = Path(__file__).resolve().parent.parent / ".github" / "workflows" / "deploy.yml"
+
+
+def _pattern_from_workflow() -> str:
+    match = re.search(r"grep -vE '([^']+)'", WORKFLOW.read_text())
+    assert match, "docs-only grep -vE pattern not found in deploy.yml"
+    return match.group(1)
+
+
+PATTERN = _pattern_from_workflow()
 
 
 def non_docs(diff_output: str) -> str:
