@@ -47,8 +47,10 @@ Two toolchains run as two processes:
 
 In **dev** the two run on different ports (`:8000` + `:3000`, cross-origin via CORS).
 In **prod** nginx serves both from a single origin on port 80 (`/api/` → backend,
-`/` → Next.js). See [Deploying to frodo](docs/deploy-frodo.md) for the host
-bootstrap, deploy script, and rollback playbook.
+`/` → Next.js). Deploys run on the host with `scripts/deploy.sh` — by hand, or
+automatically from CI on green `main` through Cloudflare Access. See
+[Deploying to frodo](docs/deploy-frodo.md) for the host bootstrap, deploy
+script, CI setup, and rollback playbook.
 
 ---
 

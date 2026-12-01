@@ -6,9 +6,9 @@ lived on an AWS EC2 behind CloudFront until 2026-09-18 (decommissioned; see
 §7). The application layout is unchanged from that era — nginx on `:80`
 fronting FastAPI `:8000` and Next.js `:3000`, both managed by systemd. What
 changed is *how the host is provisioned* (an unprivileged LXC) and *how code
-gets there*: GitHub Actions cannot reach a container on a home LAN, so
-deploys run on the host with `scripts/deploy.sh` (there is no CI deploy
-workflow any more).
+gets there*: deploys run on the host with `scripts/deploy.sh`, either by hand
+or from CI — GitHub Actions reaches the container through Cloudflare Access
+(see §4a), with no inbound ports opened.
 
 > Not to be confused with **Gondor**, the Librería de Satoshi Proxmox in SFO.
 > HackNodes projects live on frodo.
@@ -38,6 +38,7 @@ workflow any more).
 | Frontend artifact | `/home/deploy/bitcoin-scanner-frontend/` |
 | Data | SQLite `bitcoin_scanner.db` = EC2 snapshot of 2026-09-18 (8,307 nodes, 100 CVEs; last scan data 2026-06-30). Pre-import copy in `~/bitcoin-node-scanner/backups/`. `QUERIES`/`QUERIES_OPTIMIZED` copied from the EC2 `.env` |
 | URL | `https://audit.hacknodes.xyz` via Cloudflare Tunnel `frodo-pesquisa` (tunnel id `b9bf1acf-f3a1-49ac-8ba2-9cdf92e3d92b`, connector in the CT); `http://192.168.1.164/` on the LAN |
+| CI deploy | `.github/workflows/deploy.yml` (green `main` or manual dispatch) reaches the host through Cloudflare Access at `ssh-audit.hacknodes.xyz` and runs `scripts/deploy.sh`; gated by the GitHub environment `PRO`. Setup in §4a |
 
 The container was created with DHCP and switched to a static address afterwards:
 
@@ -172,6 +173,20 @@ bash scripts/deploy.sh            # or --no-pull to deploy the tree as-is
 `--frontend-only`, `BRANCH=…`. First run on CT 113 took ~2 min, most of it
 `pnpm install`.
 
+Two guards worth knowing:
+
+- When it is going to pull, it **refuses to deploy over uncommitted changes
+  to tracked files** (it lists them and exits before fetching, without
+  resetting or stashing anything). `--no-pull` skips the guard on purpose —
+  that is the hot-fix path.
+- After the smoke tests pass it records the deployed commit in
+  `.deployed-sha` (git-ignored) — but only on a **full** deploy; a
+  `--backend-only` / `--frontend-only` run leaves the marker alone so CI
+  can't mistake a partial deploy for a complete one. CI reads it via
+  `status` to skip deploys where everything since that commit is docs-only.
+  The marker is written only on success, so it never claims a failed deploy
+  is live.
+
 From the LAN:
 
 ```bash
@@ -181,6 +196,83 @@ curl -fsS http://192.168.1.164/ | grep -o '<title>[^<]*</title>'    # bns / scan
 
 Routine deploy from any LAN machine with the key:
 `ssh deploy@192.168.1.164 'cd ~/bitcoin-node-scanner && bash scripts/deploy.sh'`.
+
+## 4a. CI deploys through Cloudflare Access
+
+`.github/workflows/deploy.yml` ("Deploy to production") deploys automatically
+when the **CI Pipeline** completes successfully for a push to `main`, and on
+manual `workflow_dispatch`. It SSHes to the container through Cloudflare
+Access and runs `scripts/deploy.sh` via a restricted key — no inbound ports,
+and the CI credential can do nothing but deploy. Runs where every change
+since the recorded deploy is under `docs/`, `openspec/` or a `*.md` file are
+skipped automatically. The workflow is inert until the secrets below exist;
+the setup is a one-off for the owner (not automatable from the repo):
+
+### a. Tunnel public hostname (Cloudflare Zero Trust dashboard)
+
+On the existing tunnel `frodo-pesquisa`, add a public hostname
+`ssh-audit.hacknodes.xyz` → service `ssh://localhost:22`. Cloudflare creates
+the proxied DNS record itself.
+
+### b. Zero Trust Access application
+
+Zero Trust → Access → Applications → new *self-hosted* application covering
+only `ssh-audit.hacknodes.xyz`, with a **Service Auth** policy. Create a
+service token; its client id and client secret go into the GitHub secrets
+`CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET`. Without the token the
+hostname is unusable; sshd itself stays LAN-only.
+
+### c. Restricted CI key (host)
+
+Generate a dedicated key pair (do not reuse an operator key; empty
+passphrase):
+
+```bash
+ssh-keygen -t ed25519 -C github-actions-deploy -f ~/.ssh/github-actions-deploy
+```
+
+Add the **public** key to `/home/deploy/.ssh/authorized_keys` with a forced
+command, so the key can only deploy and read the deploy status — never open a
+shell (`deploy` has `NOPASSWD` sudo, so a general-purpose key would be
+equivalent to root on the CT):
+
+```
+command="/home/deploy/bitcoin-node-scanner/scripts/ci-deploy-command.sh",no-port-forwarding,no-agent-forwarding,no-X11-forwarding,no-pty ssh-ed25519 AAAA… github-actions-deploy
+```
+
+The **private** key goes to the GitHub secret `DEPLOY_SSH_KEY`.
+
+### d. DEPLOY_HOST_KEY
+
+The runner cannot keyscan through the Access proxy, so the host key is itself
+a secret. Capture it from the LAN and rewrite the address to the public
+hostname:
+
+```bash
+ssh-keyscan -t ed25519 192.168.1.164 | sed 's/^[^ ]*/ssh-audit.hacknodes.xyz/'
+# → ssh-audit.hacknodes.xyz ssh-ed25519 AAAA…   (this line is the secret)
+```
+
+### e. GitHub environment PRO
+
+Repo → Settings → Environments → `PRO`, deployment branch restricted to
+`main`, six secrets:
+
+| Secret | Value |
+| ------ | ----- |
+| `DEPLOY_HOST` | `ssh-audit.hacknodes.xyz` |
+| `DEPLOY_USER` | `deploy` |
+| `DEPLOY_SSH_KEY` | private key from (c) |
+| `DEPLOY_HOST_KEY` | line from (d) |
+| `CF_ACCESS_CLIENT_ID` | service token id from (b) |
+| `CF_ACCESS_CLIENT_SECRET` | service token secret from (b) |
+
+### f. First run
+
+Actions → Deploy to production → **Run workflow** (`workflow_dispatch`) and
+watch it go green. From then on, every green merge to `main` deploys itself.
+To inspect what the host has recorded: `ssh deploy@… status` (or read
+`~/bitcoin-node-scanner/.deployed-sha`).
 
 ## 5. Bring over the live data (from EC2)
 
