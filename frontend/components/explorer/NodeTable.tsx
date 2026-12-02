@@ -35,10 +35,11 @@ const COLUMNS: ColumnDef[] = [
   { key: "version", label: "VERSION", sortKey: "version", width: "180px" },
   { key: "country", label: "CC", sortKey: "country_name", width: "40px" },
   { key: "risk", label: "RISK", sortKey: "risk_level", width: "80px" },
+  { key: "cves", label: "CVES", sortKey: "cve_count", width: "70px" },
   { key: "flags", label: "FLAGS", sortKey: null, width: "1fr" },
 ];
 
-const GRID_TEMPLATE = `grid-cols-[180px_60px_180px_40px_80px_1fr]`;
+const GRID_TEMPLATE = `grid-cols-[180px_60px_180px_40px_80px_70px_1fr]`;
 type SortDir = "asc" | "desc";
 
 const RISK_TO_CVE_SEVERITY: Record<RiskLevel, CveSeverity> = {
@@ -151,6 +152,15 @@ function NodeRow({
       </span>
       <span className="text-body-sm text-muted">{node.country_code ?? "—"}</span>
       <span className="text-body-sm text-text">{node.risk_level ?? "—"}</span>
+      <span
+        className={cn(
+          "text-body-sm",
+          node.cve_count > 0 ? "text-text" : "text-muted",
+        )}
+        data-testid="cve-count"
+      >
+        {node.cve_count > 0 ? node.cve_count : "—"}
+      </span>
       <span className="flex flex-wrap gap-[4px]">{pillsFor(node)}</span>
     </TableRow>
   );

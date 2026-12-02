@@ -4,6 +4,7 @@ FastAPI application entry point for the Bitcoin Node Scanner web interface.
 import os
 from contextlib import asynccontextmanager
 
+from dotenv import load_dotenv, find_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
@@ -11,6 +12,9 @@ from fastapi.responses import RedirectResponse
 from ..db.connection import init_db
 from . import l402
 from .routers import credits, data, nodes, stats, scans, trends, vulnerabilities, csrf, nostr, enrichment
+
+# Load .env so `python -m src.web.main` works standalone (mirrors src/scanner.py).
+load_dotenv(find_dotenv(), override=True)
 
 # Validate required configuration at import time so the process fails fast
 # if misconfigured (e.g., launched by a process manager).
