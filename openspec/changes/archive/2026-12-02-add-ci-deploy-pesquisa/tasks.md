@@ -18,7 +18,7 @@
 
 ## 4. Operator setup (owner — not automatable from the repo)
 
-- [ ] 4.1 Cloudflare: public hostname on tunnel `frodo-pesquisa`; Access application + Service Auth policy + service token
+- [x] 4.1 Cloudflare: public hostname on tunnel `frodo-pesquisa`; Access application + Service Auth policy + service token
 - [x] 4.2 Host: generate CI key, add the forced-command `authorized_keys` line for `deploy`; capture host key
 - [x] 4.3 GitHub: environment `PRO` restricted to `main`, add the six secrets
 - [x] 4.4 Run `workflow_dispatch` once and confirm a green deploy; then merge something trivial and watch the automatic run
