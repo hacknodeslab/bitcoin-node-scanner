@@ -1,5 +1,44 @@
 # API Reference
 
+## REST API (`/api/v1`)
+
+The primary interface is the FastAPI REST API. Auth: `X-API-Key` header on
+all endpoints except `/csrf-token` and `/l402/example`; mutating verbs also
+require `X-CSRF-Token`. Swagger UI (`/docs`) is available when
+`ENABLE_API_DOCS=1`.
+
+Endpoint table with filters and auth notes: [docs/bitcoin-scanner.md](bitcoin-scanner.md#api).
+
+**Gated exploitability surface:** per-IP exploitability fields
+(`has_exposed_rpc`, `cve_count`, `top_cve`, the `cves` list on node detail)
+and the affected-nodes endpoint (`GET /api/v1/vulnerabilities/{cve_id}/nodes`)
+require a risk token (`X-API-Key` listed in `RISK_ACCESS_TOKENS`). Without
+one, the fields are omitted from responses and the gated query params
+(`exposed`, `risk_flag`, `risk_min`, `sort_by=cve_count`) return 401.
+Aggregates (`/api/v1/stats`, `affected_node_count`) stay public.
+
+Key endpoints:
+
+| Endpoint | Notes |
+|----------|-------|
+| `GET /api/v1/nodes` | Paginated node list; gated fields/params as above |
+| `GET /api/v1/nodes/{id}` | Node detail; `cves` gated, `reputation` public |
+| `GET /api/v1/stats` | Aggregates + `freshness` block (per-source data age) |
+| `GET /api/v1/vulnerabilities` | CVE catalog (NVD + bitcoincore.org advisories) |
+| `GET /api/v1/trends` | Aggregate vulnerability trends |
+| `POST /api/v1/scans`, `GET /api/v1/scans/{job_id}` | Background scan jobs |
+| `GET /api/v1/export`, `POST /api/v1/import` | DB dump out/in |
+
+---
+
+# Python API (legacy reference)
+
+> The sections below document the internal Python classes of the scanner
+> engine (`src/`). They predate the REST API and remain as a developer
+> reference for the scanning pipeline; for consuming data, use the REST API
+> above. Class names and behavior may have drifted — the code is the source
+> of truth.
+
 ## Table of Contents
 
 - [Overview](#overview)

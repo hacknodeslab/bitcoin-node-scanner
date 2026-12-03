@@ -1,0 +1,39 @@
+# Data Policy
+
+What we store from each source, what we publish, and the license or terms
+that motivate the decision. The guiding rule: **aggregates are public,
+per-IP exploitability is gated, raw third-party per-IP data is not
+redistributed.**
+
+| Source | What we store | Public | Gated (risk token) | Constraint |
+|--------|---------------|--------|--------------------|------------|
+| **Own crawler** (alt-bitnodes, peer-observer) | Node addresses, user-agent, protocol version from P2P handshakes | Counts, version distribution, network split (clearnet/Tor/I2P) | Per-node records | Our own data; per-IP gating is a policy choice (see SECURITY.md), not a license requirement |
+| **Shodan** | Host records per node IP: banner, open ports, geo hints, vulns list | Aggregate counts (exposure, versions) | Per-IP banner/ports/vulns fields | Shodan ToS restrict redistribution of per-host data; derived metrics are fine |
+| **NVD** | CVE entries: id, severity, CVSS, description, affected versions | Full catalog | — | US government work, public domain |
+| **bitcoincore.org advisories** | Advisory-derived CVE entries (`source = bitcoincore` / `both`), advisory URLs | Full catalog | — | Public security disclosures; we store summaries and link back, not full text |
+| **MaxMind GeoLite2** | Per-IP country/subdivision/ASN on node records | Aggregate country/ASN distributions | Per-IP geo fields | CC BY-SA 4.0 — attribution required; the `.mmdb` databases themselves are never redistributed |
+| **Blocklists** (Spamhaus DROP, FireHOL level1, abuse.ch Feodo/ThreatFox, Tor exit list) | Per-IP membership flags in `ip_reputation` | Aggregate counts | Per-IP membership | abuse.ch feeds are CC0; Spamhaus/FireHOL permit use but not bulk republishing — we store flags, not the lists |
+| **AbuseIPDB** | Per-IP confidence score, report count, last-reported date | Aggregate counts | Per-IP reputation fields | API terms allow caching for display; per-IP data stays gated |
+
+## What "gated" means
+
+Per-IP exploitability data (CVE links, RPC exposure, reputation) is served
+only to requests carrying a token from `RISK_ACCESS_TOKENS` — see
+`SECURITY.md` and the API table in `docs/bitcoin-scanner.md`. The gate is
+enforced in the API, not just by convention.
+
+## Redistribution
+
+- **Datasets we publish openly:** aggregate time series and counts (version
+  adoption, concentration by ASN/country, network split, exposure counts).
+- **Not redistributed:** per-IP raw records that are themselves licensed
+  third-party data (Shodan host data, GeoLite2 DBs) or that constitute a
+  target list (per-IP exploitability).
+- **Attribution:** MaxMind GeoLite2 (CC BY-SA 4.0) is credited wherever
+  geo-derived aggregates are published.
+
+## Retention
+
+Node records keep the latest observed state plus per-scan aggregates. We do
+not build public longitudinal per-IP histories; see `docs/METHODOLOGY.md`
+for the retention rationale.
