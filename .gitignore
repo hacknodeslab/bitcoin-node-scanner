@@ -89,3 +89,6 @@ bitcoin_scanner.db
 
 # IP-reputation blocklist cache (src/enrichers/blocklists.py)
 .blocklist_cache/
+
+# Bitcoin Core security advisory pages (immutable once fetched)
+.advisories_cache/

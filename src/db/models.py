@@ -174,6 +174,10 @@ class CVEEntry(Base):
     description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     affected_versions: Mapped[Optional[str]] = mapped_column(Text, nullable=True)  # JSON list of {cpe, version, start_inc, start_exc, end_inc, end_exc}
     fetched_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_utcnow)
+    # Where the row comes from: 'nvd', 'bitcoincore' (bitcoincore.org security
+    # advisory) or 'both'. Advisory data wins for affected versions/severity.
+    source: Mapped[str] = mapped_column(String(12), nullable=False, default='nvd', server_default='nvd')
+    advisory_url: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
 
     affected_nodes: Mapped[List["NodeVulnerability"]] = relationship(
         "NodeVulnerability",

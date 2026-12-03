@@ -1,0 +1,58 @@
+<html><body><article class="post h-entry">
+    <div class="headline-wrap">
+      
+        <h1 class="p-name"><a href="/en/2024/07/03/disclose-header-spam/" rel="bookmark" title="CVE-2024-52916 - Memory DoS using low-difficulty headers">CVE-2024-52916 - Memory DoS using low-difficulty headers</a></h1>
+      
+      
+        <span hidden class="p-author">
+          by .
+        </span>
+      
+    </div><!--/ .headline-wrap -->
+    <div class="article-wrap">
+      <div class="e-content">
+        <p>After Bitcoin Core 0.12.0 and before Bitcoin Core 0.15.0 a node could be spammed with minimum
+difficulty headers, which could possibly be leveraged to crash it by OOM.</p>
+
+<p>This issue is considered <strong>Medium</strong> severity.</p>
+
+<h2 id="details">Details</h2>
+
+<p>Before the introduction of <a href="https://github.com/bitcoin/bitcoin/pull/25717">headers
+pre-synchronisation</a>, nodes relied exclusively on
+checkpoints to avoid getting spammed by low-difficulty headers.</p>
+
+<p>In Bitcoin Core 0.12.0 a check for headers forking before the last checkpoint’s height was moved to
+after storing the header in <code class="language-plaintext highlighter-rouge">mapBlockIndex</code>. This allowed an attacker to grow the map unboundedly by
+spamming headers whose parent is the genesis block (which only need difficulty 1 to create), as such
+blocks bypassed the checkpoint logic.</p>
+
+<h2 id="attribution">Attribution</h2>
+
+<p>Credits to Cory Fields for finding and responsibly disclosing the bug.</p>
+
+<h2 id="timeline">Timeline</h2>
+
+<ul>
+  <li>2017-08-08 Cory Fields privately reports the bug</li>
+  <li>2017-08-11 Pieter Wuille opens <a href="https://github.com/bitcoin/bitcoin/pull/11028">PR #11028</a> to fix it</li>
+  <li>2017-08-14 PR #11028 is merged</li>
+  <li>2017-09-14 Bitcoin Core version 0.15.0 is released with a fix</li>
+  <li>2018-10-03 The last vulnerable version of Bitcoin Core (0.14.3) goes end of life</li>
+  <li>2024-07-03 Public disclosure.</li>
+</ul>
+
+
+      </div>
+      <hr />
+      <footer role="contentinfo">
+        <p class="byline">
+          <strong>CVE-2024-52916 - Memory DoS using low-difficulty headers</strong>
+          was published on
+          <time class="dt-published" datetime="2024-07-03T00:00:00-04:00">
+            July 03, 2024</time>.
+        </p>
+      </footer>
+
+    </div><!-- /.article-wrap -->
+  </article></body></html>

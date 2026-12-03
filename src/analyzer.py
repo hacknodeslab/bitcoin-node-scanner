@@ -4,8 +4,143 @@ Bitcoin Node Security Analyzer
 Vulnerability detection and risk assessment logic
 """
 
-from typing import Dict, List
+import re
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 from collections import Counter
+
+from src.node_identity import (
+    EVIDENCE_UNVERIFIED,
+    EVIDENCE_VERIFIED,
+    core_version,
+    has_exposed_rpc,
+    rpc_evidence,
+)
+
+RISK_CRITICAL = 'CRITICAL'
+RISK_HIGH = 'HIGH'
+RISK_MEDIUM = 'MEDIUM'
+RISK_LOW = 'LOW'
+
+FACTOR_RPC_UNVERIFIED = 'rpc_port_unverified'
+FACTOR_VULNERABLE_VERSION = 'vulnerable_version'
+FACTOR_DEV_VERSION = 'dev_version'
+FACTOR_MULTIPLE_SERVICES = 'multiple_services'
+
+
+def _version_tuple(version: str) -> Optional[Tuple[int, int, int, int]]:
+    parts = version.split('.')
+    if not 2 <= len(parts) <= 4 or not all(p.isdigit() for p in parts):
+        return None
+    nums = [int(p) for p in parts] + [0] * (4 - len(parts))
+    return nums[0], nums[1], nums[2], nums[3]
+
+
+def is_vulnerable_core_version(version: Optional[str], vulnerable_versions: Iterable[str]) -> bool:
+    """Core version listed in config ``vulnerable_versions`` or older than 0.21.
+
+    Compares whole versions (``0.21.0`` vs ``0.21``), never substrings, so a
+    key such as ``0.10.0`` cannot match ``10.10.0``.
+    """
+    parsed = _version_tuple(version or '')
+    if parsed is None:
+        return False
+    if parsed[0] == 0 and parsed[1] < 21:
+        return True
+    return any(_version_tuple(str(v)) == parsed for v in vulnerable_versions)
+
+
+_VERSION_TOKEN_RE = re.compile(r"(?<!\d)(\d{1,4}\.\d{1,4}(?:\.\d{1,4}){0,2})")
+
+
+def is_vulnerable_version_string(version: Optional[str], vulnerable_versions: Iterable[str]) -> bool:
+    """Legacy entry point taking a free-form version string ("Satoshi:0.16.3/",
+    "0.15.1", "Bitcoin Core:0.14.2"). The first dotted version in it is
+    compared whole against the list (never as a substring, so "30.10.0" does
+    not match the key "0.10.0"), or flagged if older than 0.21."""
+    m = _VERSION_TOKEN_RE.search(version or '')
+    return bool(m) and is_vulnerable_core_version(m.group(1), vulnerable_versions)
+
+
+def is_vulnerable_core_node(node: Mapping[str, Any], vulnerable_versions: Iterable[str]) -> bool:
+    """Node-facing vulnerable label: Bitcoin Core-family nodes only, judged
+    on the Core version from their user-agent (a SimpleHTTPServer 0.6 is
+    never "vulnerable Core")."""
+    return is_vulnerable_core_version(
+        core_version(_node_user_agent(node), node.get('banner') or ''), vulnerable_versions
+    )
+
+
+def _node_user_agent(node: Mapping[str, Any]) -> str:
+    """Stored user-agent: DB rows call it ``user_agent``, scanner dicts ``product``."""
+    return node.get('user_agent') or node.get('product') or ''
+
+
+def compute_risk_level(
+    node: Mapping[str, Any],
+    vulnerable_versions: Optional[Iterable[str]] = None,
+    high_risk_ports: Optional[Iterable[int]] = None,
+) -> Tuple[str, List[str]]:
+    """The one risk-level rule every write path uses.
+
+    CRITICAL only with JSON-RPC evidence (see ``src.node_identity``). Otherwise
+    factors are counted: an unidentified service on the RPC port, and — for
+    Bitcoin Core-family nodes only — a vulnerable or development version;
+    plus several high-risk services from enrichment. >=2 → HIGH, 1 → MEDIUM.
+    Returns ``(level, factors)``.
+    """
+    if vulnerable_versions is None or high_risk_ports is None:
+        cfg = _default_config()
+        vulnerable_versions = cfg[0] if vulnerable_versions is None else vulnerable_versions
+        high_risk_ports = cfg[1] if high_risk_ports is None else high_risk_ports
+    vulnerable_versions = list(vulnerable_versions)
+    high_risk_ports = set(high_risk_ports)
+
+    banner = node.get('banner') or ''
+    ua = _node_user_agent(node)
+    evidence = rpc_evidence(node.get('port'), banner, ua)
+    if evidence == EVIDENCE_VERIFIED:
+        return RISK_CRITICAL, ['rpc_exposed']
+
+    factors: List[str] = []
+    if evidence == EVIDENCE_UNVERIFIED:
+        factors.append(FACTOR_RPC_UNVERIFIED)
+
+    cv = core_version(ua, banner)
+    if cv is not None:
+        if is_vulnerable_core_version(cv, vulnerable_versions):
+            factors.append(FACTOR_VULNERABLE_VERSION)
+        if '.99.' in f'{cv}.':
+            factors.append(FACTOR_DEV_VERSION)
+
+    enrichment = node.get('enrichment') or {}
+    ports = enrichment.get('all_ports', []) if isinstance(enrichment, Mapping) else []
+    if len([p for p in ports if p in high_risk_ports]) > 2:
+        factors.append(FACTOR_MULTIPLE_SERVICES)
+
+    if len(factors) >= 2:
+        return RISK_HIGH, factors
+    if len(factors) == 1:
+        return RISK_MEDIUM, factors
+    return RISK_LOW, factors
+
+
+def is_dev_core_version(node: Mapping[str, Any]) -> bool:
+    """Development build (``X.99.Y``) of a Bitcoin Core-family node."""
+    cv = core_version(_node_user_agent(node), node.get('banner') or '')
+    return cv is not None and '.99.' in f'{cv}.'
+
+
+def node_has_exposed_rpc(node: Mapping[str, Any]) -> bool:
+    return has_exposed_rpc(node.get('port'), node.get('banner') or '', _node_user_agent(node))
+
+
+def _default_config() -> Tuple[List[str], List[int]]:
+    """Vulnerable versions + high-risk ports from config/config.yaml (via scanner.Config)."""
+    try:
+        from src.scanner import Config
+        return list(Config.VULNERABLE_VERSIONS.keys()), list(Config.HIGH_RISK_PORTS.keys())
+    except ImportError:  # pragma: no cover - scanner deps missing
+        return [], []
 
 
 class SecurityAnalyzer:
@@ -25,21 +160,7 @@ class SecurityAnalyzer:
         Returns:
             True if vulnerable, False otherwise
         """
-        # Check against known vulnerable versions
-        for vuln_version in self.config.VULNERABLE_VERSIONS.keys():
-            if vuln_version in version:
-                return True
-        
-        # Check for old versions (< 0.21)
-        try:
-            if 'Satoshi:0.' in version:
-                ver_num = version.split(':')[1].split('.')[1]
-                if int(ver_num) < 21:
-                    return True
-        except (IndexError, ValueError):
-            pass
-        
-        return False
+        return is_vulnerable_version_string(version, self.config.VULNERABLE_VERSIONS.keys())
     
     def is_dev_version(self, version: str) -> bool:
         """
@@ -55,44 +176,20 @@ class SecurityAnalyzer:
     
     def analyze_risk_level(self, result: Dict) -> str:
         """
-        Determine node risk level based on multiple factors
-        
+        Determine node risk level (delegates to ``compute_risk_level``).
+
         Args:
             result: Node data dictionary
-            
+
         Returns:
             Risk level: 'CRITICAL', 'HIGH', 'MEDIUM', or 'LOW'
         """
-        risk_factors = []
-        
-        # CRITICAL: RPC exposed
-        if result['port'] == 8332:
-            return 'CRITICAL'
-        
-        # HIGH risk factors
-        version_str = self.extract_version_from_banner(result)
-        if self.is_vulnerable_version(version_str):
-            risk_factors.append('vulnerable_version')
-        
-        if self.is_dev_version(version_str):
-            risk_factors.append('dev_version')
-        
-        # Check for multiple high-risk services
-        enrichment = result.get('enrichment', {})
-        if enrichment:
-            ports = enrichment.get('all_ports', [])
-            high_risk_exposed = [p for p in ports if p in self.config.HIGH_RISK_PORTS]
-            if len(high_risk_exposed) > 2:
-                risk_factors.append('multiple_services')
-        
-        # Determine level
-        if len(risk_factors) >= 2:
-            return 'HIGH'
-        elif len(risk_factors) == 1:
-            return 'MEDIUM'
-        else:
-            return 'LOW'
-    
+        return compute_risk_level(
+            result,
+            self.config.VULNERABLE_VERSIONS.keys(),
+            self.config.HIGH_RISK_PORTS.keys(),
+        )[0]
+
     def get_risk_reason(self, result: Dict, risk_level: str) -> str:
         """
         Get human-readable reason for risk level
@@ -105,21 +202,26 @@ class SecurityAnalyzer:
             Comma-separated string of risk factors
         """
         reasons = []
-        
-        if result['port'] == 8332:
+
+        evidence = rpc_evidence(
+            result.get('port'), result.get('banner') or '', _node_user_agent(result)
+        )
+        if evidence == EVIDENCE_VERIFIED:
             reasons.append("RPC_EXPOSED")
-        
-        version = self.extract_version_from_banner(result)
-        if self.is_vulnerable_version(version):
+        elif evidence == EVIDENCE_UNVERIFIED:
+            reasons.append("RPC_PORT_UNVERIFIED")
+
+        cv = core_version(_node_user_agent(result), result.get('banner') or '')
+        if cv is not None and is_vulnerable_core_version(cv, self.config.VULNERABLE_VERSIONS.keys()):
             # Try to find specific CVE
             for vuln_ver, cve in self.config.VULNERABLE_VERSIONS.items():
-                if vuln_ver in version:
+                if _version_tuple(str(vuln_ver)) == _version_tuple(cv):
                     reasons.append(f"VULNERABLE_VERSION({cve})")
                     break
             else:
                 reasons.append("VULNERABLE_VERSION")
         
-        if self.is_dev_version(version):
+        if is_dev_core_version(result):
             reasons.append("DEV_VERSION")
         
         enrichment = result.get('enrichment', {})
@@ -204,21 +306,21 @@ class SecurityAnalyzer:
         stats['risk_distribution'] = dict(risk_dist)
         
         # Vulnerable nodes count
+        vulnerable_versions = list(self.config.VULNERABLE_VERSIONS.keys())
         vulnerable_count = sum(
-            1 for r in results 
-            if self.is_vulnerable_version(self.extract_version_from_banner(r))
+            1 for r in results
+            if is_vulnerable_core_version(
+                core_version(_node_user_agent(r), r.get('banner') or ''), vulnerable_versions
+            )
         )
         stats['vulnerable_nodes'] = vulnerable_count
         
         # RPC exposed count
-        rpc_exposed = sum(1 for r in results if r['port'] == 8332)
+        rpc_exposed = sum(1 for r in results if node_has_exposed_rpc(r))
         stats['rpc_exposed'] = rpc_exposed
         
         # Development versions count
-        dev_versions = sum(
-            1 for r in results
-            if self.is_dev_version(r.get('version', ''))
-        )
+        dev_versions = sum(1 for r in results if is_dev_core_version(r))
         stats['dev_versions'] = dev_versions
         
         return stats

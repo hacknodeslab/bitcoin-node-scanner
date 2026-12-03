@@ -19,6 +19,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src'))
 # Config Tests
 # ============================================================================
 
+
+JSONRPC_401 = 'HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm="jsonrpc"\r\n'
+
 class TestConfig:
     """Test Config class"""
 
@@ -247,21 +250,33 @@ class TestBitcoinNodeScanner:
 
     def test_risk_critical_rpc_port(self, tmp_path):
         scanner, _ = self._make_scanner(tmp_path)
-        result = {'port': 8332, 'version': '25.0'}
+        result = {'port': 8332, 'version': '25.0', 'banner': JSONRPC_401}
         assert scanner.analyze_risk_level(result) == 'CRITICAL'
+
+    def test_risk_rpc_port_without_evidence(self, tmp_path):
+        scanner, _ = self._make_scanner(tmp_path)
+        assert scanner.analyze_risk_level({'port': 8332, 'banner': ''}) == 'MEDIUM'
+        ssh = {'port': 8332, 'product': 'OpenSSH', 'version': '7.4',
+               'banner': 'SSH-2.0-OpenSSH_7.4'}
+        assert scanner.analyze_risk_level(ssh) == 'LOW'
+        http = {'port': 8332, 'product': 'SimpleHTTPServer', 'version': '0.6',
+                'banner': 'HTTP/1.0 200 OK\r\nServer: SimpleHTTP/0.6'}
+        assert scanner.analyze_risk_level(http) == 'LOW'
 
     def test_risk_high_multiple_factors(self, tmp_path):
         scanner, _ = self._make_scanner(tmp_path)
-        result = {
-            'port': 8333,
-            'version': '0.15.0.99.dev',
-        }
+        result = {'port': 8333, 'product': '/Satoshi:0.15.99/', 'version': '70015'}
         assert scanner.analyze_risk_level(result) == 'HIGH'
 
     def test_risk_medium_one_factor(self, tmp_path):
         scanner, _ = self._make_scanner(tmp_path)
-        result = {'port': 8333, 'version': '0.15.0'}
+        result = {'port': 8333, 'product': '/Satoshi:0.15.0/', 'version': '70015'}
         assert scanner.analyze_risk_level(result) == 'MEDIUM'
+
+    def test_risk_version_ignored_for_non_core(self, tmp_path):
+        scanner, _ = self._make_scanner(tmp_path)
+        result = {'port': 8333, 'product': 'SimpleHTTPServer', 'version': '0.6'}
+        assert scanner.analyze_risk_level(result) == 'LOW'
 
     def test_risk_low_no_factors(self, tmp_path):
         scanner, _ = self._make_scanner(tmp_path)
@@ -272,7 +287,8 @@ class TestBitcoinNodeScanner:
         scanner, _ = self._make_scanner(tmp_path)
         result = {
             'port': 8333,
-            'version': '0.15.0',
+            'product': '/Satoshi:0.15.0/',
+            'version': '70015',
             'enrichment': {
                 'all_ports': [22, 80, 443, 3306],
             },
@@ -309,19 +325,19 @@ class TestBitcoinNodeScanner:
 
     def test_risk_reason_rpc(self, tmp_path):
         scanner, _ = self._make_scanner(tmp_path)
-        result = {'port': 8332, 'version': '25.0'}
+        result = {'port': 8332, 'version': '25.0', 'banner': JSONRPC_401}
         reason = scanner.get_risk_reason(result, 'CRITICAL')
         assert 'RPC_EXPOSED' in reason
 
     def test_risk_reason_vulnerable(self, tmp_path):
         scanner, _ = self._make_scanner(tmp_path)
-        result = {'port': 8333, 'version': '0.15.0'}
+        result = {'port': 8333, 'product': '/Satoshi:0.15.0/', 'version': '70015'}
         reason = scanner.get_risk_reason(result, 'MEDIUM')
         assert 'VULNERABLE_VERSION' in reason
 
     def test_risk_reason_dev_version(self, tmp_path):
         scanner, _ = self._make_scanner(tmp_path)
-        result = {'port': 8333, 'version': '0.99.0'}
+        result = {'port': 8333, 'product': '/Satoshi:24.99.0/', 'version': '70016'}
         reason = scanner.get_risk_reason(result, 'MEDIUM')
         assert 'DEV_VERSION' in reason
 
@@ -425,11 +441,16 @@ class TestBitcoinNodeScanner:
         scanner.results = [
             {'port': 8333, 'country_code': 'US', 'banner': '/Satoshi:30.0/',
              'product': '', 'version': '30.0', 'asn': 'AS1'},
-            {'port': 8332, 'country_code': 'DE', 'banner': '',
-             'product': 'Bitcoin', 'version': '0.15.0', 'asn': 'AS2'},
+            {'port': 8332, 'country_code': 'DE', 'banner': JSONRPC_401,
+             'product': '', 'version': '', 'asn': 'AS2'},
+            {'port': 8333, 'country_code': 'DE', 'banner': '',
+             'product': '/Satoshi:0.15.0/', 'version': '70015', 'asn': 'AS2'},
+            # Non-Core service whose version falls in an old Core range
+            {'port': 8332, 'country_code': 'FR', 'banner': 'SSH-2.0-OpenSSH_7.4',
+             'product': 'OpenSSH', 'version': '0.15.0', 'asn': 'AS3'},
         ]
         stats = scanner.generate_statistics()
-        assert stats['total_results'] == 2
+        assert stats['total_results'] == 4
         assert stats['unique_ips'] == 2
         assert stats['rpc_exposed'] == 1
         assert stats['vulnerable_nodes'] == 1
@@ -504,7 +525,7 @@ class TestBitcoinNodeScanner:
         scanner, _ = self._make_scanner(tmp_path)
         scanner.results = [
             {'ip': '1.2.3.4', 'port': 8332, 'version': '25.0',
-             'banner': '', 'product': '', 'country_code': 'US',
+             'banner': JSONRPC_401, 'product': '', 'country_code': 'US',
              'organization': 'Org', 'asn': 'AS1'},
             {'ip': '5.6.7.8', 'port': 8333, 'version': '25.0',
              'banner': '', 'product': '', 'country_code': 'DE',
@@ -764,8 +785,11 @@ class TestOptimizedBitcoinScanner:
             'os': 'Linux', 'last_update': '',
         }
         results = [
-            {'ip': '1.2.3.4', 'port': 8332, 'version': '25.0'},
+            {'ip': '1.2.3.4', 'port': 8332, 'version': '25.0', 'banner': JSONRPC_401},
             {'ip': '5.6.7.8', 'port': 8333, 'version': '25.0'},
+            # Silent 8332 (MEDIUM, unverified) is not enriched: the host
+            # record would not reach RPC classification anyway.
+            {'ip': '9.9.9.9', 'port': 8332, 'version': '', 'banner': ''},
         ]
         scanner.enrich_critical_only(results, max_enrichments=10)
         assert scanner.credit_usage['scan_credits_used'] == 1

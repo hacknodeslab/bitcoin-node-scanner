@@ -103,31 +103,33 @@ Tracks individual scan sessions.
 | status | String(20) | running/completed/failed |
 | error_message | Text | Error details if failed |
 
-#### `vulnerabilities`
-Catalog of known CVEs.
+#### `cve_entries`
+Vulnerability catalog for Bitcoin Core, merged from two sources: NVD and Bitcoin Core's own security advisories (bitcoincore.org). Advisories are the primary source for affected versions and severity; NVD contributes CVSS and description.
 
 | Column | Type | Description |
 |--------|------|-------------|
-| id | Integer | Primary key |
-| cve_id | String(20) | CVE identifier (unique) |
-| affected_versions | Text (JSON) | List of affected versions |
-| severity | String(20) | CRITICAL/HIGH/MEDIUM/LOW |
-| cvss_score | Float | CVSS score (0-10) |
-| description | Text | Vulnerability description |
-| reference_url | String(500) | Reference URL |
-| published_date | DateTime | CVE publication date |
+| cve_id | String(20) | Primary key. CVE id, or `BCADV-YYYYMMDD-<5 hex of the page path hash>` for an advisory without CVE |
+| published | DateTime | Publication date |
+| last_modified | DateTime | Last NVD modification (null for advisory-only rows) |
+| severity | String(20) | CRITICAL/HIGH/MEDIUM/LOW/UNKNOWN |
+| cvss_score | Float | CVSS score (NVD only) |
+| description | Text | Description |
+| affected_versions | Text (JSON) | List of `{cpe?, version?, start_inc?, start_exc?, end_inc?, end_exc?}` |
+| fetched_at | DateTime | Last refresh |
+| source | String(12) | `nvd`, `bitcoincore` or `both` |
+| advisory_url | String(255) | bitcoincore.org advisory page, if any |
 
 #### `node_vulnerabilities`
-Links nodes to detected vulnerabilities.
+Links nodes to catalog entries. Only Bitcoin Core-family nodes (P2P user-agent `/Satoshi:…`) are linked, using the Core version from the user-agent — never Shodan's `version` field. Rebuild with `db-link-cves`.
 
 | Column | Type | Description |
 |--------|------|-------------|
 | id | Integer | Primary key |
 | node_id | Integer | Foreign key to nodes |
-| vulnerability_id | Integer | Foreign key to vulnerabilities |
+| cve_id | String(20) | Foreign key to cve_entries |
 | detected_at | DateTime | Detection timestamp |
 | resolved_at | DateTime | Resolution timestamp (null if active) |
-| detected_version | String(100) | Version when detected |
+| detected_version | String(100) | Core version the link was derived from |
 
 ## CLI Commands
 

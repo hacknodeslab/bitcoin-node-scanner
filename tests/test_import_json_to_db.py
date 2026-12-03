@@ -75,6 +75,9 @@ def db_setup(monkeypatch):
 # Helper factory
 # ---------------------------------------------------------------------------
 
+JSONRPC_401 = 'HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm="jsonrpc"\r\n'
+
+
 def make_node_dict(ip, port=8333, version="/Satoshi:30.0.0/", **kwargs):
     data = {
         "ip": ip,
@@ -87,6 +90,9 @@ def make_node_dict(ip, port=8333, version="/Satoshi:30.0.0/", **kwargs):
         "organization": "Example Corp",
         "banner": "Bitcoin v25",
     }
+    # Shodan stores the P2P user-agent in `product` — the only Core evidence.
+    if version and version.startswith("/Satoshi:"):
+        data["product"] = version
     data.update(kwargs)
     return data
 
@@ -271,7 +277,7 @@ class TestImportNode:
     def test_rpc_port_sets_critical_and_exposed(self, db_setup):
         importer = JSONImporter(verbose=False)
         from src.db.connection import get_db_session
-        node_data = make_node_dict("7.7.7.7", port=8332)
+        node_data = make_node_dict("7.7.7.7", port=8332, product="", banner=JSONRPC_401)
         with get_db_session() as session:
             repo = NodeRepository(session)
             result, _, _ = importer._import_node(repo, node_data)
@@ -286,20 +292,48 @@ class TestImportNode:
 
     def test_analyze_risk_level_critical_for_rpc_port(self):
         importer = JSONImporter(verbose=False)
-        assert importer._analyze_risk_level({"port": 8332}) == "CRITICAL"
+        assert importer._analyze_risk_level({"port": 8332, "banner": JSONRPC_401}) == "CRITICAL"
+
+    def test_analyze_risk_level_unverified_rpc_port_is_medium(self):
+        importer = JSONImporter(verbose=False)
+        assert importer._analyze_risk_level({"port": 8332, "banner": ""}) == "MEDIUM"
+
+    def test_analyze_risk_level_other_service_on_rpc_port_is_low(self):
+        importer = JSONImporter(verbose=False)
+        node = {"port": 8332, "product": "OpenSSH", "version": "7.4",
+                "banner": "SSH-2.0-OpenSSH_7.4"}
+        assert importer._analyze_risk_level(node) == "LOW"
+
+    def test_other_service_on_rpc_port_stored_low_not_exposed(self, db_setup):
+        importer = JSONImporter(verbose=False)
+        from src.db.connection import get_db_session
+        node_data = make_node_dict("7.7.7.8", port=8332, version="7.4",
+                                   product="OpenSSH", banner="SSH-2.0-OpenSSH_7.4")
+        with get_db_session() as session:
+            importer._import_node(NodeRepository(session), node_data)
+        with get_db_session() as session:
+            node = NodeRepository(session).find_by_ip_port("7.7.7.8", 8332)
+            assert node.risk_level == "LOW"
+            assert node.has_exposed_rpc is False
+            assert node.is_vulnerable is False
+
+    def test_non_core_service_version_is_not_vulnerable(self):
+        node = {"port": 8080, "product": "SimpleHTTPServer", "version": "0.6"}
+        assert db_importer.is_vulnerable_node(node) is False
+        assert db_importer.analyze_risk_level(node) == "LOW"
 
     def test_analyze_risk_level_medium_vulnerable_only(self):
         importer = JSONImporter(verbose=False)
         # /Satoshi:0.18.1/ is vulnerable but no dev flag
         result = importer._analyze_risk_level(
-            {"port": 8333, "version": "/Satoshi:0.18.1/"}
+            {"port": 8333, "product": "/Satoshi:0.18.1/", "version": "70015"}
         )
         assert result == "MEDIUM"
 
     def test_analyze_risk_level_high_vulnerable_plus_dev(self):
         importer = JSONImporter(verbose=False)
         result = importer._analyze_risk_level(
-            {"port": 8333, "version": "/Satoshi:0.18.99.0/"}
+            {"port": 8333, "product": "/Satoshi:0.18.99/", "version": "70015"}
         )
         assert result == "HIGH"
 

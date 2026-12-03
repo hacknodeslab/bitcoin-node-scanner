@@ -9,6 +9,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..db.models import CVEEntry as CVEEntryModel
+from ..advisories.service import refresh_advisories
+from ..db.repositories.vulnerability_repository import upsert_cve_entry
 from .client import NVDClient
 from .models import CVEEntry, NVDAPIError
 
@@ -66,48 +68,25 @@ class NVDService:
         return datetime.now(timezone.utc).replace(tzinfo=None) - last_fetched > self._ttl
 
     def _upsert_entry(self, values: dict) -> None:
-        """Insert-or-update one catalog row, atomically on the target dialect.
-
-        Two overlapping refreshes can both miss a new `cve_id` on SELECT;
-        `ON CONFLICT DO UPDATE` makes the second one update instead of
-        raising an IntegrityError. `session.merge()` (the previous fix) is
-        dialect-agnostic but not atomic against that race — see
-        docs/state-machines.md §4.
-        """
-        dialect = self._session.get_bind().dialect.name
-        if dialect == "postgresql":
-            from sqlalchemy.dialects.postgresql import insert as pg_insert
-
-            stmt = pg_insert(CVEEntryModel).values(**values)
-            set_ = {k: getattr(stmt.excluded, k) for k in values if k != "cve_id"}
-            self._session.execute(
-                stmt.on_conflict_do_update(index_elements=["cve_id"], set_=set_)
-            )
-            return
-        if dialect == "sqlite":
-            from sqlalchemy.dialects.sqlite import insert as sqlite_insert
-
-            stmt = sqlite_insert(CVEEntryModel).values(**values)
-            set_ = {k: getattr(stmt.excluded, k) for k in values if k != "cve_id"}
-            self._session.execute(
-                stmt.on_conflict_do_update(index_elements=["cve_id"], set_=set_)
-            )
-            return
-        # Unknown dialect: merge fallback (select-then-write, not atomic).
-        self._session.merge(CVEEntryModel(**values))
+        """Insert-or-update one catalog row, atomically (see ``upsert_cve_entry``)."""
+        upsert_cve_entry(self._session, values)
 
     def _refresh(self) -> None:
         """Fetch fresh CVE data from NVD and upsert into the database."""
         client = NVDClient()
         entries: List[CVEEntry] = client.fetch_bitcoin_cves()
 
-        # Snapshot existing affected_versions hashes so we can detect changes.
-        previous = {
-            row[0]: row[1]
-            for row in self._session.execute(
-                select(CVEEntryModel.cve_id, CVEEntryModel.affected_versions)
-            ).all()
-        }
+        # Snapshot existing affected_versions hashes so we can detect changes,
+        # and each row's source: rows already merged with a Bitcoin Core
+        # advisory keep the advisory's affected versions and severity.
+        previous = {}
+        advisory_backed = set()
+        for cve_id, affected, source in self._session.execute(
+            select(CVEEntryModel.cve_id, CVEEntryModel.affected_versions, CVEEntryModel.source)
+        ).all():
+            previous[cve_id] = affected
+            if source in ("bitcoincore", "both"):
+                advisory_backed.add(cve_id)
 
         now = datetime.now(timezone.utc).replace(tzinfo=None)
         stored = 0
@@ -117,11 +96,7 @@ class NVDService:
                 # Defensive: client should already have skipped non-Bitcoin-Core CVEs
                 continue
             new_affected_json = json.dumps(entry.affected_versions)
-            prev_affected = previous.get(entry.cve_id)
-            if prev_affected is None or prev_affected != new_affected_json:
-                changed_cves += 1
-
-            self._upsert_entry({
+            values = {
                 "cve_id": entry.cve_id,
                 "published": entry.published,
                 "last_modified": entry.last_modified,
@@ -130,11 +105,34 @@ class NVDService:
                 "description": entry.description,
                 "affected_versions": new_affected_json,
                 "fetched_at": now,
-            })
+                "source": "nvd",
+            }
+            if entry.cve_id in advisory_backed:
+                # NVD contributes CVSS, description and its severity; ranges
+                # stay the advisory's. The advisory merge that runs right
+                # after re-applies the advisory's severity when it states one,
+                # so NVD keeps updating rows whose advisory has none.
+                del values["affected_versions"]
+                values["source"] = "both"
+            else:
+                prev_affected = previous.get(entry.cve_id)
+                if prev_affected is None or prev_affected != new_affected_json:
+                    changed_cves += 1
+
+            self._upsert_entry(values)
             stored += 1
 
         self._session.commit()
         logger.info("NVD cache refreshed: %d entries stored, %d new/changed", stored, changed_cves)
+
+        # Bitcoin Core's own advisories are the primary source for Core: merge
+        # them on top. Their failure (network, parse, a bad override, a DB
+        # error) must never fail the NVD refresh, which is already committed.
+        try:
+            changed_cves += refresh_advisories(self._session)
+        except Exception as exc:  # noqa: BLE001 - isolation boundary by design
+            self._session.rollback()
+            logger.warning("Bitcoin Core advisories not refreshed: %s", exc)
 
         if changed_cves and os.getenv("NVD_AUTO_RELINK", "true").lower() in {"1", "true", "yes"}:
             self._relink_all_nodes()
@@ -143,6 +141,7 @@ class NVDService:
         """Rebuild node_vulnerabilities for every node using the refreshed catalog."""
         from ..db.models import Node
         from ..db.repositories import VulnerabilityRepository
+        from ..db.repositories.node_repository import update_derived_fields
         from .matcher import CVEMatcher
 
         entries = list(self._session.scalars(select(CVEEntryModel)).all())
@@ -152,13 +151,13 @@ class NVDService:
         added = resolved = is_vuln_changed = 0
         nodes = list(self._session.scalars(select(Node)).all())
         for node in nodes:
-            expected = matcher.matches_for(node.version)
+            expected = matcher.matches_for_node(node.user_agent, node.banner)
             a, r = vuln_repo.sync_node_links(node, expected)
             added += a
             resolved += r
             desired = bool(expected)
             if node.is_vulnerable != desired:
-                node.is_vulnerable = desired
+                update_derived_fields(self._session, node.id, is_vulnerable=desired)
                 is_vuln_changed += 1
         self._session.commit()
         logger.info(

@@ -19,6 +19,15 @@ import yaml
 from dotenv import load_dotenv, find_dotenv
 
 from src.safe_paths import UnsafePathError
+from src.analyzer import (
+    compute_risk_level,
+    is_dev_core_version,
+    is_vulnerable_core_node,
+    is_vulnerable_core_version,
+    is_vulnerable_version_string,
+    node_has_exposed_rpc,
+)
+from src.node_identity import EVIDENCE_UNVERIFIED, EVIDENCE_VERIFIED, core_version, rpc_evidence
 
 # Load environment variables from .env file
 load_dotenv(find_dotenv(), override=True)
@@ -351,7 +360,7 @@ class BitcoinNodeScanner:
         for result in self.results:
             if result['port'] == 8332:  # RPC
                 critical_ips.add(result['ip'])
-            elif self.is_vulnerable_version(self.extract_version_from_banner(result)):
+            elif is_vulnerable_core_node(result, Config.VULNERABLE_VERSIONS.keys()):
                 critical_ips.add(result['ip'])
 
         self.log(f"Critical nodes identified: {len(critical_ips)}")
@@ -374,48 +383,14 @@ class BitcoinNodeScanner:
         self.log(f"Enrichment completed: {enriched} hosts")
 
     def is_vulnerable_version(self, version: str) -> bool:
-        """Check if version is known vulnerable"""
-        for vuln_version in Config.VULNERABLE_VERSIONS.keys():
-            if vuln_version in version:
-                return True
-
-        try:
-            if 'Satoshi:0.' in version:
-                ver_num = version.split(':')[1].split('.')[1]
-                if int(ver_num) < 21:
-                    return True
-        except (IndexError, ValueError):
-            pass
-
-        return False
+        """Check if version is known vulnerable (whole-version comparison)."""
+        return is_vulnerable_version_string(version, Config.VULNERABLE_VERSIONS.keys())
 
     def analyze_risk_level(self, result: Dict) -> str:
-        """Determine node risk level"""
-        risk_factors = []
-
-        if result['port'] == 8332:
-            return 'CRITICAL'
-
-        version_str = self.extract_version_from_banner(result)
-        if self.is_vulnerable_version(version_str):
-            risk_factors.append('vulnerable_version')
-
-        if '.99.' in version_str:
-            risk_factors.append('dev_version')
-
-        enrichment = result.get('enrichment', {})
-        if enrichment:
-            ports = enrichment.get('all_ports', [])
-            high_risk_exposed = [p for p in ports if p in Config.HIGH_RISK_PORTS]
-            if len(high_risk_exposed) > 2:
-                risk_factors.append('multiple_services')
-
-        if len(risk_factors) >= 2:
-            return 'HIGH'
-        elif len(risk_factors) == 1:
-            return 'MEDIUM'
-        else:
-            return 'LOW'
+        """Determine node risk level (single rule: ``analyzer.compute_risk_level``)."""
+        return compute_risk_level(
+            result, Config.VULNERABLE_VERSIONS.keys(), Config.HIGH_RISK_PORTS.keys()
+        )[0]
 
     def generate_statistics(self) -> Dict:
         """Generate scan statistics"""
@@ -447,13 +422,16 @@ class BitcoinNodeScanner:
             risk_dist[risk] += 1
         stats['risk_distribution'] = dict(risk_dist)
 
+        vulnerable_versions = list(Config.VULNERABLE_VERSIONS.keys())
         vulnerable_count = sum(
             1 for r in self.results
-            if self.is_vulnerable_version(self.extract_version_from_banner(r))
+            if is_vulnerable_core_version(
+                core_version(r.get('product'), r.get('banner')), vulnerable_versions
+            )
         )
         stats['vulnerable_nodes'] = vulnerable_count
 
-        rpc_exposed = sum(1 for r in self.results if r['port'] == 8332)
+        rpc_exposed = sum(1 for r in self.results if node_has_exposed_rpc(r))
         stats['rpc_exposed'] = rpc_exposed
 
         return stats
@@ -549,7 +527,10 @@ class BitcoinNodeScanner:
         report.append("-"*80)
         for version, count in list(stats['version_distribution'].items())[:20]:
             percentage = (count / stats['total_results'] * 100) if stats['total_results'] > 0 else 0
-            vulnerable = "⚠ VULNERABLE" if self.is_vulnerable_version(version) else ""
+            # Only Core user-agent versions ("Satoshi:X") can be vulnerable Core;
+            # "SimpleHTTPServer:0.6" is another product, not an old Core.
+            is_core = str(version).startswith("Satoshi:")
+            vulnerable = "⚠ VULNERABLE" if is_core and self.is_vulnerable_version(version) else ""
             report.append(f"{version:40} {count:6} ({percentage:5.2f}%) {vulnerable}")
         report.append("")
 
@@ -620,13 +601,17 @@ class BitcoinNodeScanner:
         """Get risk level reason"""
         reasons = []
 
-        if result['port'] == 8332:
+        evidence = rpc_evidence(result.get('port'), result.get('banner'), result.get('product'))
+        if evidence == EVIDENCE_VERIFIED:
             reasons.append("RPC_EXPOSED")
+        elif evidence == EVIDENCE_UNVERIFIED:
+            reasons.append("RPC_PORT_UNVERIFIED")
 
-        if self.is_vulnerable_version(result.get('version', '')):
+        cv = core_version(result.get('product'), result.get('banner'))
+        if is_vulnerable_core_version(cv, Config.VULNERABLE_VERSIONS.keys()):
             reasons.append("VULNERABLE_VERSION")
 
-        if '.99.' in result.get('version', ''):
+        if is_dev_core_version(result):
             reasons.append("DEV_VERSION")
 
         enrichment = result.get('enrichment', {})

@@ -1,0 +1,74 @@
+<html><body><article class="post h-entry">
+    <div class="headline-wrap">
+      
+        <h1 class="p-name"><a href="/en/2024/10/08/disclose-large-inv-to-send/" rel="bookmark" title="Disclosure of DoS due to inv-to-send sets growing too large">Disclosure of DoS due to inv-to-send sets growing too large</a></h1>
+      
+      
+        <span hidden class="p-author">
+          by .
+        </span>
+      
+    </div><!--/ .headline-wrap -->
+    <div class="article-wrap">
+      <div class="e-content">
+        <p>Before Bitcoin Core v25.0, the per-peer <code class="language-plaintext highlighter-rouge">m_tx_inventory_to_send</code> sets could grow
+too large to a point where sorting these sets when constructing inventory
+messages would affect the node’s ability to communicate with its peers. Network
+conditions in early May 2023 triggered this DoS and affected block and transaction
+propagation.</p>
+
+<p>This issue is considered <strong>Medium</strong> severity.</p>
+
+<h2 id="details">Details</h2>
+
+<p>As part of transaction relay, Bitcoin Core maintains a per-peer
+<code class="language-plaintext highlighter-rouge">m_tx_inventory_to_send</code> set with transactions that should be announced to the
+peer. When constructing an inventory message for a peer, the set is sorted by
+transaction dependencies and feerate to prioritize high-feerate transactions and
+to avoid leaking the order the node learned about the transactions. Before
+Bitcoin Core v25.0, when constructing inventory messages, relevant (still in
+mempool, not yet announced to us by the peer, above the fee filter) transactions
+were being drained at a rate of 7 transactions per second.</p>
+
+<p>In early May 2023, increased network activity caused the sets to grow faster
+than they were being drained resulting in significant time spent sorting the
+sets in the P2P communication thread. Additionally, peers that only listen for
+transaction announcements but never announce any themselves (commonly referred
+to as “spy nodes”), amplified this by having huge sets (with transactions they
+already know about) that take a long time to sort. It was observed that sorting
+took up nearly the complete time spent in the P2P communication thread, which
+significantly affected block and transaction propagation as well as keeping
+connection with peers alive.</p>
+
+<p>This was fixed in <a href="https://github.com/bitcoin/bitcoin/pull/27610">#27610</a> by 1)
+earlier removing transactions that aren’t in the mempool anymore and 2) by
+dynamically increasing the set drainage rate depending on the set size.</p>
+
+<h2 id="attribution">Attribution</h2>
+
+<p>Credit goes to Anthony Towns for working on a fix and to b10c for initially
+reporting and narrowing the problem down to the slow inv-to-send sorting.</p>
+
+<h2 id="timeline">Timeline</h2>
+
+<ul>
+  <li>2023-05-02 - Problem first observed and reported</li>
+  <li>2023-05-11 - Fix is merged (<a href="https://github.com/bitcoin/bitcoin/pull/27610">#27610</a>)</li>
+  <li>2023-05-25 - v25.0 is released</li>
+  <li>2024-10-09 - Public disclosure</li>
+</ul>
+
+
+      </div>
+      <hr />
+      <footer role="contentinfo">
+        <p class="byline">
+          <strong>Disclosure of DoS due to inv-to-send sets growing too large</strong>
+          was published on
+          <time class="dt-published" datetime="2024-10-08T00:00:00-04:00">
+            October 08, 2024</time>.
+        </p>
+      </footer>
+
+    </div><!-- /.article-wrap -->
+  </article></body></html>

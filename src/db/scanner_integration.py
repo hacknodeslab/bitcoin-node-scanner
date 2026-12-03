@@ -14,6 +14,7 @@ from typing import Dict, List, Optional, Any
 
 from sqlalchemy import select
 
+from ..analyzer import is_dev_core_version, node_has_exposed_rpc
 from ..example_ips import is_example_ip
 from .connection import get_db_session, is_database_configured, init_db
 from .repositories import NodeRepository, ScanRepository, VulnerabilityRepository
@@ -86,10 +87,10 @@ class DatabaseScannerMixin:
             # CVE to this version, so the dashboard pill stays consistent with
             # `node_vulnerabilities`.
             matcher = self._get_cve_matcher(session)
-            expected = matcher.matches_for(node_data.get("version") or "")
+            expected = matcher.matches_for_node(node_data.get("product"), node_data.get("banner"))
             db_data["is_vulnerable"] = bool(expected)
-            db_data["has_exposed_rpc"] = node_data.get("port") == 8332
-            db_data["is_dev_version"] = ".99." in node_data.get("version", "")
+            db_data["has_exposed_rpc"] = node_has_exposed_rpc(node_data)
+            db_data["is_dev_version"] = is_dev_core_version(node_data)
 
             node = node_repo.upsert(db_data)
 
@@ -269,10 +270,10 @@ class DatabaseScannerMixin:
                 db_data = self._map_node_data(node_data)
                 db_data["risk_level"] = self.analyze_risk_level(node_data)
                 db_data["is_vulnerable"] = bool(
-                    matcher.matches_for(node_data.get("version") or "")
+                    matcher.matches_for_node(node_data.get("product"), node_data.get("banner"))
                 )
-                db_data["has_exposed_rpc"] = node_data.get("port") == 8332
-                db_data["is_dev_version"] = ".99." in node_data.get("version", "")
+                db_data["has_exposed_rpc"] = node_has_exposed_rpc(node_data)
+                db_data["is_dev_version"] = is_dev_core_version(node_data)
                 db_nodes.append(db_data)
 
             count = node_repo.bulk_upsert(db_nodes)
@@ -293,7 +294,7 @@ class DatabaseScannerMixin:
                     continue
                 if scan:
                     scan_repo.add_node(scan, node)
-                expected = matcher.matches_for(node.version)
+                expected = matcher.matches_for_node(node.user_agent, node.banner)
                 vuln_repo.sync_node_links(node, expected)
 
             return count

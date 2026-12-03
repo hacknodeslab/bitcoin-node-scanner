@@ -1,0 +1,96 @@
+"""db-reclassify: recompute risk_level / has_exposed_rpc / is_dev_version in place."""
+import argparse
+from contextlib import contextmanager
+from unittest.mock import patch
+
+import pytest
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from src.db.cli import cmd_reclassify, main
+from src.db.models import Base, Node
+
+JSONRPC_401 = 'HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm="jsonrpc"\r\n'
+
+
+@pytest.fixture
+def Session():
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False},
+                           poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine)
+    with factory() as s:
+        # Stored with the old rule: anything on 8332 = CRITICAL + exposed.
+        s.add_all([
+            Node(ip="10.0.0.1", port=8332, user_agent="OpenSSH", version="7.4",
+                 banner="SSH-2.0-OpenSSH_7.4", risk_level="CRITICAL", has_exposed_rpc=True),
+            Node(ip="10.0.0.2", port=8332, user_agent=None, version=None, banner="",
+                 risk_level="CRITICAL", has_exposed_rpc=True),
+            Node(ip="10.0.0.3", port=8332, user_agent=None, banner=JSONRPC_401,
+                 risk_level="CRITICAL", has_exposed_rpc=True),
+            Node(ip="10.0.0.4", port=8080, user_agent="SimpleHTTPServer", version="0.6",
+                 banner="HTTP/1.0 200 OK", risk_level="LOW", has_exposed_rpc=False),
+            Node(ip="10.0.0.5", port=8333, user_agent="/Satoshi:0.18.0/", version="70015",
+                 banner="", risk_level="LOW", has_exposed_rpc=False),
+        ])
+        s.commit()
+    yield factory
+    engine.dispose()
+
+
+def _run(Session, dry_run):
+    @contextmanager
+    def fake_session():
+        s = Session()
+        try:
+            yield s
+        finally:
+            s.close()
+
+    with patch("src.db.cli.is_database_configured", return_value=True), \
+         patch("src.db.cli.init_db"), \
+         patch("src.db.cli.get_db_session", fake_session):
+        return cmd_reclassify(argparse.Namespace(dry_run=dry_run))
+
+
+def _levels(Session):
+    with Session() as s:
+        return {n.ip: (n.risk_level, n.has_exposed_rpc) for n in s.scalars(select(Node))}
+
+
+def test_dry_run_reports_without_writing(Session, capsys):
+    stored = _levels(Session)
+    assert _run(Session, dry_run=True) == 0
+    assert _levels(Session) == stored
+    out = capsys.readouterr().out
+    assert "dry run" in out
+    assert "CRITICAL         3       1" in out
+    assert "Nodes changed: 3" in out
+
+
+def test_apply_rewrites_stale_classifications(Session, capsys):
+    assert _run(Session, dry_run=False) == 0
+    assert _levels(Session) == {
+        "10.0.0.1": ("LOW", False),        # OpenSSH on 8332
+        "10.0.0.2": ("MEDIUM", False),     # silent 8332: unverified
+        "10.0.0.3": ("CRITICAL", True),    # JSON-RPC signature
+        "10.0.0.4": ("LOW", False),        # SimpleHTTPServer 0.6
+        "10.0.0.5": ("MEDIUM", False),     # Core 0.18.0: vulnerable version
+    }
+    # Idempotent
+    capsys.readouterr()
+    _run(Session, dry_run=False)
+    assert "Nodes changed: 0" in capsys.readouterr().out
+
+
+def test_cli_entrypoint_dispatches(Session):
+    with patch("src.db.cli.cmd_reclassify", return_value=0) as cmd, \
+         patch("sys.argv", ["cli", "db-reclassify", "--dry-run"]):
+        assert main() == 0
+    assert cmd.call_args[0][0].dry_run is True
+
+
+def test_requires_database(capsys):
+    with patch("src.db.cli.is_database_configured", return_value=False):
+        assert cmd_reclassify(argparse.Namespace(dry_run=True)) == 1

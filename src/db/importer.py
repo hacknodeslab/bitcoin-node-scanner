@@ -15,6 +15,15 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
+from ..analyzer import (
+    compute_risk_level,
+    is_dev_core_version,
+    is_vulnerable_core_version,
+    is_vulnerable_version_string,
+    node_has_exposed_rpc,
+    _default_config,
+)
+from ..node_identity import core_version
 from .repositories import NodeRepository, ScanRepository
 
 logger = logging.getLogger(__name__)
@@ -38,44 +47,19 @@ def merge_tag(tags_json: Optional[str], tag: str) -> str:
 
 
 def is_vulnerable_version(version: str) -> bool:
-    """Check if version is known vulnerable."""
-    # Load vulnerable versions from config
-    try:
-        from src.scanner import Config
-        for vuln_version in Config.VULNERABLE_VERSIONS.keys():
-            if vuln_version in version:
-                return True
-    except ImportError:
-        pass
-
-    # Basic check for old versions
-    if "Satoshi:0." in version:
-        try:
-            ver_num = version.split(":")[1].split(".")[1]
-            if int(ver_num) < 21:
-                return True
-        except (IndexError, ValueError):
-            pass
-
-    return False
+    """Check if version is known vulnerable (whole-version comparison)."""
+    return is_vulnerable_version_string(version, _default_config()[0])
 
 
 def analyze_risk_level(node_data: Dict[str, Any]) -> str:
-    """Determine risk level for a node."""
-    if node_data.get("port") == 8332:
-        return "CRITICAL"
+    """Determine risk level for a node (single rule: ``analyzer.compute_risk_level``)."""
+    return compute_risk_level(node_data)[0]
 
-    risk_factors = 0
-    if is_vulnerable_version(node_data.get("version", "")):
-        risk_factors += 1
-    if ".99." in node_data.get("version", ""):
-        risk_factors += 1
 
-    if risk_factors >= 2:
-        return "HIGH"
-    elif risk_factors == 1:
-        return "MEDIUM"
-    return "LOW"
+def is_vulnerable_node(node_data: Dict[str, Any]) -> bool:
+    """Known-vulnerable Bitcoin Core version; False for any non-Core service."""
+    cv = core_version(node_data.get("product") or node_data.get("user_agent"), node_data.get("banner"))
+    return is_vulnerable_core_version(cv, _default_config()[0])
 
 
 def extract_nodes(data: Any) -> List[Dict[str, Any]]:
@@ -126,15 +110,30 @@ def import_node(
         "asn": node_data.get("asn"),
         "asn_name": node_data.get("organization") or node_data.get("isp") or node_data.get("asn_name"),
         "version": node_data.get("version"),
-        "user_agent": node_data.get("product"),
+        # Scanner dumps call the P2P user-agent `product`; db-export dumps
+        # call it `user_agent`. Persist whichever is present, so the stored
+        # row carries the same evidence the classification used.
+        "user_agent": node_data.get("product") or node_data.get("user_agent"),
         "banner": node_data.get("banner"),
     }
 
-    # Determine risk level
-    db_data["risk_level"] = analyze_risk_level(node_data)
-    db_data["is_vulnerable"] = is_vulnerable_version(node_data.get("version", ""))
-    db_data["has_exposed_rpc"] = port == 8332
-    db_data["is_dev_version"] = ".99." in node_data.get("version", "")
+    # Classify the evidence the row will hold after this write: on an update,
+    # fields omitted from the dump (None) keep their stored values.
+    evidence = {
+        "port": port,
+        "version": db_data["version"],
+        "user_agent": db_data["user_agent"],
+        "banner": db_data["banner"],
+        "enrichment": node_data.get("enrichment"),
+    }
+    if existing is not None:
+        for key in ("version", "user_agent", "banner"):
+            if evidence[key] is None:
+                evidence[key] = getattr(existing, key)
+    db_data["risk_level"] = analyze_risk_level(evidence)
+    db_data["is_vulnerable"] = is_vulnerable_node(evidence)
+    db_data["has_exposed_rpc"] = node_has_exposed_rpc(evidence)
+    db_data["is_dev_version"] = is_dev_core_version(evidence)
 
     # Provenance marker: records from the --ips host-lookup mode carry a
     # `query` of "ip-list:<file>" and the operator-supplied `source_tag`

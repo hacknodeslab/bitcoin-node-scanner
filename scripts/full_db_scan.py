@@ -22,6 +22,8 @@ import shodan
 from src.db.connection import init_db, get_db_session, is_database_configured
 from src.db.repositories import NodeRepository, ScanRepository
 from src.scanner import BitcoinNodeScanner
+from src.analyzer import is_dev_core_version, node_has_exposed_rpc
+from src.node_identity import core_version
 
 
 QUERY = "product:Satoshi"
@@ -56,11 +58,20 @@ def map_match(match: dict, scanner: BitcoinNodeScanner) -> dict:
         "asn_name": match.get("org"),
         "version": version,
         "banner": match.get("data", "")[:500],
-        "risk_level": scanner.analyze_risk_level({"port": port, "version": version or ""}),
-        "is_vulnerable": scanner.is_vulnerable_version(version or ""),
-        "has_exposed_rpc": port == 8332,
-        "is_dev_version": ".99." in (version or ""),
     }
+    # Classification sees the full banner and the product (P2P user-agent),
+    # the same inputs every other write path uses.
+    # Classified on the stored (truncated) banner, so a later db-reclassify
+    # reaches the same verdict from the same evidence.
+    evidence = {"port": port, "version": version or "",
+                "banner": node_data["banner"], "product": match.get("product", "")}
+    cv = core_version(evidence["product"], evidence["banner"])
+    node_data.update({
+        "risk_level": scanner.analyze_risk_level(evidence),
+        "is_vulnerable": cv is not None and scanner.is_vulnerable_version(f"Satoshi:{cv}"),
+        "has_exposed_rpc": node_has_exposed_rpc(evidence),
+        "is_dev_version": is_dev_core_version(evidence),
+    })
     return node_data
 
 
