@@ -306,48 +306,55 @@ export function NodeTable(props: NodeTableProps = {}) {
 
   return (
     <div data-testid="node-table" className="flex flex-col min-h-0">
-      <div
-        className={cn(
-          "grid gap-[14px] px-[14px] py-[9px] border-b border-border",
-          GRID_TEMPLATE,
-        )}
-      >
-        {COLUMNS.map((col) => (
-          <HeaderCell
-            key={col.key}
-            col={col}
-            sortBy={sortBy}
-            sortDir={sortDir}
-            onSort={handleSort}
-          />
-        ))}
-      </div>
+      {/* Shared horizontal scroll: header and rows move together on narrow
+          screens; min width = fixed tracks (610px) + gaps (84px) + padding
+          (28px). */}
+      <div className="flex-1 min-h-0 overflow-x-auto flex flex-col">
+        <div className="w-full min-w-[722px] flex flex-col flex-1 min-h-0">
+          <div
+            className={cn(
+              "grid gap-[14px] px-[14px] py-[9px] border-b border-border",
+              GRID_TEMPLATE,
+            )}
+          >
+            {COLUMNS.map((col) => (
+              <HeaderCell
+                key={col.key}
+                col={col}
+                sortBy={sortBy}
+                sortDir={sortDir}
+                onSort={handleSort}
+              />
+            ))}
+          </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto" data-testid="node-table-body">
-        {error ? (
-          <TableRow>
-            <span role="alert" className="text-body-sm text-alert">
-              · nodes failed to load
-            </span>
-          </TableRow>
-        ) : isLoading || !nodes ? (
-          <TableRow>
-            <span className="text-body-sm text-muted">· loading nodes…</span>
-          </TableRow>
-        ) : nodes.length === 0 ? (
-          <TableRow>
-            <span className="text-body-sm text-muted">· no nodes match the current filters</span>
-          </TableRow>
-        ) : (
-          nodes.map((n) => (
-            <NodeRow
-              key={n.id}
-              node={n}
-              selected={props.selectedIp === n.ip}
-              onSelect={() => props.onSelectNode?.(n.ip)}
-            />
-          ))
-        )}
+          <div className="flex-1 min-h-0 overflow-y-auto" data-testid="node-table-body">
+            {error ? (
+              <TableRow>
+                <span role="alert" className="text-body-sm text-alert">
+                  · nodes failed to load
+                </span>
+              </TableRow>
+            ) : isLoading || !nodes ? (
+              <TableRow>
+                <span className="text-body-sm text-muted">· loading nodes…</span>
+              </TableRow>
+            ) : nodes.length === 0 ? (
+              <TableRow>
+                <span className="text-body-sm text-muted">· no nodes match the current filters</span>
+              </TableRow>
+            ) : (
+              nodes.map((n) => (
+                <NodeRow
+                  key={n.id}
+                  node={n}
+                  selected={props.selectedIp === n.ip}
+                  onSelect={() => props.onSelectNode?.(n.ip)}
+                />
+              ))
+            )}
+          </div>
+        </div>
       </div>
 
       {!hasInjected ? (
