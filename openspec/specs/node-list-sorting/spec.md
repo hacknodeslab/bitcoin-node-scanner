@@ -24,3 +24,14 @@ The API SHALL accept `sort_by` and `sort_dir` query parameters on `GET /api/v1/n
 #### Scenario: Sort combines with filters
 - **WHEN** request includes `?risk_level=HIGH&sort_by=ip&sort_dir=asc`
 - **THEN** only HIGH risk nodes are returned, sorted by IP ascending
+
+### Requirement: Sorting by CVE count requires a risk token
+`GET /api/v1/nodes` SHALL accept `sort_by=cve_count` only when the request carries a token from `RISK_ACCESS_TOKENS`; without such a token the parameter SHALL be rejected with HTTP 401 — never silently fallen back to `last_seen` — because ordering nodes by exploitability leaks the same per-IP ranking the gated fields protect. All other sort keys remain public and keep the existing fallback behavior for unknown values.
+
+#### Scenario: CVE-count sort with token
+- **WHEN** a request with a valid risk token uses `?sort_by=cve_count&sort_dir=desc`
+- **THEN** nodes are ordered by their active-CVE count, highest first
+
+#### Scenario: CVE-count sort without token
+- **WHEN** a request uses `?sort_by=cve_count` without a risk token
+- **THEN** the API responds 401
