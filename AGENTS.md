@@ -34,6 +34,7 @@ python -m src.db.cli stats --days 30
 python -m src.db.cli db-trends --days 30 --granularity week
 python -m src.db.cli db-export --output export.json
 python -m src.db.cli enrich-geo          # Retroactively enrich geo data
+python scripts/freshness_report.py       # Data freshness per source (add --json for machine output)
 python -m src.db.cli db-link-cves        # (Re)build node→CVE links from cve_entries
 python -m src.db.cli db-link-cves --scan-id 5  # limit to nodes of one scan
 ```
