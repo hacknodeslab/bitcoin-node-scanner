@@ -91,7 +91,7 @@ Repository pattern in `db/repositories/` abstracts all queries. `db/scanner_inte
 
 FastAPI app mounted at `src/web/main.py`. Authentication via API key + CSRF (`auth.py`). Routers:
 - `GET /api/v1/nodes` — Paginated, filterable node list
-- `GET /api/v1/stats` — Aggregate statistics (all-time counts + `period_stats` mirroring CLI `stats`, scoped by `days`)
+- `GET /api/v1/stats` — Aggregate statistics (all-time counts + `period_stats` mirroring CLI `stats`, scoped by `days` + `freshness` block: per-source data age, shared with `scripts/freshness_report.py` via `db/freshness.py`)
 - `POST /api/v1/scans`, `GET /api/v1/scans/{job_id}` — Background scan jobs
 - `POST /api/v1/enrichment/run` — Background IP-reputation batch
 - `POST /api/v1/enrich-geo` — Background MaxMind geo enrichment (shares the `enrichment` job_type single-flight; batch loop shared with the CLI in `db/geo_enrichment.py`)
