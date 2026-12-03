@@ -9,6 +9,11 @@ is free to use but some commercial use requires a Spamhaus agreement — drop
 `spamhaus_drop` from BLOCKLISTS if that applies; abuse.ch Feodo Tracker and
 ThreatFox are CC0; the Tor bulk exit list is public.
 
+ThreatFox: since 2026-10-21 abuse.ch requires a free Auth-Key for file
+exports (https://auth.abuse.ch/). Set THREATFOX_AUTH_KEY to enable the feed;
+without it the feed is skipped (not counted as failed, so results stay
+non-partial). The export is a zip; `_http_get` decompresses it.
+
 URLhaus was evaluated and dropped: its bulk export is URL-shaped (hosts are
 a mix of domains and IPs), so there is no clean IP-shaped feed to match
 against. Recorded here per openspec add-risk-classification (ip-enrichment).
@@ -20,6 +25,7 @@ import ipaddress
 import logging
 import os
 import time
+import zipfile
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional, Sequence, Tuple, Union
 
@@ -72,10 +78,29 @@ BLOCKLISTS: Dict[str, BlocklistSpec] = {
             "https://www.spamhaus.org/drop/dropv6.txt",
         )),
         BlocklistSpec("feodo", ("https://feodotracker.abuse.ch/downloads/ipblocklist.txt",)),
-        BlocklistSpec("threatfox", ("https://threatfox.abuse.ch/export/csv/",), parse_threatfox),
+        # {auth_key} is filled from THREATFOX_AUTH_KEY at load time.
+        BlocklistSpec("threatfox", (
+            "https://threatfox-api.abuse.ch/v2/files/exports/{auth_key}/full.csv.zip",
+        ), parse_threatfox),
         BlocklistSpec("tor_exit", ("https://check.torproject.org/torbulkexitlist",)),
     )
 }
+
+
+class FeedNotConfiguredError(Exception):
+    """A feed needs configuration (e.g. an auth key) that is not present."""
+
+
+def _resolve_urls(spec: BlocklistSpec) -> Tuple[str, ...]:
+    """Fill URL placeholders from the environment."""
+    if "{auth_key}" not in "".join(spec.urls):
+        return spec.urls
+    key = os.getenv("THREATFOX_AUTH_KEY", "").strip()
+    if not key:
+        raise FeedNotConfiguredError(
+            "THREATFOX_AUTH_KEY not set — get a free key at https://auth.abuse.ch/"
+        )
+    return tuple(url.replace("{auth_key}", key) for url in spec.urls)
 
 
 def cache_dir() -> str:
@@ -172,6 +197,11 @@ class BlocklistEnricher:
     def _http_get(url: str) -> str:
         resp = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=30)
         resp.raise_for_status()
+        if url.endswith(".zip"):
+            # abuse.ch exports are zipped; each archive holds one CSV member.
+            with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
+                name = next(n for n in zf.namelist() if n.endswith(".csv"))
+                return zf.read(name).decode("utf-8", "replace")
         return resp.text
 
     def _cache_path(self, list_id: str, index: int) -> str:
@@ -213,8 +243,15 @@ class BlocklistEnricher:
             spec = BLOCKLISTS[list_id]
             parser = spec.parser or parse_networks
             try:
+                urls = _resolve_urls(spec)
+            except FeedNotConfiguredError as exc:
+                # Not configured (e.g. missing auth key): skip the feed without
+                # flagging results partial — it is off, not failing.
+                logger.warning("blocklist %s skipped: %s", list_id, exc)
+                continue
+            try:
                 nets: List[_Network] = []
-                for i, url in enumerate(spec.urls):
+                for i, url in enumerate(urls):
                     nets.extend(parser(self._load_url(list_id, i, url)))
                 matchers[list_id] = _Matcher(nets)
             except Exception as exc:

@@ -324,12 +324,19 @@ LISTS = {
         "; v6\n2001:db8:abcd::/48 ; SBL2\n",
     "https://feodotracker.abuse.ch/downloads/ipblocklist.txt":
         "# feodo\n10.9.9.9\n",
-    "https://threatfox.abuse.ch/export/csv/":
+    "https://threatfox-api.abuse.ch/v2/files/exports/test-key/full.csv.zip":
         '"first_seen","ioc_id","ioc_value","ioc_type","malware","malware_alias"\n'
         '"2026-01-01 00:00:00","1","10.7.7.7:443","ip:port","loader.win","AgentTesla"\n'
         '"2026-01-01 00:00:01","2","evil.example","domain","loader.win","AgentTesla"\n'
         '"2026-01-01 00:00:02","3","http://evil.example/p","url","loader.win","AgentTesla"\n',
 }
+
+THREATFOX_URL = "https://threatfox-api.abuse.ch/v2/files/exports/test-key/full.csv.zip"
+
+
+@pytest.fixture
+def threatfox_key(monkeypatch):
+    monkeypatch.setenv("THREATFOX_AUTH_KEY", "test-key")
 
 
 @pytest.fixture
@@ -376,14 +383,46 @@ class TestBlocklists:
         assert [str(n) for n in nets] == ["1.2.3.0/24", "2001:db8::/32", "5.6.7.8/32"]
 
     def test_parse_threatfox_keeps_ip_port_rows(self):
-        nets = parse_threatfox(LISTS["https://threatfox.abuse.ch/export/csv/"])
+        nets = parse_threatfox(LISTS[THREATFOX_URL])
         assert [str(n) for n in nets] == ["10.7.7.7/32"]
 
-    def test_threatfox_hit_lands_in_blocklists(self, cache):
+    def test_threatfox_hit_lands_in_blocklists(self, cache, threatfox_key):
         e = BlocklistEnricher(["threatfox"], fetch=_fetcher(LISTS))
         r = e.enrich(["10.7.7.7", "8.8.8.8"])
         assert r["10.7.7.7"]["fields"]["blocklists"] == ["threatfox"]
         assert r["8.8.8.8"]["fields"]["blocklists"] == []
+
+    def test_threatfox_skipped_without_auth_key(self, cache, monkeypatch):
+        # abuse.ch requires an Auth-Key since 2026-10-21; without one the feed
+        # is skipped (not failed), so results stay non-partial.
+        monkeypatch.delenv("THREATFOX_AUTH_KEY", raising=False)
+        fetch = _fetcher(LISTS)
+        e = BlocklistEnricher(["spamhaus_drop", "threatfox"], fetch=fetch)
+        r = e.enrich(["8.8.8.8"])
+        assert r["8.8.8.8"]["partial"] is False
+        assert r["8.8.8.8"]["data"]["lists_failed"] == []
+        assert r["8.8.8.8"]["data"]["lists_checked"] == ["spamhaus_drop"]
+        assert THREATFOX_URL not in fetch.calls
+
+    def test_threatfox_only_without_key_loads_nothing(self, cache, monkeypatch):
+        monkeypatch.delenv("THREATFOX_AUTH_KEY", raising=False)
+        e = BlocklistEnricher(["threatfox"], fetch=_fetcher(LISTS))
+        with pytest.raises(RuntimeError, match="no blocklist"):
+            e.enrich(["8.8.8.8"])
+
+    def test_http_get_unzips_csv_export(self, monkeypatch):
+        import io as _io
+        import zipfile
+
+        buf = _io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("full.csv", '"first_seen"\n"2026-01-01"\n')
+        resp = MagicMock()
+        resp.content = buf.getvalue()
+        resp.raise_for_status = MagicMock()
+        monkeypatch.setattr("src.enrichers.blocklists.requests.get", MagicMock(return_value=resp))
+        text = BlocklistEnricher._http_get("https://threatfox-api.abuse.ch/v2/files/exports/k/full.csv.zip")
+        assert text.startswith('"first_seen"')
 
     def test_cidr_hit_v4_v6_and_clean(self, cache):
         e = BlocklistEnricher(["spamhaus_drop", "feodo"], fetch=_fetcher(LISTS))

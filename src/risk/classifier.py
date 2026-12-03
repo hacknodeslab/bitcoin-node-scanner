@@ -94,7 +94,9 @@ def weights_from_env() -> Dict[str, int]:
 
 
 def _is_tor(tags: Optional[List[str]], hostname: Optional[str]) -> bool:
-    if hostname and hostname.endswith(".onion"):
+    # Lowercase the hostname: the API filter matches case-insensitively
+    # (SQLite LIKE), so the classifier must agree on e.g. "X.ONION".
+    if hostname and hostname.lower().endswith(".onion"):
         return True
     return any(t.lower() == "tor" for t in (tags or []))
 

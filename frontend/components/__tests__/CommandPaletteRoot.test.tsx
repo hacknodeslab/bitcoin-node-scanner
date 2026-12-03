@@ -231,10 +231,51 @@ describe("CommandPaletteRoot — risk commands", () => {
     expect(getRiskToken()).toBeNull();
   });
 
-  it("'risk: min <score>' sets the filter via setRiskMin", () => {
+  it("'risk: min <score>' sets the filter via setRiskMin when a token is active", () => {
+    setRiskToken("tok");
     const { setRiskMin } = renderRoot();
     enterArg("risk: min <score>", "min score 0-100…", "60");
     expect(setRiskMin).toHaveBeenCalledWith(60);
+  });
+
+  it("'risk: min <score>' without a token reports the error and sets nothing", async () => {
+    const { setRiskMin } = renderRoot();
+    enterArg("risk: min <score>", "min score 0-100…", "60");
+    expect(setRiskMin).not.toHaveBeenCalled();
+    const notice = await screen.findByTestId("palette-notice");
+    expect(notice.getAttribute("data-tone")).toBe("error");
+  });
+
+  it("'risk: set token' shows a storage error when sessionStorage is blocked", async () => {
+    fetchMock.mockResolvedValue(new Response("[]", { status: 200 }));
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("quota", "QuotaExceededError");
+    });
+    renderRoot();
+    enterArg("risk: set token <token>", "risk token…", "good-token");
+    const notice = await screen.findByTestId("palette-notice");
+    expect(notice.getAttribute("data-tone")).toBe("error");
+    expect(getRiskToken()).toBeNull();
+    setItem.mockRestore();
+  });
+
+  it("a clear during a pending validation wins: the late 200 stores nothing", async () => {
+    let resolveFetch!: (r: Response) => void;
+    fetchMock.mockImplementation(
+      () => new Promise<Response>((res) => { resolveFetch = res; }),
+    );
+    renderRoot();
+    enterArg("risk: set token <token>", "risk token…", "good-token");
+    // Clear while the validation request is still in flight.
+    openPalette();
+    fireEvent.click(screen.getByText("risk: clear token"));
+    resolveFetch(new Response("[]", { status: 200 }));
+    await vi.waitFor(() => {
+      // give the async handler a chance to (not) run
+      expect(fetchMock).toHaveBeenCalled();
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(getRiskToken()).toBeNull();
   });
 
   it("'risk: min <score>' rejects non-integer input without calling setRiskMin", async () => {

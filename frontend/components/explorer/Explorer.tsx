@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import { mutate } from "swr";
 import { QueryBarController } from "./QueryBarController";
 import { NodeTable } from "./NodeTable";
 import { ExplorerFooter } from "./ExplorerFooter";
@@ -51,6 +52,12 @@ export function Explorer() {
   const riskToken = useRiskToken();
   const gated = riskToken !== null;
   const [riskMin, setRiskMin] = useState<number | null>(null);
+
+  // Node query keys don't include the token, so cached responses keep the
+  // previous mode's risk fields. Revalidate them whenever the token changes.
+  useEffect(() => {
+    mutate((key) => typeof key === "string" && key.startsWith("/api/v1/nodes"));
+  }, [riskToken]);
 
   const scanJob = useScanJob();
 

@@ -17,7 +17,7 @@ flowchart LR
         NVD["NVD API<br/><i>CVE catalog</i>"]
         MM[("MaxMind GeoLite2<br/><i>local .mmdb files</i>")]
         ABUSE["AbuseIPDB API<br/><i>1,000 checks/day quota</i>"]
-        BL["Public blocklists<br/><i>FireHOL · Spamhaus DROP ·<br/>Feodo · ThreatFox · Tor exits</i>"]
+        BL["Public blocklists<br/><i>FireHOL · Spamhaus DROP · Feodo ·<br/>ThreatFox (Auth-Key) · Tor exits</i>"]
         DNS["DNS + CDN CIDR ranges<br/><i>Nostr recon</i>"]
     end
 

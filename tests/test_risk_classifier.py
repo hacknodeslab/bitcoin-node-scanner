@@ -56,6 +56,13 @@ def test_tor_flag_from_tags_and_onion():
     assert [f.name for f in a2.flags] == ["tor"]
 
 
+def test_tor_flag_matches_uppercase_onion_hostname():
+    # The API filter matches case-insensitively (SQLite LIKE); the classifier
+    # must agree.
+    a = assess(geo_country_code=None, tags_json=None, hostname="ABC.ONION")
+    assert [f.name for f in a.flags] == ["tor"]
+
+
 def test_score_capped_at_100(monkeypatch):
     monkeypatch.setenv("RISK_WEIGHT_BLOCKLISTED", "90")
     a = assess(

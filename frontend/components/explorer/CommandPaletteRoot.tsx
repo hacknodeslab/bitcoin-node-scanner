@@ -9,11 +9,17 @@ import {
   type CommandItem,
 } from "@/components/ui/CommandPalette";
 import { COMMAND_SPECS, type CommandSpec } from "@/lib/commands";
-import { clearRiskToken, setRiskToken, validateRiskToken } from "@/lib/risk-token";
+import { clearRiskToken, getRiskToken, setRiskToken, validateRiskToken } from "@/lib/risk-token";
 import { cn } from "@/lib/utils";
 import { useExplorerCommands } from "./explorer-context";
 
 const GROUP_ORDER = ["SCAN", "STATS", "NODES", "VULNERABILITIES", "RISK", "NAV"] as const;
+
+// Bumped on every token clear: a late validateRiskToken 200 from before the
+// clear must not re-store the token and undo it. Module-level (not a ref):
+// the command closures read it at event time and the react-hooks/refs rule
+// forbids ref access from render-created closures.
+let riskTokenEpoch = 0;
 
 interface PaletteNotice {
   text: string;
@@ -87,8 +93,12 @@ export function CommandPaletteRoot() {
           return () => setOpen(false);
         case "risk.clearToken":
           return () => {
-            clearRiskToken();
-            setNotice({ text: "· risk token cleared — gated mode off", tone: "ok" });
+            riskTokenEpoch += 1;
+            if (clearRiskToken()) {
+              setNotice({ text: "· risk token cleared — gated mode off", tone: "ok" });
+            } else {
+              setNotice({ text: "· could not clear risk token (storage blocked)", tone: "error" });
+            }
           };
         case "risk.minClear":
           return () => {
@@ -123,13 +133,17 @@ export function CommandPaletteRoot() {
           // /nodes with a manual fetch; only a 200 makes it into sessionStorage.
           return (arg) => {
             const candidate = arg.trim();
+            const epoch = riskTokenEpoch;
             void (async () => {
               const ok = await validateRiskToken(candidate);
-              if (ok) {
-                setRiskToken(candidate);
+              // A clear happened while validating: keep the cleared state.
+              if (epoch !== riskTokenEpoch) return;
+              if (!ok) {
+                setNotice({ text: "· invalid risk token — not stored", tone: "error" });
+              } else if (setRiskToken(candidate)) {
                 setNotice({ text: "· risk token set — gated mode on", tone: "ok" });
               } else {
-                setNotice({ text: "· invalid risk token — not stored", tone: "error" });
+                setNotice({ text: "· token valid but storage blocked — not stored", tone: "error" });
               }
             })();
           };
@@ -138,6 +152,12 @@ export function CommandPaletteRoot() {
             const n = Number(arg.trim());
             if (!Number.isInteger(n) || n < 0 || n > 100) {
               setNotice({ text: "· risk min: must be an integer 0-100", tone: "error" });
+              return;
+            }
+            // Without a token the backend never receives risk_min — say so
+            // instead of pretending the filter is active.
+            if (!getRiskToken()) {
+              setNotice({ text: "· risk min needs a token first (risk: set token <t>)", tone: "error" });
               return;
             }
             cmds.setRiskMin(n);

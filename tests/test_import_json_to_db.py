@@ -483,10 +483,13 @@ class TestIpListProvenanceTag:
         self._import(make_node_dict("7.7.7.4", query="ip-list:a.txt", source_tag="peer-observer"))
         self._import(make_node_dict("7.7.7.4", query="ip-list:b.txt", source_tag="getnodeaddresses"))
         assert self._tags("7.7.7.4") == ["peer-observer", "getnodeaddresses"]
-    def test_reimport_merges_tags(self, db_setup):
-        self._import(make_node_dict("7.7.7.4", query="ip-list:a.txt", source_tag="peer-observer"))
-        self._import(make_node_dict("7.7.7.4", query="ip-list:b.txt", source_tag="getnodeaddresses"))
-        assert self._tags("7.7.7.4") == ["peer-observer", "getnodeaddresses"]
+
+    def test_invalid_source_tag_falls_back_to_neutral(self, db_setup):
+        # A crafted tag such as `not"tor` would smuggle the substring `"tor"`
+        # into tags_json, where the tor risk filter matches it but the
+        # classifier does not. The importer normalizes it instead.
+        self._import(make_node_dict("7.7.7.5", query="ip-list:hosts.txt", source_tag='not"tor'))
+        assert self._tags("7.7.7.5") == ["ip-list"]
 
 
 # ===========================================================================

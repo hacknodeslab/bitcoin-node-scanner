@@ -42,25 +42,30 @@ export function getRiskToken(): string | null {
   }
 }
 
-export function setRiskToken(token: string): void {
+export function setRiskToken(token: string): boolean {
   const storage = getStorage();
-  if (!storage) return;
+  if (!storage) return false;
   try {
     storage.setItem(RISK_TOKEN_STORAGE_KEY, token);
     notifyChanged();
+    return true;
   } catch {
-    // Quota / privacy-mode failures: treat as unset, stay silent.
+    // Quota / privacy-mode failures: report failure so callers don't claim
+    // gated mode is on.
+    return false;
   }
 }
 
-export function clearRiskToken(): void {
+export function clearRiskToken(): boolean {
   const storage = getStorage();
-  if (!storage) return;
+  if (!storage) return false;
   try {
     storage.removeItem(RISK_TOKEN_STORAGE_KEY);
     notifyChanged();
+    return true;
   } catch {
-    // Mirror setRiskToken: swallow storage failures.
+    // Mirror setRiskToken: report storage failures.
+    return false;
   }
 }
 

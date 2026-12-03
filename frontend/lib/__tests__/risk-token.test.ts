@@ -46,9 +46,28 @@ describe("risk-token store", () => {
   it("is SSR-safe: no-ops and reads null when window is undefined", () => {
     vi.stubGlobal("window", undefined);
     expect(getRiskToken()).toBeNull();
-    setRiskToken("tok-ssr"); // must not throw
-    clearRiskToken(); // must not throw
+    expect(setRiskToken("tok-ssr")).toBe(false); // reports failure, does not throw
+    expect(clearRiskToken()).toBe(false);
     expect(getRiskToken()).toBeNull();
+  });
+
+  it("reports success/failure from set and clear", () => {
+    expect(setRiskToken("tok-ok")).toBe(true);
+    expect(clearRiskToken()).toBe(true);
+  });
+
+  it("returns false when storage throws (privacy mode)", () => {
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("quota", "QuotaExceededError");
+    });
+    const removeItem = vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => {
+      throw new DOMException("blocked", "SecurityError");
+    });
+    expect(setRiskToken("tok-x")).toBe(false);
+    expect(getRiskToken()).toBeNull();
+    expect(clearRiskToken()).toBe(false);
+    setItem.mockRestore();
+    removeItem.mockRestore();
   });
 });
 
