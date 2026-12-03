@@ -284,7 +284,20 @@ def list_nodes(
     offset: Annotated[int, Query(ge=0)] = 0,
 ):
     # Resolve sort column (fall back to last_seen for unknown values)
-    sort_col = _SORT_COLUMNS.get(sort_by or "", Node.last_seen)
+    if (sort_by or "") == "cve_count":
+        # Active links per node, via correlated subquery (SQLite/PostgreSQL).
+        sort_col = (
+            select(func.count())
+            .select_from(NodeVulnerability)
+            .where(
+                NodeVulnerability.node_id == Node.id,
+                NodeVulnerability.resolved_at.is_(None),
+            )
+            .correlate(Node)
+            .scalar_subquery()
+        )
+    else:
+        sort_col = _SORT_COLUMNS.get(sort_by or "", Node.last_seen)
     order_fn = asc if (sort_dir or "desc").lower() == "asc" else desc
 
     if tor is False:

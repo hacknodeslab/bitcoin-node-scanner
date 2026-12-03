@@ -275,6 +275,35 @@ class TestNodesEndpoint:
         data = r.json()
         assert [n["ip"] for n in data] == ["1.1.1.1"]
 
+    def test_sort_by_cve_count_desc(self, client, db_session):
+        node_2cves = _make_node("1.1.1.1", risk_level="HIGH")
+        node_1cve = _make_node("2.2.2.2", risk_level="MEDIUM")
+        node_0cves = _make_node("3.3.3.3", risk_level="LOW")
+        db_session.add_all([node_2cves, node_1cve, node_0cves])
+        db_session.commit()
+        db_session.add(NodeVulnerability(node_id=node_2cves.id, cve_id="CVE-2023-AAAA"))
+        db_session.add(NodeVulnerability(node_id=node_2cves.id, cve_id="CVE-2023-BBBB"))
+        db_session.add(NodeVulnerability(node_id=node_1cve.id, cve_id="CVE-2023-CCCC"))
+        db_session.commit()
+
+        r = client.get("/api/v1/nodes?sort_by=cve_count&sort_dir=desc", headers=HEADERS)
+        assert r.status_code == 200
+        data = r.json()
+        assert [n["cve_count"] for n in data] == [2, 1, 0]
+
+    def test_sort_by_cve_count_asc(self, client, db_session):
+        node_2cves = _make_node("1.1.1.1", risk_level="HIGH")
+        node_0cves = _make_node("3.3.3.3", risk_level="LOW")
+        db_session.add_all([node_2cves, node_0cves])
+        db_session.commit()
+        db_session.add(NodeVulnerability(node_id=node_2cves.id, cve_id="CVE-2023-AAAA"))
+        db_session.commit()
+
+        r = client.get("/api/v1/nodes?sort_by=cve_count&sort_dir=asc", headers=HEADERS)
+        assert r.status_code == 200
+        data = r.json()
+        assert [n["cve_count"] for n in data] == [0, 1]
+
 
 class TestStatsEndpoint:
     def test_returns_zero_counts_for_empty_db(self, client):

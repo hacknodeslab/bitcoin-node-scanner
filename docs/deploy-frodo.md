@@ -127,7 +127,7 @@ works as-is inside the unprivileged LXC; both units come up clean.
 ## 3. Configure `.env`
 
 ```bash
-cp env.example .env && chmod 600 .env && $EDITOR .env
+cp .env.example .env && chmod 600 .env && $EDITOR .env
 ```
 
 What CT 113 runs with (values redacted):

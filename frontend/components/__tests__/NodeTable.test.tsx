@@ -83,6 +83,8 @@ const NODE_VULN: NodeOut = {
   port: 8333,
   is_vulnerable: true,
   risk_level: "HIGH",
+  cve_count: 3,
+  top_cve: { cve_id: "CVE-2023-AAAA", severity: "CRITICAL", cvss_score: 9.8 },
 };
 
 describe("NodeTable", () => {
@@ -120,6 +122,15 @@ describe("NodeTable", () => {
     expect(pill).toBeTruthy();
     // toneFor maps high → alert (text-alert / bg-alert-bg)
     expect(pill?.className).toMatch(/text-alert/);
+  });
+
+  it("renders the CVES column with the count, and a dash when zero", () => {
+    render(<NodeTable nodes={[NODE_VULN, NODE_LOW]} />);
+    expect(screen.getByTestId("sort-cves")).toBeTruthy();
+    const vulnRow = screen.getByTestId("node-row-5.5.5.5");
+    expect(vulnRow.querySelector('[data-testid="cve-count"]')?.textContent).toBe("3");
+    const lowRow = screen.getByTestId("node-row-1.1.1.1");
+    expect(lowRow.querySelector('[data-testid="cve-count"]')?.textContent).toBe("—");
   });
 
   it("EXAMPLE node renders the EXAMPLE pill and is marked with data-example", () => {
