@@ -3,6 +3,7 @@ API key authentication dependency for the web interface.
 """
 import os
 import secrets
+from typing import List, Optional
 
 from fastapi import Cookie, Header, HTTPException, Security, status
 from fastapi.security import APIKeyHeader
@@ -45,3 +46,26 @@ def require_csrf_token(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="CSRF token missing or invalid",
         )
+
+
+def risk_access_tokens_from_env() -> List[str]:
+    """Comma-separated RISK_ACCESS_TOKENS env list (may be empty)."""
+    raw = os.getenv("RISK_ACCESS_TOKENS", "")
+    return [t.strip() for t in raw.split(",") if t.strip()]
+
+
+def is_risk_token(api_key: Optional[str]) -> bool:
+    """True when the presented X-API-Key belongs to RISK_ACCESS_TOKENS.
+
+    This gates the risk-classification surface; it is not a new auth
+    mechanism — the same header is checked against a separate token set.
+    Comparison runs on bytes so non-ASCII header values return False
+    instead of raising TypeError (compare_digest requires ASCII for str).
+    """
+    if not api_key:
+        return False
+    key_bytes = api_key.encode()
+    return any(
+        secrets.compare_digest(key_bytes, token.encode())
+        for token in risk_access_tokens_from_env()
+    )

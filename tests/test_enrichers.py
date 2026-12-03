@@ -14,7 +14,7 @@ import requests
 from src.db.models import IpReputation, _utcnow
 from src.db.repositories import NodeRepository, ReputationRepository
 from src.enrichers.abuseipdb import AbuseIPDBEnricher
-from src.enrichers.blocklists import BlocklistEnricher, parse_networks
+from src.enrichers.blocklists import BlocklistEnricher, parse_networks, parse_threatfox
 from src.enrichers.quota import DailyQuota
 from src.enrichers.service import build_enrichers, enrich_ips, run_enrichment
 
@@ -324,6 +324,11 @@ LISTS = {
         "; v6\n2001:db8:abcd::/48 ; SBL2\n",
     "https://feodotracker.abuse.ch/downloads/ipblocklist.txt":
         "# feodo\n10.9.9.9\n",
+    "https://threatfox.abuse.ch/export/csv/":
+        '"first_seen","ioc_id","ioc_value","ioc_type","malware","malware_alias"\n'
+        '"2026-01-01 00:00:00","1","10.7.7.7:443","ip:port","loader.win","AgentTesla"\n'
+        '"2026-01-01 00:00:01","2","evil.example","domain","loader.win","AgentTesla"\n'
+        '"2026-01-01 00:00:02","3","http://evil.example/p","url","loader.win","AgentTesla"\n',
 }
 
 
@@ -369,6 +374,16 @@ class TestBlocklists:
     def test_parse_skips_comments_and_junk(self):
         nets = parse_networks("# c\n1.2.3.0/24 ; x\nnot-an-ip\n\n2001:db8::/32\n5.6.7.8\n")
         assert [str(n) for n in nets] == ["1.2.3.0/24", "2001:db8::/32", "5.6.7.8/32"]
+
+    def test_parse_threatfox_keeps_ip_port_rows(self):
+        nets = parse_threatfox(LISTS["https://threatfox.abuse.ch/export/csv/"])
+        assert [str(n) for n in nets] == ["10.7.7.7/32"]
+
+    def test_threatfox_hit_lands_in_blocklists(self, cache):
+        e = BlocklistEnricher(["threatfox"], fetch=_fetcher(LISTS))
+        r = e.enrich(["10.7.7.7", "8.8.8.8"])
+        assert r["10.7.7.7"]["fields"]["blocklists"] == ["threatfox"]
+        assert r["8.8.8.8"]["fields"]["blocklists"] == []
 
     def test_cidr_hit_v4_v6_and_clean(self, cache):
         e = BlocklistEnricher(["spamhaus_drop", "feodo"], fetch=_fetcher(LISTS))

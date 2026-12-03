@@ -49,6 +49,14 @@ const RISK_TO_CVE_SEVERITY: Record<RiskLevel, CveSeverity> = {
   LOW: "low",
 };
 
+/** Map a 0-100 classification score onto the CveSeverity bands. */
+function riskScoreToSeverity(score: number): CveSeverity {
+  if (score >= 75) return "critical";
+  if (score >= 50) return "high";
+  if (score >= 25) return "medium";
+  return "low";
+}
+
 function isStale(lastSeen: string | null): boolean {
   if (!lastSeen) return false;
   const t = new Date(lastSeen).getTime();
@@ -71,6 +79,20 @@ function pillsFor(node: NodeOut) {
   if (node.is_vulnerable && node.risk_level) {
     out.push(
       <Pill key="cve" kind="CVE" severity={RISK_TO_CVE_SEVERITY[node.risk_level]} />,
+    );
+  }
+  // Gated risk-classification badge — the backend only sends `risk_flags`
+  // when the request carries a risk token, so the public view never renders
+  // this pill.
+  if (node.risk_flags && node.risk_flags.length > 0) {
+    const score = node.risk_score ?? 0;
+    const flagsTitle = node.risk_flags
+      .map((f) => `${f.name} (${f.confidence})`)
+      .join(", ");
+    out.push(
+      <span key="riskclass" title={flagsTitle} className="flex items-center">
+        <Pill kind="RISK" severity={riskScoreToSeverity(score)} score={score} />
+      </span>,
     );
   }
   return out;

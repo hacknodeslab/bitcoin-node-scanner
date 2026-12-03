@@ -11,9 +11,10 @@ import {
   ExplorerCommandsContext,
   type ExplorerCommands,
 } from "./explorer-context";
-import { parseQueryToFilters } from "@/lib/query-grammar";
+import { parseQueryToFilters, type ExplorerFilters } from "@/lib/query-grammar";
 import { useNodes, useScanJob } from "@/lib/hooks";
 import { useTheme } from "@/components/providers/ThemeProvider";
+import { useRiskToken } from "@/lib/risk-token";
 
 /**
  * Client-side root for the explorer. Owns:
@@ -44,6 +45,13 @@ export function Explorer() {
     [appliedQuery],
   );
 
+  // Gated risk surface (design.md D8): a session risk token unlocks badges,
+  // the `risk_min` filter and the disclaimer. Without it the explorer renders
+  // exactly the public dashboard.
+  const riskToken = useRiskToken();
+  const gated = riskToken !== null;
+  const [riskMin, setRiskMin] = useState<number | null>(null);
+
   const scanJob = useScanJob();
 
   const startScan = useCallback(async () => {
@@ -65,8 +73,16 @@ export function Explorer() {
       startScan,
       setThemeMode: setMode,
       showScanStatus,
+      setRiskMin,
     }),
     [startScan, setMode, showScanStatus],
+  );
+
+  // Merge the gated risk_min into the table params only while a token is
+  // active — the endpoint 401s on risk_min without one.
+  const tableFilters = useMemo<ExplorerFilters>(
+    () => (gated && riskMin !== null ? { ...filters, risk_min: riskMin } : filters),
+    [filters, gated, riskMin],
   );
 
   // Stable sliver feed — top 20 by last_seen, independent of the table's
@@ -81,8 +97,35 @@ export function Explorer() {
         warnings={warnings}
       />
       <main className="flex-1 min-h-0 flex flex-col">
+        {gated ? (
+          <div
+            data-testid="risk-disclaimer"
+            className="flex items-center gap-[14px] px-[14px] py-[6px] border-b border-border text-meta text-dim"
+          >
+            <span>
+              risk classification — informational purposes only · signals: maxmind
+              geoip, abuseipdb, public blocklists, abuse.ch
+            </span>
+            {riskMin !== null ? (
+              <span
+                data-testid="risk-min-filter"
+                className="flex items-center gap-[6px] text-muted"
+              >
+                <span>risk score ≥ {riskMin}</span>
+                <button
+                  type="button"
+                  onClick={() => setRiskMin(null)}
+                  data-testid="risk-min-clear"
+                  className="text-dim hover:text-text cursor-pointer"
+                >
+                  clear
+                </button>
+              </span>
+            ) : null}
+          </div>
+        ) : null}
         <NodeTable
-          filters={filters}
+          filters={tableFilters}
           selectedIp={selectedIp}
           onSelectNode={setSelectedIp}
         />

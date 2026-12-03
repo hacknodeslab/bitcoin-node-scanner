@@ -3,7 +3,7 @@
  * via the ExplorerCommandsContext. ⌘K opens the palette; clicking
  * "node: filter risk critical" should fire setQuery("risk=CRITICAL"), etc.
  */
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 
 import { CommandPaletteRoot } from "../explorer/CommandPaletteRoot";
@@ -11,17 +11,20 @@ import {
   ExplorerCommandsContext,
   type ExplorerCommands,
 } from "../explorer/explorer-context";
+import { clearRiskToken, getRiskToken, setRiskToken } from "@/lib/risk-token";
 
 function renderRoot(overrides?: Partial<ExplorerCommands>) {
   const setQuery = vi.fn();
   const startScan = vi.fn().mockResolvedValue(undefined);
   const setThemeMode = vi.fn();
   const showScanStatus = vi.fn();
+  const setRiskMin = vi.fn();
   const value: ExplorerCommands = {
     setQuery,
     startScan,
     setThemeMode,
     showScanStatus,
+    setRiskMin,
     ...overrides,
   };
   const utils = render(
@@ -29,7 +32,7 @@ function renderRoot(overrides?: Partial<ExplorerCommands>) {
       <CommandPaletteRoot />
     </ExplorerCommandsContext.Provider>,
   );
-  return { ...utils, setQuery, startScan, setThemeMode, showScanStatus };
+  return { ...utils, setQuery, startScan, setThemeMode, showScanStatus, setRiskMin };
 }
 
 function openPalette() {
@@ -171,5 +174,81 @@ describe("CommandPaletteRoot", () => {
     fireEvent.click(screen.getByText("node: filter country <code>"));
     fireEvent.keyDown(document.activeElement!, { key: "Enter" });
     expect(setQuery).not.toHaveBeenCalled();
+  });
+});
+
+describe("CommandPaletteRoot — risk commands", () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    clearRiskToken();
+  });
+
+  afterEach(() => {
+    clearRiskToken();
+    vi.unstubAllGlobals();
+  });
+
+  function enterArg(label: string, placeholder: string, value: string) {
+    openPalette();
+    fireEvent.click(screen.getByText(label));
+    const input = screen.getByPlaceholderText(placeholder);
+    fireEvent.change(input, { target: { value } });
+    fireEvent.keyDown(input, { key: "Enter" });
+  }
+
+  it("'risk: set token' validates first, then stores the token on 200", async () => {
+    fetchMock.mockResolvedValue(
+      new Response("[]", { status: 200, headers: { "content-type": "application/json" } }),
+    );
+    renderRoot();
+    enterArg("risk: set token <token>", "risk token…", "good-token");
+    await vi.waitFor(() => expect(getRiskToken()).toBe("good-token"));
+    // The probe carries the candidate — never a previously stored token.
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toContain("/nodes?risk_min=0&limit=1");
+    expect((init.headers as Record<string, string>)["X-API-Key"]).toBe("good-token");
+    const notice = await screen.findByTestId("palette-notice");
+    expect(notice.getAttribute("data-tone")).toBe("ok");
+  });
+
+  it("'risk: set token' does NOT persist the token when validation returns 401", async () => {
+    fetchMock.mockResolvedValue(new Response("{}", { status: 401 }));
+    renderRoot();
+    enterArg("risk: set token <token>", "risk token…", "bad-token");
+    const notice = await screen.findByTestId("palette-notice");
+    expect(notice.getAttribute("data-tone")).toBe("error");
+    expect(getRiskToken()).toBeNull();
+  });
+
+  it("'risk: clear token' clears the stored token", () => {
+    setRiskToken("to-clear");
+    renderRoot();
+    openPalette();
+    fireEvent.click(screen.getByText("risk: clear token"));
+    expect(getRiskToken()).toBeNull();
+  });
+
+  it("'risk: min <score>' sets the filter via setRiskMin", () => {
+    const { setRiskMin } = renderRoot();
+    enterArg("risk: min <score>", "min score 0-100…", "60");
+    expect(setRiskMin).toHaveBeenCalledWith(60);
+  });
+
+  it("'risk: min <score>' rejects non-integer input without calling setRiskMin", async () => {
+    const { setRiskMin } = renderRoot();
+    enterArg("risk: min <score>", "min score 0-100…", "abc");
+    expect(setRiskMin).not.toHaveBeenCalled();
+    const notice = await screen.findByTestId("palette-notice");
+    expect(notice.getAttribute("data-tone")).toBe("error");
+  });
+
+  it("'risk: min clear' clears the filter via setRiskMin(null)", () => {
+    const { setRiskMin } = renderRoot();
+    openPalette();
+    fireEvent.click(screen.getByText("risk: min clear"));
+    expect(setRiskMin).toHaveBeenCalledWith(null);
   });
 });

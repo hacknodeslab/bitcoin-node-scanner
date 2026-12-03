@@ -3,8 +3,9 @@
  *
  * Every non-NAV palette command MUST resolve to a registered REST endpoint
  * (design.md D10). The parity test in `commands.test.ts` walks
- * `COMMAND_SPECS`, skips `NAV`, and asserts each `restEndpoint` exists in
- * `REST_ENDPOINTS`. NAV entries are frontend-only and exempt by design.
+ * `COMMAND_SPECS`, skips `NAV` and `RISK`, and asserts each `restEndpoint`
+ * exists in `REST_ENDPOINTS`. NAV and RISK entries are frontend-only and
+ * exempt by design.
  *
  * v0 ships the full D10 command set except the drawer-bound commands
  * (`drawer: close`, `drawer: copy ip`) — deferred until §10 ships, tracked
@@ -17,7 +18,7 @@
 
 import { BLOCKLIST_IDS } from "@/lib/blocklists";
 
-export type CommandGroupId = "SCAN" | "STATS" | "NODES" | "VULNERABILITIES" | "NAV";
+export type CommandGroupId = "SCAN" | "STATS" | "NODES" | "VULNERABILITIES" | "NAV" | "RISK";
 
 export interface CommandSpec {
   /** Stable id used for testing and as React key. */
@@ -163,4 +164,26 @@ export const COMMAND_SPECS: readonly CommandSpec[] = [
   { id: "theme.dark", group: "NAV", label: "theme: dark", restEndpoint: null },
   { id: "theme.light", group: "NAV", label: "theme: light", restEndpoint: null },
   { id: "theme.system", group: "NAV", label: "theme: system", restEndpoint: null },
+
+  // RISK (frontend-only gated surface — the token lives in sessionStorage and
+  // is validated against GET /nodes?risk_min=0&limit=1 before being stored;
+  // see lib/risk-token.ts. Exempt from REST mapping like NAV.)
+  {
+    id: "risk.setToken",
+    group: "RISK",
+    label: "risk: set token <token>",
+    restEndpoint: null,
+    requiresArg: true,
+    argPlaceholder: "risk token…",
+  },
+  { id: "risk.clearToken", group: "RISK", label: "risk: clear token", restEndpoint: null },
+  {
+    id: "risk.min",
+    group: "RISK",
+    label: "risk: min <score>",
+    restEndpoint: null,
+    requiresArg: true,
+    argPlaceholder: "min score 0-100…",
+  },
+  { id: "risk.minClear", group: "RISK", label: "risk: min clear", restEndpoint: null },
 ];

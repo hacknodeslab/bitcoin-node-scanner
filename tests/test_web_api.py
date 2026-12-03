@@ -1545,3 +1545,142 @@ class TestUpdateJobStatus:
             _update_job_status("job-1", "running", None)
         session.rollback.assert_called_once_with()
         session.close.assert_called_once_with()
+
+
+class TestRiskClassificationGating:
+    """Gated risk classification on /nodes (openspec add-risk-classification)."""
+
+    RISK_HEADERS = {"X-API-Key": "risk-token"}
+
+    def _seed(self, db_session):
+        from src.db.models import IpReputation
+        n_ir = _make_node("10.9.0.1")
+        n_ir.geo_country_code = "IR"
+        n_clean = _make_node("10.9.0.2")
+        n_clean.geo_country_code = "US"
+        db_session.add_all([n_ir, n_clean])
+        db_session.add(IpReputation(
+            ip="10.9.0.1",
+            abuse_confidence_score=80,
+            abuse_total_reports=5,
+            blocklists_json=json.dumps(["firehol_level1"]),
+            reputation_enriched_at=datetime.now(timezone.utc).replace(tzinfo=None),
+        ))
+        db_session.commit()
+        return n_ir, n_clean
+
+    def test_no_risk_fields_without_token(self, client, db_session, monkeypatch):
+        monkeypatch.delenv("RISK_ACCESS_TOKENS", raising=False)
+        self._seed(db_session)
+        r = client.get("/api/v1/nodes", headers=HEADERS)
+        assert r.status_code == 200
+        for node in r.json():
+            assert "risk_flags" not in node
+            assert "risk_score" not in node
+
+    def test_risk_fields_with_token(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
+        self._seed(db_session)
+        r = client.get("/api/v1/nodes", headers=self.RISK_HEADERS)
+        assert r.status_code == 200
+        data = {n["ip"]: n for n in r.json()}
+
+        ir = data["10.9.0.1"]
+        flags = {f["name"] for f in ir["risk_flags"]}
+        assert {"high_risk_jurisdiction", "blocklisted", "abuse_reported"} <= flags
+        confidences = {f["name"]: f["confidence"] for f in ir["risk_flags"]}
+        assert confidences["abuse_reported"] == "medium"
+        assert confidences["high_risk_jurisdiction"] == "high"
+        # jurisdiction 25 + blocklisted 40 + abuse 80→20 = 85
+        assert ir["risk_score"] == 85
+        assert ir["risk_updated_at"]
+
+        us = data["10.9.0.2"]
+        assert us["risk_score"] == 0
+        assert us["risk_flags"] == []
+
+    def test_risk_filters_401_without_token(self, client, monkeypatch):
+        monkeypatch.delenv("RISK_ACCESS_TOKENS", raising=False)
+        assert client.get("/api/v1/nodes?risk_flag=blocklisted", headers=HEADERS).status_code == 401
+        assert client.get("/api/v1/nodes?risk_min=60", headers=HEADERS).status_code == 401
+
+    def test_risk_flag_filter(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
+        self._seed(db_session)
+        r = client.get(
+            "/api/v1/nodes?risk_flag=high_risk_jurisdiction",
+            headers=self.RISK_HEADERS,
+        )
+        assert r.status_code == 200
+        assert [n["ip"] for n in r.json()] == ["10.9.0.1"]
+
+    def test_risk_min_filter(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
+        self._seed(db_session)
+        r = client.get("/api/v1/nodes?risk_min=60", headers=self.RISK_HEADERS)
+        assert r.status_code == 200
+        assert [n["ip"] for n in r.json()] == ["10.9.0.1"]
+        assert r.headers["X-Total-Count"] == "1"
+
+    def test_unknown_flag_422(self, client, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
+        r = client.get("/api/v1/nodes?risk_flag=darkmarket", headers=self.RISK_HEADERS)
+        assert r.status_code == 422
+
+    def test_revoked_token_loses_risk(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "other-token")
+        self._seed(db_session)
+        r = client.get("/api/v1/nodes", headers=self.RISK_HEADERS)
+        assert r.status_code == 200
+        for node in r.json():
+            assert "risk_flags" not in node
+
+    def test_detail_gated(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
+        n_ir, _ = self._seed(db_session)
+        r = client.get(f"/api/v1/nodes/{n_ir.id}", headers=self.RISK_HEADERS)
+        assert r.status_code == 200
+        assert r.json()["risk_score"] == 85
+
+        monkeypatch.delenv("RISK_ACCESS_TOKENS", raising=False)
+        r2 = client.get(f"/api/v1/nodes/{n_ir.id}", headers=self.RISK_HEADERS)
+        assert "risk_score" not in r2.json()
+
+
+    def test_non_ascii_key_returns_false_no_typeerror(self, monkeypatch):
+        """compare_digest must not raise on non-ASCII headers (review fix)."""
+        from src.web.auth import is_risk_token
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
+        assert is_risk_token("kéy-é") is False
+
+    def test_tor_filter_requires_exact_tag(self, client, db_session, monkeypatch):
+        """'monitor' must not match risk_flag=tor (review fix)."""
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
+        db_session.add(_make_node("10.8.0.1", tags_json='["monitor"]'))
+        db_session.add(_make_node("10.8.0.2", tags_json='["tor"]'))
+        db_session.commit()
+        r = client.get("/api/v1/nodes?risk_flag=tor", headers=self.RISK_HEADERS)
+        assert [n["ip"] for n in r.json()] == ["10.8.0.2"]
+
+    def test_jurisdiction_filter_matches_lowercase(self, client, db_session, monkeypatch):
+        """A lowercase geo_country_code still matches (review fix)."""
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
+        n = _make_node("10.8.0.3")
+        n.geo_country_code = "ir"
+        db_session.add(n)
+        db_session.commit()
+        r = client.get(
+            "/api/v1/nodes?risk_flag=high_risk_jurisdiction",
+            headers=self.RISK_HEADERS,
+        )
+        assert [n["ip"] for n in r.json()] == ["10.8.0.3"]
+
+    def test_blocklists_null_excluded(self, client, db_session, monkeypatch):
+        """A blocklists_json of 'null' raises no flag and passes no filter (review fix)."""
+        from src.db.models import IpReputation
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
+        db_session.add(_make_node("10.8.0.4"))
+        db_session.add(IpReputation(ip="10.8.0.4", blocklists_json="null"))
+        db_session.commit()
+        r = client.get("/api/v1/nodes?risk_flag=blocklisted", headers=self.RISK_HEADERS)
+        assert r.json() == []
