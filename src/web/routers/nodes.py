@@ -76,7 +76,6 @@ class NodeOut(BaseModel):
     services: Optional[str]
     risk_level: Optional[str]
     is_vulnerable: bool
-    has_exposed_rpc: bool
     is_dev_version: bool
     is_example: bool = False
     country_code: Optional[str]
@@ -102,8 +101,9 @@ class NodeOut(BaseModel):
     vulns: Optional[List[str]]
     tags: Optional[List[str]]
     cpe: Optional[List[str]]
-    # CVE linking
-    cve_count: int = 0
+    # Exploitability (gated — unset unless X-API-Key ∈ RISK_ACCESS_TOKENS)
+    has_exposed_rpc: Optional[bool] = None
+    cve_count: Optional[int] = None
     top_cve: Optional[CVESummary] = None
     # Risk classification (gated — unset unless X-API-Key ∈ RISK_ACCESS_TOKENS)
     risk_flags: Optional[List[RiskFlagOut]] = None
@@ -123,7 +123,8 @@ class ReputationOut(BaseModel):
 
 
 class NodeDetailOut(NodeOut):
-    cves: List[CVELink] = []
+    # Gated with the other exploitability fields (unset without a risk token).
+    cves: Optional[List[CVELink]] = None
     # Passive IP reputation; null when the IP was never enriched.
     reputation: Optional[ReputationOut] = None
 
@@ -176,7 +177,6 @@ def _node_out_kwargs(n: Node) -> dict:
         services=n.services,
         risk_level=n.risk_level,
         is_vulnerable=n.is_vulnerable,
-        has_exposed_rpc=n.has_exposed_rpc,
         is_dev_version=n.is_dev_version,
         is_example=getattr(n, "is_example", False),
         country_code=n.country_code,
@@ -223,11 +223,19 @@ def _reputation_out(row: Optional[IpReputation]) -> Optional[ReputationOut]:
 
 def _make_node_out(
     n: Node,
-    cve_count: int = 0,
+    cve_count: Optional[int] = None,
     top_cve: Optional[CVESummary] = None,
     risk: Optional[Dict[str, Any]] = None,
+    include_exploitability: bool = False,
 ) -> NodeOut:
-    return NodeOut(**_node_out_kwargs(n), cve_count=cve_count, top_cve=top_cve, **(risk or {}))
+    kwargs = _node_out_kwargs(n)
+    if include_exploitability:
+        kwargs.update(
+            has_exposed_rpc=n.has_exposed_rpc,
+            cve_count=cve_count,
+            top_cve=top_cve,
+        )
+    return NodeOut(**kwargs, **(risk or {}))
 
 
 def _cve_summary_for_nodes(db: Session, node_ids: List[int]) -> dict[int, tuple[int, Optional[CVESummary]]]:
@@ -392,10 +400,16 @@ def list_nodes(
         )
 
     risk_unlocked = is_risk_token(x_api_key)
-    if (risk_flag or risk_min is not None) and not risk_unlocked:
+    gated_params = (
+        risk_flag
+        or risk_min is not None
+        or exposed is not None
+        or (sort_by or "") == "cve_count"
+    )
+    if gated_params and not risk_unlocked:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Risk filters require a risk access token.",
+            detail="Gated filters and sort keys require a risk access token.",
         )
 
     conds = []
@@ -487,12 +501,22 @@ def list_nodes(
     # The payload depends on X-API-Key when risk tokens are configured.
     response.headers["Vary"] = "X-API-Key"
 
-    summary = _cve_summary_for_nodes(db, [n.id for n in nodes])
+    summary = (
+        _cve_summary_for_nodes(db, [n.id for n in nodes]) if risk_unlocked else {}
+    )
 
     out: List[NodeOut] = []
     for n in nodes:
         count, top = summary.get(n.id, (0, None))
-        out.append(_make_node_out(n, cve_count=count, top_cve=top, risk=risk_map.get(n.id)))
+        out.append(
+            _make_node_out(
+                n,
+                cve_count=count,
+                top_cve=top,
+                risk=risk_map.get(n.id),
+                include_exploitability=risk_unlocked,
+            )
+        )
     return out
 
 
@@ -511,42 +535,47 @@ def get_node_detail(
 
     response.headers["Vary"] = "X-API-Key"
 
-    vuln_repo = VulnerabilityRepository(db)
-    links = vuln_repo.get_links_for_node(node, include_resolved=include_resolved)
-
-    cve_ids = [link.cve_id for link in links]
-    catalog = {
-        cve.cve_id: cve
-        for cve in db.scalars(select(CVEEntry).where(CVEEntry.cve_id.in_(cve_ids))).all()
-    } if cve_ids else {}
+    unlocked = is_risk_token(x_api_key)
 
     cve_links: List[CVELink] = []
-    for link in links:
-        entry = catalog.get(link.cve_id)
-        cve_links.append(CVELink(
-            cve_id=link.cve_id,
-            severity=entry.severity if entry else "UNKNOWN",
-            cvss_score=entry.cvss_score if entry else None,
-            description=entry.description if entry else None,
-            detected_at=link.detected_at.isoformat() if link.detected_at else None,
-            detected_version=link.detected_version,
-            resolved_at=link.resolved_at.isoformat() if link.resolved_at else None,
-        ))
-
-    cve_links.sort(
-        key=lambda c: (c.resolved_at is not None, -(c.cvss_score or -1)),
-    )
-
-    active_links = [c for c in cve_links if c.resolved_at is None]
     top: Optional[CVESummary] = None
-    if active_links:
-        first = active_links[0]
-        top = CVESummary(cve_id=first.cve_id, severity=first.severity, cvss_score=first.cvss_score)
+    active_count = 0
+    if unlocked:
+        vuln_repo = VulnerabilityRepository(db)
+        links = vuln_repo.get_links_for_node(node, include_resolved=include_resolved)
+
+        cve_ids = [link.cve_id for link in links]
+        catalog = {
+            cve.cve_id: cve
+            for cve in db.scalars(select(CVEEntry).where(CVEEntry.cve_id.in_(cve_ids))).all()
+        } if cve_ids else {}
+
+        for link in links:
+            entry = catalog.get(link.cve_id)
+            cve_links.append(CVELink(
+                cve_id=link.cve_id,
+                severity=entry.severity if entry else "UNKNOWN",
+                cvss_score=entry.cvss_score if entry else None,
+                description=entry.description if entry else None,
+                detected_at=link.detected_at.isoformat() if link.detected_at else None,
+                detected_version=link.detected_version,
+                resolved_at=link.resolved_at.isoformat() if link.resolved_at else None,
+            ))
+
+        cve_links.sort(
+            key=lambda c: (c.resolved_at is not None, -(c.cvss_score or -1)),
+        )
+
+        active_links = [c for c in cve_links if c.resolved_at is None]
+        active_count = len(active_links)
+        if active_links:
+            first = active_links[0]
+            top = CVESummary(cve_id=first.cve_id, severity=first.severity, cvss_score=first.cvss_score)
 
     rep_row = ReputationRepository(db).get_by_ip(node.ip)
 
     risk: Optional[Dict[str, Any]] = None
-    if is_risk_token(x_api_key):
+    if unlocked:
         a = assess(
             geo_country_code=node.geo_country_code,
             tags_json=node.tags_json,
@@ -564,11 +593,16 @@ def get_node_detail(
             risk_updated_at=a.updated_at,
         )
 
+    kwargs = _node_out_kwargs(node)
+    if unlocked:
+        kwargs.update(
+            has_exposed_rpc=node.has_exposed_rpc,
+            cve_count=active_count,
+            top_cve=top,
+            cves=cve_links,
+        )
     return NodeDetailOut(
-        **_node_out_kwargs(node),
-        cve_count=len(active_links),
-        top_cve=top,
-        cves=cve_links,
+        **kwargs,
         reputation=_reputation_out(rep_row),
         **(risk or {}),
     )

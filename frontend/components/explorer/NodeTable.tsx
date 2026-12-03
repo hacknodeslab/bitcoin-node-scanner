@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useNodes } from "@/lib/hooks";
+import { useRiskToken } from "@/lib/risk-token";
 import { Glyph } from "@/components/ui/Glyph";
 import { Pill, type CveSeverity } from "@/components/ui/Pill";
 import { TableRow } from "@/components/ui/TableRow";
@@ -35,11 +36,15 @@ const COLUMNS: ColumnDef[] = [
   { key: "version", label: "VERSION", sortKey: "version", width: "180px" },
   { key: "country", label: "CC", sortKey: "country_name", width: "40px" },
   { key: "risk", label: "RISK", sortKey: "risk_level", width: "80px" },
+  // Gated exploitability column — `cve_count` is only sent (and sortable)
+  // when the request carries a risk token; hidden in the public view.
   { key: "cves", label: "CVES", sortKey: "cve_count", width: "70px" },
   { key: "flags", label: "FLAGS", sortKey: null, width: "1fr" },
 ];
+const PUBLIC_COLUMNS = COLUMNS.filter((c) => c.key !== "cves");
 
 const GRID_TEMPLATE = `grid-cols-[180px_60px_180px_40px_80px_70px_1fr]`;
+const GRID_TEMPLATE_PUBLIC = `grid-cols-[180px_60px_180px_40px_80px_1fr]`;
 type SortDir = "asc" | "desc";
 
 const RISK_TO_CVE_SEVERITY: Record<RiskLevel, CveSeverity> = {
@@ -150,17 +155,21 @@ function NodeRow({
   node,
   selected,
   onSelect,
+  showCves,
+  gridTemplate,
 }: {
   node: NodeOut;
   selected: boolean;
   onSelect: () => void;
+  showCves: boolean;
+  gridTemplate: string;
 }) {
   const portClass = node.has_exposed_rpc ? "text-alert" : "text-text";
   return (
     <TableRow
       onClick={onSelect}
       selected={selected}
-      className={cn("cursor-pointer", `grid ${GRID_TEMPLATE} gap-[14px]`)}
+      className={cn("cursor-pointer", `grid ${gridTemplate} gap-[14px]`)}
       data-example={node.is_example ? "true" : undefined}
       data-testid={`node-row-${node.ip}`}
     >
@@ -174,15 +183,17 @@ function NodeRow({
       </span>
       <span className="text-body-sm text-muted">{node.country_code ?? "—"}</span>
       <span className="text-body-sm text-text">{node.risk_level ?? "—"}</span>
-      <span
-        className={cn(
-          "text-body-sm",
-          node.cve_count > 0 ? "text-text" : "text-muted",
-        )}
-        data-testid="cve-count"
-      >
-        {node.cve_count > 0 ? node.cve_count : "—"}
-      </span>
+      {showCves ? (
+        <span
+          className={cn(
+            "text-body-sm",
+            node.cve_count ? "text-text" : "text-muted",
+          )}
+          data-testid="cve-count"
+        >
+          {node.cve_count ? node.cve_count : "—"}
+        </span>
+      ) : null}
       <span className="flex flex-wrap gap-[4px]">{pillsFor(node)}</span>
     </TableRow>
   );
@@ -284,6 +295,18 @@ export function NodeTable(props: NodeTableProps = {}) {
   const [page, setPage] = useState<number>(1);
   const [pageSize, setPageSize] = useState<PageSize>(DEFAULT_PAGE_SIZE);
 
+  // The CVES column and cve_count sort are gated behind the risk token; the
+  // public view renders neither.
+  const gated = useRiskToken() !== null;
+  const columns = gated ? COLUMNS : PUBLIC_COLUMNS;
+  const gridTemplate = gated ? GRID_TEMPLATE : GRID_TEMPLATE_PUBLIC;
+  // If the token is cleared while sorting by the gated column, fall back to
+  // the default sort — otherwise the backend would 401 the request.
+  if (!gated && sortBy === "cve_count") {
+    setSortBy("last_seen");
+    setSortDir("desc");
+  }
+
   const filters = props.filters;
   const offset = (page - 1) * pageSize;
   const params = useMemo(
@@ -336,10 +359,10 @@ export function NodeTable(props: NodeTableProps = {}) {
           <div
             className={cn(
               "grid gap-[14px] px-[14px] py-[9px] border-b border-border",
-              GRID_TEMPLATE,
+              gridTemplate,
             )}
           >
-            {COLUMNS.map((col) => (
+            {columns.map((col) => (
               <HeaderCell
                 key={col.key}
                 col={col}
@@ -372,6 +395,8 @@ export function NodeTable(props: NodeTableProps = {}) {
                   node={n}
                   selected={props.selectedIp === n.ip}
                   onSelect={() => props.onSelectNode?.(n.ip)}
+                  showCves={gated}
+                  gridTemplate={gridTemplate}
                 />
               ))
             )}

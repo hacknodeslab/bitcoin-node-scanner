@@ -479,7 +479,11 @@ export function NodeDetailDrawer({
               <TabsContent value="vulnerabilities">
                 <Card data-testid="card-vulns">
                   <CardLabel>cves</CardLabel>
-                  {cveList.length === 0 ? (
+                  {node && node.cves === undefined ? (
+                    <CardRow className="text-meta text-muted">
+                      · CVE details require a risk token
+                    </CardRow>
+                  ) : cveList.length === 0 ? (
                     <CardRow className="text-meta text-muted">· no vulnerabilities recorded</CardRow>
                   ) : (
                     <div className="px-[12px] py-[8px] flex flex-wrap gap-[6px]">

@@ -30,6 +30,7 @@ os.environ["DATABASE_URL"] = "sqlite://"
 
 API_KEY = "integration-test-key"
 HEADERS = {"X-API-Key": API_KEY}
+RISK_HEADERS = {"X-API-Key": "risk-token"}
 
 
 @pytest.fixture(autouse=True)
@@ -129,23 +130,25 @@ class TestNodesEndpoint:
         r = client.get("/api/v1/nodes")
         assert r.status_code == 200
 
-    def test_filter_by_exposed_true(self, client, db_session):
+    def test_filter_by_exposed_true(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
         db_session.add(_make_node("1.1.1.1", has_exposed_rpc=True))
         db_session.add(_make_node("2.2.2.2", has_exposed_rpc=False))
         db_session.commit()
 
-        r = client.get("/api/v1/nodes?exposed=true", headers=HEADERS)
+        r = client.get("/api/v1/nodes?exposed=true", headers=RISK_HEADERS)
         assert r.status_code == 200
         data = r.json()
         assert len(data) == 1
         assert data[0]["ip"] == "1.1.1.1"
 
-    def test_filter_by_exposed_false(self, client, db_session):
+    def test_filter_by_exposed_false(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
         db_session.add(_make_node("1.1.1.1", has_exposed_rpc=True))
         db_session.add(_make_node("2.2.2.2", has_exposed_rpc=False))
         db_session.commit()
 
-        r = client.get("/api/v1/nodes?exposed=false", headers=HEADERS)
+        r = client.get("/api/v1/nodes?exposed=false", headers=RISK_HEADERS)
         assert r.status_code == 200
         data = r.json()
         assert len(data) == 1
@@ -275,7 +278,8 @@ class TestNodesEndpoint:
         data = r.json()
         assert [n["ip"] for n in data] == ["1.1.1.1"]
 
-    def test_sort_by_cve_count_desc(self, client, db_session):
+    def test_sort_by_cve_count_desc(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
         node_2cves = _make_node("1.1.1.1", risk_level="HIGH")
         node_1cve = _make_node("2.2.2.2", risk_level="MEDIUM")
         node_0cves = _make_node("3.3.3.3", risk_level="LOW")
@@ -286,12 +290,13 @@ class TestNodesEndpoint:
         db_session.add(NodeVulnerability(node_id=node_1cve.id, cve_id="CVE-2023-CCCC"))
         db_session.commit()
 
-        r = client.get("/api/v1/nodes?sort_by=cve_count&sort_dir=desc", headers=HEADERS)
+        r = client.get("/api/v1/nodes?sort_by=cve_count&sort_dir=desc", headers=RISK_HEADERS)
         assert r.status_code == 200
         data = r.json()
         assert [n["cve_count"] for n in data] == [2, 1, 0]
 
-    def test_sort_by_cve_count_asc(self, client, db_session):
+    def test_sort_by_cve_count_asc(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
         node_2cves = _make_node("1.1.1.1", risk_level="HIGH")
         node_0cves = _make_node("3.3.3.3", risk_level="LOW")
         db_session.add_all([node_2cves, node_0cves])
@@ -299,7 +304,7 @@ class TestNodesEndpoint:
         db_session.add(NodeVulnerability(node_id=node_2cves.id, cve_id="CVE-2023-AAAA"))
         db_session.commit()
 
-        r = client.get("/api/v1/nodes?sort_by=cve_count&sort_dir=asc", headers=HEADERS)
+        r = client.get("/api/v1/nodes?sort_by=cve_count&sort_dir=asc", headers=RISK_HEADERS)
         assert r.status_code == 200
         data = r.json()
         assert [n["cve_count"] for n in data] == [0, 1]
@@ -621,13 +626,14 @@ class TestNodeDetailEndpoint:
         db_session.commit()
         return node_a, node_b
 
-    def test_returns_node_with_cves(self, client, db_session):
+    def test_returns_node_with_cves(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
         node_a, _ = self._seed(db_session)
         db_session.add(NodeVulnerability(node_id=node_a.id, cve_id="CVE-2023-AAAA"))
         db_session.add(NodeVulnerability(node_id=node_a.id, cve_id="CVE-2023-BBBB"))
         db_session.commit()
 
-        r = client.get(f"/api/v1/nodes/{node_a.id}", headers=HEADERS)
+        r = client.get(f"/api/v1/nodes/{node_a.id}", headers=RISK_HEADERS)
         assert r.status_code == 200
         body = r.json()
         assert body["id"] == node_a.id
@@ -636,10 +642,11 @@ class TestNodeDetailEndpoint:
         cves = body["cves"]
         assert [c["cve_id"] for c in cves] == ["CVE-2023-AAAA", "CVE-2023-BBBB"]
 
-    def test_returns_node_without_cves(self, client, db_session):
+    def test_returns_node_without_cves(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
         _, node_b = self._seed(db_session)
 
-        r = client.get(f"/api/v1/nodes/{node_b.id}", headers=HEADERS)
+        r = client.get(f"/api/v1/nodes/{node_b.id}", headers=RISK_HEADERS)
         assert r.status_code == 200
         body = r.json()
         assert body["cve_count"] == 0
@@ -650,7 +657,8 @@ class TestNodeDetailEndpoint:
         r = client.get("/api/v1/nodes/9999", headers=HEADERS)
         assert r.status_code == 404
 
-    def test_include_resolved(self, client, db_session):
+    def test_include_resolved(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
         node_a, _ = self._seed(db_session)
         active = NodeVulnerability(node_id=node_a.id, cve_id="CVE-2023-AAAA")
         resolved = NodeVulnerability(
@@ -661,14 +669,14 @@ class TestNodeDetailEndpoint:
         db_session.add_all([active, resolved])
         db_session.commit()
 
-        r = client.get(f"/api/v1/nodes/{node_a.id}", headers=HEADERS)
+        r = client.get(f"/api/v1/nodes/{node_a.id}", headers=RISK_HEADERS)
         assert r.status_code == 200
         assert r.json()["cve_count"] == 1
         assert len(r.json()["cves"]) == 1
 
         r = client.get(
             f"/api/v1/nodes/{node_a.id}?include_resolved=true",
-            headers=HEADERS,
+            headers=RISK_HEADERS,
         )
         body = r.json()
         assert body["cve_count"] == 1
@@ -679,7 +687,8 @@ class TestNodeDetailEndpoint:
 
 
 class TestNodesListCVESummary:
-    def test_list_includes_cve_count_and_top_cve(self, client, db_session):
+    def test_list_includes_cve_count_and_top_cve(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
         node_a = _make_node("10.0.0.1", risk_level="HIGH")
         node_b = _make_node("10.0.0.2", risk_level="LOW")
         db_session.add_all([node_a, node_b])
@@ -694,7 +703,7 @@ class TestNodesListCVESummary:
         db_session.add(NodeVulnerability(node_id=node_a.id, cve_id="CVE-X2"))
         db_session.commit()
 
-        r = client.get("/api/v1/nodes", headers=HEADERS)
+        r = client.get("/api/v1/nodes", headers=RISK_HEADERS)
         assert r.status_code == 200
         items = {n["ip"]: n for n in r.json()}
         assert items["10.0.0.1"]["cve_count"] == 2
@@ -704,7 +713,8 @@ class TestNodesListCVESummary:
 
 
 class TestVulnerabilitiesAffectedNodes:
-    def test_returns_affected_nodes(self, client, db_session):
+    def test_returns_affected_nodes(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
         node = _make_node("10.0.0.5", risk_level="HIGH")
         db_session.add(node)
         db_session.add(CVEEntry(
@@ -714,15 +724,21 @@ class TestVulnerabilitiesAffectedNodes:
         db_session.add(NodeVulnerability(node_id=node.id, cve_id="CVE-FOO"))
         db_session.commit()
 
-        r = client.get("/api/v1/vulnerabilities/CVE-FOO/nodes", headers=HEADERS)
+        r = client.get("/api/v1/vulnerabilities/CVE-FOO/nodes", headers=RISK_HEADERS)
         assert r.status_code == 200
         body = r.json()
         assert body["cve_id"] == "CVE-FOO"
         assert body["total"] == 1
         assert body["nodes"][0]["ip"] == "10.0.0.5"
 
-    def test_404_for_unknown_cve(self, client, db_session):
-        r = client.get("/api/v1/vulnerabilities/CVE-NOPE/nodes", headers=HEADERS)
+    def test_401_without_risk_token(self, client, db_session, monkeypatch):
+        monkeypatch.delenv("RISK_ACCESS_TOKENS", raising=False)
+        r = client.get("/api/v1/vulnerabilities/CVE-FOO/nodes", headers=HEADERS)
+        assert r.status_code == 401
+
+    def test_404_for_unknown_cve(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
+        r = client.get("/api/v1/vulnerabilities/CVE-NOPE/nodes", headers=RISK_HEADERS)
         assert r.status_code == 404
 
 
@@ -1721,3 +1737,81 @@ class TestRiskClassificationGating:
         db_session.commit()
         r = client.get("/api/v1/nodes?risk_flag=blocklisted", headers=self.RISK_HEADERS)
         assert r.json() == []
+
+
+class TestExploitabilityGating:
+    """Per-IP exploitability (has_exposed_rpc, cve_count, top_cve, cves) is
+    omitted without a RISK_ACCESS_TOKENS key, and gated params fail loudly."""
+
+    def _seed(self, db_session):
+        node = _make_node("10.7.0.1", has_exposed_rpc=True)
+        db_session.add(node)
+        db_session.add(CVEEntry(
+            cve_id="CVE-G1", severity="HIGH", cvss_score=7.5, affected_versions="[]",
+        ))
+        db_session.commit()
+        db_session.add(NodeVulnerability(node_id=node.id, cve_id="CVE-G1"))
+        db_session.commit()
+        return node
+
+    def test_public_list_omits_exploitability_fields(self, client, db_session, monkeypatch):
+        monkeypatch.delenv("RISK_ACCESS_TOKENS", raising=False)
+        self._seed(db_session)
+        r = client.get("/api/v1/nodes", headers=HEADERS)
+        assert r.status_code == 200
+        for node in r.json():
+            assert "has_exposed_rpc" not in node
+            assert "cve_count" not in node
+            assert "top_cve" not in node
+
+    def test_token_list_includes_exploitability_fields(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
+        self._seed(db_session)
+        r = client.get("/api/v1/nodes", headers=RISK_HEADERS)
+        assert r.status_code == 200
+        node = r.json()[0]
+        assert node["has_exposed_rpc"] is True
+        assert node["cve_count"] == 1
+        assert node["top_cve"]["cve_id"] == "CVE-G1"
+
+    def test_exposed_filter_401_without_token(self, client, monkeypatch):
+        monkeypatch.delenv("RISK_ACCESS_TOKENS", raising=False)
+        assert client.get("/api/v1/nodes?exposed=true", headers=HEADERS).status_code == 401
+        assert client.get("/api/v1/nodes?exposed=false").status_code == 401
+
+    def test_cve_count_sort_401_without_token(self, client, monkeypatch):
+        monkeypatch.delenv("RISK_ACCESS_TOKENS", raising=False)
+        assert client.get("/api/v1/nodes?sort_by=cve_count", headers=HEADERS).status_code == 401
+
+    def test_revoked_token_loses_exploitability(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "other-token")
+        self._seed(db_session)
+        r = client.get("/api/v1/nodes", headers=RISK_HEADERS)
+        assert r.status_code == 200
+        for node in r.json():
+            assert "cve_count" not in node
+
+    def test_public_detail_omits_cves_and_exploitability(self, client, db_session, monkeypatch):
+        monkeypatch.delenv("RISK_ACCESS_TOKENS", raising=False)
+        node = self._seed(db_session)
+        r = client.get(f"/api/v1/nodes/{node.id}", headers=HEADERS)
+        assert r.status_code == 200
+        body = r.json()
+        assert "cves" not in body
+        assert "has_exposed_rpc" not in body
+        assert "cve_count" not in body
+        assert "top_cve" not in body
+        # include_resolved has no effect without a token
+        r2 = client.get(
+            f"/api/v1/nodes/{node.id}?include_resolved=true", headers=HEADERS,
+        )
+        assert "cves" not in r2.json()
+
+    def test_token_detail_includes_cves(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
+        node = self._seed(db_session)
+        r = client.get(f"/api/v1/nodes/{node.id}", headers=RISK_HEADERS)
+        body = r.json()
+        assert body["has_exposed_rpc"] is True
+        assert body["cve_count"] == 1
+        assert [c["cve_id"] for c in body["cves"]] == ["CVE-G1"]

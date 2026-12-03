@@ -234,15 +234,33 @@ from `GET /api/v1/scans/{job_id}` (`job_type: "enrichment"`).
 
 Bitcoin endpoints (under the shared API-key / CSRF auth — see the [API reference](API.md)):
 
+**Gated exploitability surface (breaking change):** per-IP exploitability data requires a
+risk access token (an `X-API-Key` value listed in the backend `RISK_ACCESS_TOKENS` env var).
+Without such a token:
+
+- `GET /api/v1/nodes` omits `has_exposed_rpc`, `cve_count`, and `top_cve` from every entry,
+  and the `exposed` filter and `sort_by=cve_count` are rejected with **401** (never silently
+  ignored). All other filters and sort keys stay public.
+- `GET /api/v1/nodes/{id}` additionally omits the `cves` array (`include_resolved` has no
+  effect).
+- `GET /api/v1/vulnerabilities/{cve_id}/nodes` returns **401** — per-IP CVE linkage is gated
+  in full. The catalogue endpoint (`/api/v1/vulnerabilities`) and its aggregate
+  `affected_node_count` remain public.
+- Aggregate counts (e.g. `exposed_count` in `/stats`) stay public — they carry no per-IP data.
+
+With a risk token the responses are exactly as before. Responses vary by `X-API-Key`
+(`Vary: X-API-Key` header).
+
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/api/v1/nodes` | List scanned nodes (`risk_level`, `country`, `exposed`, `tor`, `is_example`, `ip`, `blocklisted=true`, `blocklist=<id>`, `abuse_min=<0-100>`, `reported=true`, `sort_by`, `sort_dir`, `limit`, `offset`) |
+| GET | `/api/v1/nodes` | List scanned nodes (`risk_level`, `country`, `tor`, `is_example`, `ip`, `blocklisted=true`, `blocklist=<id>`, `abuse_min=<0-100>`, `reported=true`, `sort_by`, `sort_dir`, `limit`, `offset`). Gated params (risk token): `exposed`, `risk_flag`, `risk_min`, `sort_by=cve_count` |
 | GET | `/api/v1/nodes/countries` | Distinct country names |
 | GET | `/api/v1/nodes/{id}/geo` | Geo + ASN detail for a single node |
 | GET | `/api/v1/stats` | Aggregate statistics (TOTAL / EXPOSED / STALE / TOR / OK + by_risk_level, by_country) |
 | GET | `/api/v1/vulnerabilities` | CVE catalogue (from the NVD) |
+| GET | `/api/v1/vulnerabilities/{cve_id}/nodes` | Nodes linked to a CVE — **risk token required** |
 | POST | `/api/v1/scans` | Trigger a background scan; returns `job_id` |
-| GET | `/api/v1/nodes/{id}` | Node detail incl. CVEs and `reputation` (null if never enriched) |
+| GET | `/api/v1/nodes/{id}` | Node detail; `cves` + exploitability fields only with a risk token, `reputation` always (null if never enriched) |
 | GET | `/api/v1/scans/{job_id}` | Job status (`pending`/`running`/`completed`/`failed`) and `job_type` (`scan`/`enrichment`) |
 | POST | `/api/v1/enrichment/run` | Start a bounded IP-reputation batch (`limit` 1–1000, optional `source`); 409 if one is running |
 
