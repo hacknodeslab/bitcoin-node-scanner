@@ -4,6 +4,7 @@ Bitcoin Node Security Analyzer
 Vulnerability detection and risk assessment logic
 """
 
+import re
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 from collections import Counter
 
@@ -46,6 +47,18 @@ def is_vulnerable_core_version(version: Optional[str], vulnerable_versions: Iter
     if parsed[0] == 0 and parsed[1] < 21:
         return True
     return any(_version_tuple(str(v)) == parsed for v in vulnerable_versions)
+
+
+_VERSION_TOKEN_RE = re.compile(r"(\d+\.\d+(?:\.\d+)?)")
+
+
+def is_vulnerable_version_string(version: Optional[str], vulnerable_versions: Iterable[str]) -> bool:
+    """Legacy entry point taking a free-form version string ("Satoshi:0.16.3/",
+    "0.15.1", "Bitcoin Core:0.14.2"). The first dotted version in it is
+    compared whole against the list (never as a substring, so "30.10.0" does
+    not match the key "0.10.0"), or flagged if older than 0.21."""
+    m = _VERSION_TOKEN_RE.search(version or '')
+    return bool(m) and is_vulnerable_core_version(m.group(1), vulnerable_versions)
 
 
 def _node_user_agent(node: Mapping[str, Any]) -> str:
@@ -138,21 +151,7 @@ class SecurityAnalyzer:
         Returns:
             True if vulnerable, False otherwise
         """
-        # Check against known vulnerable versions
-        for vuln_version in self.config.VULNERABLE_VERSIONS.keys():
-            if vuln_version in version:
-                return True
-        
-        # Check for old versions (< 0.21)
-        try:
-            if 'Satoshi:0.' in version:
-                ver_num = version.split(':')[1].split('.')[1]
-                if int(ver_num) < 21:
-                    return True
-        except (IndexError, ValueError):
-            pass
-        
-        return False
+        return is_vulnerable_version_string(version, self.config.VULNERABLE_VERSIONS.keys())
     
     def is_dev_version(self, version: str) -> bool:
         """

@@ -123,12 +123,26 @@ def ranges_from_fixed(fixed: List[str], lower: Optional[Tuple[str, str]] = None)
         if _tuple(start) < _tuple(v):
             ranges.append({"start_inc": start, "end_exc": v})
     if lower is not None:
-        kind, bound = lower
-        ranges = [r for r in ranges if _tuple(r["end_exc"]) > _tuple(bound)]
-        if ranges and "start_inc" not in ranges[0]:
-            ranges[0] = {kind: bound, **ranges[0]}
+        ranges = [_clip_lower(r, *lower) for r in ranges]
+        ranges = [r for r in ranges if r is not None]
     # Drop empty ranges such as [X, X).
     return [r for r in ranges if not ("start_inc" in r and _tuple(r["start_inc"]) >= _tuple(r["end_exc"]))]
+
+
+def _clip_lower(r: Dict[str, str], kind: str, bound: str) -> Optional[Dict[str, str]]:
+    """Raise a range's lower edge to the advisory's since/after bound.
+
+    ``kind`` is "start_inc" (since X: X affected) or "start_exc" (after X: X
+    not affected). A range entirely below the bound is dropped.
+    """
+    b = _tuple(bound)
+    end = _tuple(r["end_exc"])
+    if end <= b:
+        return None
+    start = r.get("start_inc")
+    if start is not None and (_tuple(start) > b or (kind == "start_inc" and _tuple(start) == b)):
+        return r  # already at or above the bound
+    return {kind: bound, "end_exc": r["end_exc"]}
 
 
 def affected_versions(text: str) -> List[Dict[str, str]]:

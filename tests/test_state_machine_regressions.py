@@ -427,11 +427,15 @@ class TestNVDRefreshUpsert:
     def test_refresh_upsert_is_dialect_aware(self):
         """Guard: the refresh upsert must dispatch per dialect (atomic ON
         CONFLICT on SQLite/PostgreSQL) rather than a single-dialect statement
-        or the non-atomic merge() path."""
+        or the non-atomic merge() path. The NVD refresh and the Bitcoin Core
+        advisory merge share one helper, so guard that helper and that the
+        refresh goes through it."""
         import inspect
         import src.nvd.service as service_mod
+        from src.db.repositories.vulnerability_repository import upsert_cve_entry
 
-        source = inspect.getsource(service_mod)
+        assert "upsert_cve_entry(self._session" in inspect.getsource(service_mod)
+        source = inspect.getsource(upsert_cve_entry)
         assert "dialects.sqlite" in source
         assert "dialects.postgresql" in source
         assert "on_conflict_do_update" in source

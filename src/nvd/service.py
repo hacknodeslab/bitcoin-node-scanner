@@ -9,8 +9,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..db.models import CVEEntry as CVEEntryModel
-from ..advisories.client import AdvisoryFetchError
 from ..advisories.service import refresh_advisories
+from ..db.repositories.vulnerability_repository import upsert_cve_entry
 from .client import NVDClient
 from .models import CVEEntry, NVDAPIError
 
@@ -68,35 +68,8 @@ class NVDService:
         return datetime.now(timezone.utc).replace(tzinfo=None) - last_fetched > self._ttl
 
     def _upsert_entry(self, values: dict) -> None:
-        """Insert-or-update one catalog row, atomically on the target dialect.
-
-        Two overlapping refreshes can both miss a new `cve_id` on SELECT;
-        `ON CONFLICT DO UPDATE` makes the second one update instead of
-        raising an IntegrityError. `session.merge()` (the previous fix) is
-        dialect-agnostic but not atomic against that race — see
-        docs/state-machines.md §4.
-        """
-        dialect = self._session.get_bind().dialect.name
-        if dialect == "postgresql":
-            from sqlalchemy.dialects.postgresql import insert as pg_insert
-
-            stmt = pg_insert(CVEEntryModel).values(**values)
-            set_ = {k: getattr(stmt.excluded, k) for k in values if k != "cve_id"}
-            self._session.execute(
-                stmt.on_conflict_do_update(index_elements=["cve_id"], set_=set_)
-            )
-            return
-        if dialect == "sqlite":
-            from sqlalchemy.dialects.sqlite import insert as sqlite_insert
-
-            stmt = sqlite_insert(CVEEntryModel).values(**values)
-            set_ = {k: getattr(stmt.excluded, k) for k in values if k != "cve_id"}
-            self._session.execute(
-                stmt.on_conflict_do_update(index_elements=["cve_id"], set_=set_)
-            )
-            return
-        # Unknown dialect: merge fallback (select-then-write, not atomic).
-        self._session.merge(CVEEntryModel(**values))
+        """Insert-or-update one catalog row, atomically (see ``upsert_cve_entry``)."""
+        upsert_cve_entry(self._session, values)
 
     def _refresh(self) -> None:
         """Fetch fresh CVE data from NVD and upsert into the database."""
@@ -108,12 +81,16 @@ class NVDService:
         # advisory keep the advisory's affected versions and severity.
         previous = {}
         advisory_backed = set()
-        for cve_id, affected, source in self._session.execute(
-            select(CVEEntryModel.cve_id, CVEEntryModel.affected_versions, CVEEntryModel.source)
+        advisory_severity = set()
+        for cve_id, affected, source, severity in self._session.execute(
+            select(CVEEntryModel.cve_id, CVEEntryModel.affected_versions,
+                   CVEEntryModel.source, CVEEntryModel.severity)
         ).all():
             previous[cve_id] = affected
             if source in ("bitcoincore", "both"):
                 advisory_backed.add(cve_id)
+                if severity and severity != "UNKNOWN":
+                    advisory_severity.add(cve_id)
 
         now = datetime.now(timezone.utc).replace(tzinfo=None)
         stored = 0
@@ -135,9 +112,12 @@ class NVDService:
                 "source": "nvd",
             }
             if entry.cve_id in advisory_backed:
-                # NVD contributes CVSS/description only; ranges and severity
-                # stay those of the Bitcoin Core advisory.
-                del values["affected_versions"], values["severity"]
+                # NVD contributes CVSS/description; ranges stay the advisory's,
+                # and so does severity when the advisory stated one (an
+                # advisory without a severity sentence falls back to NVD's).
+                del values["affected_versions"]
+                if entry.cve_id in advisory_severity:
+                    del values["severity"]
                 values["source"] = "both"
             else:
                 prev_affected = previous.get(entry.cve_id)
@@ -151,10 +131,11 @@ class NVDService:
         logger.info("NVD cache refreshed: %d entries stored, %d new/changed", stored, changed_cves)
 
         # Bitcoin Core's own advisories are the primary source for Core: merge
-        # them on top. Their failure must never fail the NVD refresh.
+        # them on top. Their failure (network, parse, a bad override, a DB
+        # error) must never fail the NVD refresh, which is already committed.
         try:
             changed_cves += refresh_advisories(self._session)
-        except (AdvisoryFetchError, OSError, ValueError) as exc:
+        except Exception as exc:  # noqa: BLE001 - isolation boundary by design
             self._session.rollback()
             logger.warning("Bitcoin Core advisories not refreshed: %s", exc)
 

@@ -15,6 +15,7 @@ from typing import Dict, Iterable, List, Optional
 from sqlalchemy.orm import Session
 
 from ..db.models import CVEEntry as CVEEntryModel
+from ..db.repositories.vulnerability_repository import upsert_cve_entry
 from .client import BASE_URL, AdvisoryClient, AdvisoryFetchError
 from .parser import Advisory, advisory_paths, parse_advisory
 
@@ -83,18 +84,17 @@ def merge_into_catalog(session: Session, advisories: Dict[str, Advisory]) -> int
         url = f"{BASE_URL}{adv.url}"
         row = session.get(CVEEntryModel, cve_id)
         if row is None:
-            session.add(CVEEntryModel(
-                cve_id=cve_id,
-                published=datetime(adv.published.year, adv.published.month, adv.published.day),
-                last_modified=None,
-                severity=adv.severity,
-                cvss_score=None,
-                description=adv.description,
-                affected_versions=affected,
-                fetched_at=now,
-                source="bitcoincore",
-                advisory_url=url,
-            ))
+            # Atomic insert: a concurrent refresh may create the same id.
+            upsert_cve_entry(session, {
+                "cve_id": cve_id,
+                "published": datetime(adv.published.year, adv.published.month, adv.published.day),
+                "severity": adv.severity,
+                "description": adv.description,
+                "affected_versions": affected,
+                "fetched_at": now,
+                "source": "bitcoincore",
+                "advisory_url": url,
+            })
             changed += 1
             continue
         if row.affected_versions != affected:

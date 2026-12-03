@@ -382,6 +382,18 @@ def cmd_link_cves(args):
 RISK_LEVELS = ("CRITICAL", "HIGH", "MEDIUM", "LOW")
 
 
+def _open_ports(open_ports_json):
+    """Ports from a node's stored host enrichment (`[{port, ...}]`), for the
+    multiple-services risk factor."""
+    try:
+        services = json.loads(open_ports_json) if open_ports_json else []
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(services, list):
+        return []
+    return [s["port"] for s in services if isinstance(s, dict) and isinstance(s.get("port"), int)]
+
+
 def cmd_reclassify(args):
     """Recompute risk_level / has_exposed_rpc / is_dev_version for persisted nodes."""
     if not is_database_configured():
@@ -413,7 +425,8 @@ def cmd_reclassify(args):
                 break
             for node in nodes:
                 evidence = {"port": node.port, "banner": node.banner,
-                            "user_agent": node.user_agent, "version": node.version}
+                            "user_agent": node.user_agent, "version": node.version,
+                            "enrichment": {"all_ports": _open_ports(node.open_ports_json)}}
                 level, _ = compute_risk_level(evidence)
                 rpc = node_has_exposed_rpc(evidence)
                 dev = is_dev_core_version(evidence)

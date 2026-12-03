@@ -24,6 +24,7 @@ from src.analyzer import (
     compute_risk_level,
     is_dev_core_version,
     is_vulnerable_core_version,
+    is_vulnerable_version_string,
     node_has_exposed_rpc,
 )
 from src.node_identity import EVIDENCE_UNVERIFIED, EVIDENCE_VERIFIED, core_version, rpc_evidence
@@ -382,20 +383,8 @@ class BitcoinNodeScanner:
         self.log(f"Enrichment completed: {enriched} hosts")
 
     def is_vulnerable_version(self, version: str) -> bool:
-        """Check if version is known vulnerable"""
-        for vuln_version in Config.VULNERABLE_VERSIONS.keys():
-            if vuln_version in version:
-                return True
-
-        try:
-            if 'Satoshi:0.' in version:
-                ver_num = version.split(':')[1].split('.')[1]
-                if int(ver_num) < 21:
-                    return True
-        except (IndexError, ValueError):
-            pass
-
-        return False
+        """Check if version is known vulnerable (whole-version comparison)."""
+        return is_vulnerable_version_string(version, Config.VULNERABLE_VERSIONS.keys())
 
     def analyze_risk_level(self, result: Dict) -> str:
         """Determine node risk level (single rule: ``analyzer.compute_risk_level``)."""

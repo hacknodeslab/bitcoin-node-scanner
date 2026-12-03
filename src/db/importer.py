@@ -19,6 +19,7 @@ from ..analyzer import (
     compute_risk_level,
     is_dev_core_version,
     is_vulnerable_core_version,
+    is_vulnerable_version_string,
     node_has_exposed_rpc,
     _default_config,
 )
@@ -46,26 +47,8 @@ def merge_tag(tags_json: Optional[str], tag: str) -> str:
 
 
 def is_vulnerable_version(version: str) -> bool:
-    """Check if version is known vulnerable."""
-    # Load vulnerable versions from config
-    try:
-        from src.scanner import Config
-        for vuln_version in Config.VULNERABLE_VERSIONS.keys():
-            if vuln_version in version:
-                return True
-    except ImportError:
-        pass
-
-    # Basic check for old versions
-    if "Satoshi:0." in version:
-        try:
-            ver_num = version.split(":")[1].split(".")[1]
-            if int(ver_num) < 21:
-                return True
-        except (IndexError, ValueError):
-            pass
-
-    return False
+    """Check if version is known vulnerable (whole-version comparison)."""
+    return is_vulnerable_version_string(version, _default_config()[0])
 
 
 def analyze_risk_level(node_data: Dict[str, Any]) -> str:
