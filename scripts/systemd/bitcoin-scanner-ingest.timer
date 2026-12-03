@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily ingestion timer — ships disabled, enable after the credit budget is measured
+Documentation=https://github.com/hacknodeslab/bitcoin-node-scanner
+
+[Timer]
+# Off-peak: 04:17 local time daily. Persistent catches up after downtime.
+OnCalendar=*-*-* 04:17:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

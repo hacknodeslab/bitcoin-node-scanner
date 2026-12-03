@@ -1,0 +1,195 @@
+"""Tests for scripts/run_ingestion.py — sequencing, failure isolation, cap, lock."""
+import fcntl
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+
+import run_ingestion  # noqa: E402
+
+
+class FakeProc:
+    def __init__(self, returncode=0, stdout="{}", stderr=""):
+        self.returncode = returncode
+        self.stdout = stdout
+        self.stderr = stderr
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    logs = tmp_path / "logs"
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    monkeypatch.setattr(run_ingestion, "LOG_DIR", logs)
+    monkeypatch.setattr(run_ingestion, "RAW_DIR", raw)
+    monkeypatch.setattr(run_ingestion, "BACKUP_DIR", tmp_path / "backups")
+    monkeypatch.setattr(run_ingestion, "LOCK_FILE", logs / ".ingestion.lock")
+    # Never touch the repo's real SQLite DB during tests.
+    monkeypatch.setenv("DATABASE_URL", "sqlite:///:memory:")
+    monkeypatch.delenv("INGESTION_MAX_IPS", raising=False)
+    return tmp_path
+
+
+def make_fake(calls, fail_markers=(), raw_dir=None):
+    """subprocess.run stand-in: records calls, fails on marker commands."""
+    def fake_run(cmd, **kwargs):
+        joined = " ".join(cmd)
+        calls.append(cmd)
+        if "src.scanner" in joined and raw_dir is not None:
+            (raw_dir / "nodes_fake.json").write_text("[]")
+        rc = 1 if any(m in joined for m in fail_markers) else 0
+        return FakeProc(returncode=rc)
+    return fake_run
+
+
+def _summary(capsys):
+    return json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+
+
+class TestSequencing:
+    def test_happy_path_exit_zero(self, env, monkeypatch, capsys):
+        raw_dir = env / "raw"
+        calls = []
+        monkeypatch.setattr(
+            run_ingestion.subprocess, "run",
+            make_fake(calls, raw_dir=raw_dir),
+        )
+        assert run_ingestion.run() == 0
+        summary = _summary(capsys)
+        assert summary["ok"] is True
+        assert summary["failed"] == []
+        # fetch → scan → import → link-cves → geo → enrich → freshness order
+        cmds = [" ".join(c) for c in calls]
+        assert cmds[0].endswith("src.peers.fetch alt-bitnodes")
+        assert any("src.scanner --ips" in c and "--source-tag alt-bitnodes" in c for c in cmds)
+        assert any("db-import" in c and "nodes_fake.json" in c for c in cmds)
+        assert any("db-link-cves" in c for c in cmds)
+        assert any("enrich-geo" in c for c in cmds)
+        assert any("db-enrich-ips" in c for c in cmds)
+        # freshness JSON written to the log dir
+        assert list((env / "logs").glob("ingestion-*-freshness.json"))
+
+    def test_fetch_failure_skips_scan_and_import_but_runs_rest(
+        self, env, monkeypatch, capsys
+    ):
+        calls = []
+        monkeypatch.setattr(
+            run_ingestion.subprocess, "run",
+            make_fake(calls, fail_markers=("src.peers.fetch",)),
+        )
+        assert run_ingestion.run() == 1
+        summary = _summary(capsys)
+        assert summary["failed"] == ["fetch-alt-bitnodes"]
+        assert set(summary["skipped"]) == {"scan-ips", "db-import"}
+        cmds = [" ".join(c) for c in calls]
+        # independent stages still run on the existing data
+        assert any("db-link-cves" in c for c in cmds)
+        assert any("enrich-geo" in c for c in cmds)
+        assert any("db-enrich-ips" in c for c in cmds)
+        assert not any("src.scanner --ips" in c for c in cmds)
+
+    def test_scan_failure_skips_import_exit_nonzero(self, env, monkeypatch, capsys):
+        calls = []
+        monkeypatch.setattr(
+            run_ingestion.subprocess, "run",
+            make_fake(calls, fail_markers=("src.scanner",)),
+        )
+        assert run_ingestion.run() == 1
+        summary = _summary(capsys)
+        assert summary["failed"] == ["scan-ips"]
+        assert summary["skipped"] == ["db-import"]
+
+    def test_scan_ok_but_no_dump_skips_import(self, env, monkeypatch, capsys):
+        calls = []
+        monkeypatch.setattr(
+            run_ingestion.subprocess, "run",
+            make_fake(calls, raw_dir=None),  # fake scan writes no dump
+        )
+        assert run_ingestion.run() == 0  # no failed stage, just a skipped one
+        summary = _summary(capsys)
+        assert "db-import" in summary["skipped"]
+
+    def test_dry_run_runs_nothing(self, env, monkeypatch):
+        calls = []
+        monkeypatch.setattr(
+            run_ingestion.subprocess, "run",
+            make_fake(calls),
+        )
+        assert run_ingestion.run(dry_run=True) == 0
+        assert calls == []  # not even the freshness report
+
+
+class TestVolumeCap:
+    def test_cap_appended_when_env_set(self, env, monkeypatch):
+        monkeypatch.setenv("INGESTION_MAX_IPS", "500")
+        calls = []
+        monkeypatch.setattr(
+            run_ingestion.subprocess, "run",
+            make_fake(calls, raw_dir=env / "raw"),
+        )
+        run_ingestion.run()
+        scan_cmd = next(" ".join(c) for c in calls if "src.scanner" in " ".join(c))
+        assert "--max-ips 500" in scan_cmd
+
+    def test_full_ignores_cap(self, env, monkeypatch):
+        monkeypatch.setenv("INGESTION_MAX_IPS", "500")
+        calls = []
+        monkeypatch.setattr(
+            run_ingestion.subprocess, "run",
+            make_fake(calls, raw_dir=env / "raw"),
+        )
+        run_ingestion.run(full=True)
+        scan_cmd = next(" ".join(c) for c in calls if "src.scanner" in " ".join(c))
+        assert "--max-ips" not in scan_cmd
+
+
+class TestLock:
+    def test_second_fire_skips(self, env):
+        env_lock = run_ingestion.LOCK_FILE
+        env_lock.parent.mkdir(parents=True, exist_ok=True)
+        fd = open(env_lock, "w")
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            assert run_ingestion.main([]) == 0  # skips quietly
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            fd.close()
+
+
+class TestBackup:
+    def test_backup_copies_sqlite_db(self, env, monkeypatch, tmp_path):
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        (repo / "bitcoin_scanner.db").write_text("db")
+        monkeypatch.setattr(run_ingestion, "REPO", repo)
+        monkeypatch.setattr(run_ingestion, "BACKUP_DIR", tmp_path / "backups")
+        monkeypatch.setenv("DATABASE_URL", "sqlite:///./bitcoin_scanner.db")
+        dest = run_ingestion._backup_db("20260101T000000")
+        assert dest is not None and dest.exists()
+        assert dest.read_text() == "db"
+
+    def test_backup_skipped_for_postgres(self, env, monkeypatch):
+        monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@host/db")
+        assert run_ingestion._backup_db("20260101T000000") is None
+
+
+class TestRefreshNvd:
+    def test_main_uses_nvd_service(self, env, monkeypatch, db_session, capsys):
+        from contextlib import contextmanager
+        from unittest.mock import MagicMock
+        import refresh_nvd
+
+        svc = MagicMock()
+        svc.get_vulnerabilities.return_value = ["CVE-1", "CVE-2"]
+        monkeypatch.setattr(refresh_nvd, "NVDService", MagicMock(return_value=svc))
+
+        @contextmanager
+        def fake_session():
+            yield db_session
+        monkeypatch.setattr(refresh_nvd, "get_db_session", fake_session)
+
+        assert refresh_nvd.main() == 0
+        assert "2 CVE entries" in capsys.readouterr().out
