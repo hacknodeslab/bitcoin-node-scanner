@@ -35,6 +35,8 @@ python -m src.db.cli db-trends --days 30 --granularity week
 python -m src.db.cli db-export --output export.json
 python -m src.db.cli enrich-geo          # Retroactively enrich geo data
 python scripts/freshness_report.py       # Data freshness per source (add --json for machine output)
+python scripts/run_ingestion.py          # Full ingestion chain (fetch → scan --ips → import → enrich); --full for backfill
+python scripts/refresh_nvd.py            # Force/guarantee an NVD catalog refresh (weekly timer uses it)
 python -m src.db.cli db-link-cves        # (Re)build node→CVE links from cve_entries
 python -m src.db.cli db-link-cves --scan-id 5  # limit to nodes of one scan
 ```
@@ -91,7 +93,7 @@ Repository pattern in `db/repositories/` abstracts all queries. `db/scanner_inte
 
 FastAPI app mounted at `src/web/main.py`. Authentication via API key + CSRF (`auth.py`). Routers:
 - `GET /api/v1/nodes` — Paginated, filterable node list
-- `GET /api/v1/stats` — Aggregate statistics (all-time counts + `period_stats` mirroring CLI `stats`, scoped by `days`)
+- `GET /api/v1/stats` — Aggregate statistics (all-time counts + `period_stats` mirroring CLI `stats`, scoped by `days` + `freshness` block: per-source data age, shared with `scripts/freshness_report.py` via `db/freshness.py`)
 - `POST /api/v1/scans`, `GET /api/v1/scans/{job_id}` — Background scan jobs
 - `POST /api/v1/enrichment/run` — Background IP-reputation batch
 - `POST /api/v1/enrich-geo` — Background MaxMind geo enrichment (shares the `enrichment` job_type single-flight; batch loop shared with the CLI in `db/geo_enrichment.py`)

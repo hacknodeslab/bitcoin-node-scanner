@@ -43,7 +43,15 @@ Constraints: Shodan credits are a scarce budget (scanner-credit-safety spec); th
 4. Record the measured Shodan credit cost of the backfill; choose daily vs weekly cadence; enable `bitcoin-scanner-ingest.timer` and `bitcoin-scanner-geoip.timer`.
 5. Rollback: `systemctl stop` the timers — the DB keeps whatever the last successful import wrote; restore `backups/` copy only if a bad import is suspected.
 
+## Measured Results (backfill 2026-12-03, CT `pesquisa`)
+
+- Full backfill run: 6426 unique IPs fetched (4226 IPv4 + 2200 IPv6, 6513 host:port), scan 3495 nodes `completed`, DB total 8307 → 10593, fresh <7d 10221/10593.
+- Shodan credits (`--check-credits` after the run): **0 query credits, 0 scan credits used; 100/100 remaining**. Confirms host lookups via `--ips` are credit-free on this plan — the per-day volume is not credit-bound, only time-bound (~2.3 h for ~6.5k host:port at the throttled rate).
+- **Cadence decision: daily** ingest timer enabled (04:17 UTC), weekly geoip timer enabled (Sunday 05:23 UTC). No `INGESTION_MAX_IPS` cap needed.
+- Geo enrichment ran with March 2026 MMDBs (10587 updated, 6 no match); DB freshness is handled by the weekly geoip timer.
+- AbuseIPDB stage reported `unavailable` (no key/quota) — blocklists still applied; tracked as a follow-up, not a blocker.
+
 ## Open Questions
 
-- Exact Shodan credit cost of a full `--ips` run (~2.7k lookups) — resolved in Task 0 and recorded in the docs before enabling the timer.
-- Whether the weekly GeoLite2 download needs a `MAXMIND_LICENSE_KEY` in the CT `.env` (if not already present, it is a manual secret step before enabling the geo timer).
+- ~~Exact Shodan credit cost of a full `--ips` run~~ — resolved: 0 credits (see Measured Results).
+- ~~Whether the weekly GeoLite2 download needs a `MAXMIND_LICENSE_KEY` in the CT `.env`~~ — resolved: the key is present; manual `download_geoip_dbs.sh` + `enrich-geo` on 2026-12-03 refreshed all three DBs (10588/10593 nodes updated, 5 no match).

@@ -16,6 +16,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from ...db.analysis import compute_summary_statistics
+from ...db.freshness import collect_freshness
 from ...db.repositories import NodeRepository, ScanRepository
 from .nodes import get_db
 
@@ -82,6 +83,22 @@ class PeriodStats(BaseModel):
     top_asns: List[TopAsn]
 
 
+class FreshnessOut(BaseModel):
+    """How current each data source is (shared with scripts/freshness_report.py).
+
+    Timestamps are ISO strings (UTC, naive); clients compute ages from them.
+    File-based sources map filename → mtime.
+    """
+
+    last_scan_at: Optional[str]
+    nodes_total: int
+    nodes_fresh_7d: int
+    cve_catalog_at: Optional[str]
+    ip_reputation_at: Optional[str]
+    geoip_dbs: Dict[str, str]
+    blocklist_cache: Dict[str, str]
+
+
 class StatsOut(BaseModel):
     total_nodes: int
     by_risk_level: Dict[str, int]
@@ -101,6 +118,7 @@ class StatsOut(BaseModel):
     # Note the counts above (total_nodes, vulnerable_nodes_count, ...) are
     # all-time; the same-named fields inside period_stats are period-scoped.
     period_stats: PeriodStats
+    freshness: FreshnessOut
 
 
 def _compute_period_stats(db: Session, days: int) -> PeriodStats:
@@ -142,6 +160,17 @@ def get_stats(
     if latest_scan:
         last_scan_at = latest_scan.timestamp.isoformat()
 
+    freshness_raw = collect_freshness(db)
+    freshness = FreshnessOut(
+        last_scan_at=freshness_raw["last_scan"]["when"],
+        nodes_total=freshness_raw["nodes"]["total"],
+        nodes_fresh_7d=freshness_raw["nodes"]["fresh_7d"],
+        cve_catalog_at=freshness_raw["cve_catalog"],
+        ip_reputation_at=freshness_raw["ip_reputation"],
+        geoip_dbs=freshness_raw["geoip_dbs"],
+        blocklist_cache=freshness_raw["blocklist_cache"],
+    )
+
     return StatsOut(
         total_nodes=total,
         by_risk_level=by_risk,
@@ -155,4 +184,5 @@ def get_stats(
         last_scan_at=last_scan_at,
         commit=_COMMIT,
         period_stats=_compute_period_stats(db, days),
+        freshness=freshness,
     )

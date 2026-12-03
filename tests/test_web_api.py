@@ -355,6 +355,43 @@ class TestStatsEndpoint:
         assert d["ok_count"] == 2
         assert d["stale_threshold_days"] == 7
 
+    def test_freshness_block(self, client, db_session):
+        # Mirrors scripts/freshness_report.py via the shared collect_freshness().
+        from src.db.models import IpReputation, Scan
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        db_session.add(_make_node("1.1.1.1", risk_level="LOW"))
+        db_session.add(_make_node(
+            "2.2.2.2", risk_level="LOW", last_seen=now - timedelta(days=30)
+        ))
+        db_session.add(Scan(timestamp=now - timedelta(days=10), total_nodes=2,
+                            status="completed"))
+        db_session.add(CVEEntry(cve_id="CVE-2099-0001",
+                                fetched_at=now - timedelta(hours=3)))
+        db_session.add(IpReputation(ip="1.1.1.1",
+                                    blocklists_checked_at=now - timedelta(hours=1)))
+        db_session.commit()
+
+        r = client.get("/api/v1/stats", headers=HEADERS)
+        assert r.status_code == 200
+        f = r.json()["freshness"]
+        assert f["last_scan_at"] is not None
+        assert f["nodes_total"] == 2
+        assert f["nodes_fresh_7d"] == 1  # only the fresh node
+        assert f["cve_catalog_at"] is not None
+        assert f["ip_reputation_at"] is not None
+        assert isinstance(f["geoip_dbs"], dict)
+        assert isinstance(f["blocklist_cache"], dict)
+
+    def test_freshness_block_empty_db(self, client):
+        r = client.get("/api/v1/stats", headers=HEADERS)
+        assert r.status_code == 200
+        f = r.json()["freshness"]
+        assert f["last_scan_at"] is None
+        assert f["nodes_total"] == 0
+        assert f["nodes_fresh_7d"] == 0
+        assert f["cve_catalog_at"] is None
+        assert f["ip_reputation_at"] is None
+
 
 def _csrf_headers(client):
     token = client.get("/api/v1/csrf-token").json()["csrfToken"]
