@@ -1,12 +1,15 @@
 """Run the full ingestion chain unattended (openspec automate-ingestion-pipeline).
 
 Stages, in order: fetch the alt-bitnodes snapshot union → Shodan --ips scan
-(source tag alt-bitnodes) → db-import → db-link-cves → enrich-geo →
-db-enrich-ips → freshness report. Each stage logs its outcome; dependents
-are skipped when their input stage failed, independent stages always run,
-and the process exits non-zero if any required stage failed. A flock on
-output/logs/.ingestion.lock makes overlapping timer fires skip instead of
-stack. Before db-import, the SQLite DB is copied to backups/ for rollback.
+(source tag alt-bitnodes) → db-import → db-reclassify → db-link-cves →
+enrich-geo → db-enrich-ips → freshness report. Each stage logs its outcome;
+dependents are skipped when their input stage failed, independent stages
+always run, and the process exits non-zero if any required stage failed. A
+flock on output/logs/.ingestion.lock makes overlapping timer fires skip
+instead of stack. Before db-import, the SQLite DB is copied to backups/ for
+rollback. db-reclassify recomputes risk_level / has_exposed_rpc with the
+current rules so stored nodes stay coherent when the rules change (no-op
+when nothing changed).
 
 The identical chain can be launched manually for backfills (--full ignores
 the INGESTION_MAX_IPS cap).
@@ -169,12 +172,16 @@ def run(dry_run: bool = False, full: bool = False, now=None) -> int:
             stage("db-import", _py("-m", "src.db.cli", "db-import", "?"),
                   skip_reason="scan-ips failed")
 
-        # 4-6. independent DB-side stages: always safe to run on existing data
+        # 4-7. independent DB-side stages: always safe to run on existing
+        # data. db-reclassify runs before db-link-cves so links are built on
+        # the freshly recomputed classification (no-op when rules are
+        # unchanged and no old nodes need repair).
+        stage("db-reclassify", _py("-m", "src.db.cli", "db-reclassify"))
         stage("db-link-cves", _py("-m", "src.db.cli", "db-link-cves"))
         stage("enrich-geo", _py("-m", "src.db.cli", "enrich-geo"))
         stage("db-enrich-ips", _py("-m", "src.db.cli", "db-enrich-ips"))
 
-        # 7. freshness report: the verification surface of the run
+        # 8. freshness report: the verification surface of the run
         freshness_path = LOG_DIR / f"ingestion-{ts}-freshness.json"
         if dry_run:
             logger.info("stage freshness dry-run → %s", freshness_path)
