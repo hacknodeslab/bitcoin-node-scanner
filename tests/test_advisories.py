@@ -269,11 +269,13 @@ def test_refresh_merges_with_existing_nvd_row(session):
     assert row.advisory_url == "https://bitcoincore.org/en/2025/10/24/disclose-cve-2025-46598/"
 
     new = session.get(CVEEntryModel, "CVE-2026-117348")
-    assert new.source == "bitcoincore" and new.severity == "MEDIUM"
+    assert new.source == "bitcoincore"
+    assert new.severity == "MEDIUM"
     synthetic = session.scalars(
         sa.select(CVEEntryModel).where(CVEEntryModel.cve_id.like("BCADV-20241008-%"))
     ).all()
-    assert len(synthetic) == 1 and synthetic[0].source == "bitcoincore"
+    assert len(synthetic) == 1
+    assert synthetic[0].source == "bitcoincore"
     assert changed == 4
 
 

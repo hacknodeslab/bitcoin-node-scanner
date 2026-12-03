@@ -56,7 +56,8 @@ def synthetic_id(adv: Advisory) -> str:
     """Stable id for an advisory without CVE: its date plus a hash of its
     page path (``BCADV-YYYYMMDD-xxxxx``, 20 chars). Derived from the page
     itself, so a skipped or newly listed page never renumbers another."""
-    digest = hashlib.sha1(adv.url.encode("utf-8")).hexdigest()[:5]
+    # A stable fingerprint of a public URL, not a security control.
+    digest = hashlib.sha1(adv.url.encode("utf-8"), usedforsecurity=False).hexdigest()[:5]
     return f"BCADV-{adv.published.strftime('%Y%m%d')}-{digest}"
 
 

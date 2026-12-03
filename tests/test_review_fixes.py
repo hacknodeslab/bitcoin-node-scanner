@@ -259,7 +259,8 @@ def test_importer_persists_user_agent_key_and_classifies_kept_evidence(factory):
         s.commit()
         a = repo.find_by_ip_port("10.7.0.1", 8333)
         b = repo.find_by_ip_port("10.7.0.2", 8332)
-        assert a.user_agent == "/Satoshi:0.16.3/" and a.is_vulnerable is True
+        assert a.user_agent == "/Satoshi:0.16.3/"
+        assert a.is_vulnerable is True
         assert (b.risk_level, b.has_exposed_rpc) == ("CRITICAL", True)
 
 

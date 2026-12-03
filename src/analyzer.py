@@ -49,7 +49,7 @@ def is_vulnerable_core_version(version: Optional[str], vulnerable_versions: Iter
     return any(_version_tuple(str(v)) == parsed for v in vulnerable_versions)
 
 
-_VERSION_TOKEN_RE = re.compile(r"(\d+\.\d+(?:\.\d+){0,2})")
+_VERSION_TOKEN_RE = re.compile(r"(?<!\d)(\d{1,4}\.\d{1,4}(?:\.\d{1,4}){0,2})")
 
 
 def is_vulnerable_version_string(version: Optional[str], vulnerable_versions: Iterable[str]) -> bool:

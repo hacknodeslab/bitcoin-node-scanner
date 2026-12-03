@@ -466,7 +466,8 @@ class TestCmdLinkCves:
             ssh_links = s.scalars(
                 select(NodeVulnerability).where(NodeVulnerability.node_id == ssh.id)
             ).all()
-            assert len(ssh_links) == 1 and ssh_links[0].resolved_at is not None
+            assert len(ssh_links) == 1
+            assert ssh_links[0].resolved_at is not None
 
         out = capsys.readouterr().out
         assert "Links created:    2" in out
