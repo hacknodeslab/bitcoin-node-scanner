@@ -148,8 +148,9 @@ def import_node(
         if not _SOURCE_TAG_RE.match(prov_tag):
             # A crafted tag (e.g. `not"tor`) would smuggle substrings into
             # tags_json that the tor risk filter matches but the classifier
-            # does not — normalize to the neutral fallback instead.
-            logger.warning("invalid source_tag %r in dump record; using 'ip-list'", prov_tag)
+            # does not — normalize to the neutral fallback instead. Do not log
+            # the raw tag: it is operator/dump-controlled input (log injection).
+            logger.warning("invalid source_tag in dump record; using 'ip-list'")
             prov_tag = "ip-list"
 
     if existing:
