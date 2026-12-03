@@ -307,6 +307,14 @@ Bitcoin Core 30.0.0 Release: Dec 2024
 
 ---
 
+### Node identity (which nodes are Bitcoin Core, and which version)
+
+A node is Bitcoin Core family only if its P2P user-agent says so (`/Satoshi:X.Y.Z/`, including Knots and vendor builds). Version-based findings — CVE links and the vulnerable/dev-version risk factors — use the Core version from that user-agent. Shodan's `version` field is not used: for Bitcoin nodes it holds the P2P protocol version (`70015`/`70016`), and for other services their own version (`SimpleHTTPServer 0.6`). Nodes without a Bitcoin user-agent receive no Bitcoin Core CVEs.
+
+**Vulnerability catalog.** Bitcoin Core publishes its own security advisories (bitcoincore.org/en/security-advisories), often with no CVE or before NVD has usable version ranges. The catalog merges both: advisory ranges and severity first, NVD for CVSS and descriptions.
+
+**Reading vulnerability counts.** A node is counted against advisories disclosed *after* it was observed. On a stale snapshot, nodes running then-current releases appear vulnerable to issues fixed later — counts describe "known today", not "known at scan time".
+
 ## Risk Assessment
 
 ### Risk Level Framework
@@ -314,7 +322,9 @@ Bitcoin Core 30.0.0 Release: Dec 2024
 #### CRITICAL
 
 **Criteria:**
-- RPC interface (port 8332) publicly exposed
+- Bitcoin Core JSON-RPC interface publicly exposed, **evidenced by its HTTP signature** (`WWW-Authenticate: Basic realm="jsonrpc"`) in the recorded banner — on any port
+
+An open port 8332 is *not* evidence by itself: the `port:8332` search returns any service on that port. An empty answer on 8332 counts as one risk factor (`rpc_port_unverified` → MEDIUM); any other identified service (SSH, VNC, another HTTP server, raw bytes) is not a Bitcoin RPC finding. Until December 2026 every service on 8332 was counted as CRITICAL; re-running `db-reclassify` on that data took CRITICAL from 641 to 0 (none of the 641 carried the JSON-RPC signature).
 
 **Impact:**
 - Complete node compromise possible

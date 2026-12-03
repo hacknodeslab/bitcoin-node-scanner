@@ -1,0 +1,65 @@
+<html><body><article class="post h-entry">
+    <div class="headline-wrap">
+      
+        <h1 class="p-name"><a href="/en/2025/10/24/disclose-cve-2025-46598/" rel="bookmark" title="CVE-2025-46598 - CPU DoS from unconfirmed transaction processing">CVE-2025-46598 - CPU DoS from unconfirmed transaction processing</a></h1>
+      
+      
+        <span hidden class="p-author">
+          by .
+        </span>
+      
+    </div><!--/ .headline-wrap -->
+    <div class="article-wrap">
+      <div class="e-content">
+        <p>Disclosure of the details of a resource exhaustion issue when processing an unconfirmed transaction.
+A fix was released on October 10th 2025 in Bitcoin Core v30.0.</p>
+
+<p>This issue is considered <strong>Low</strong> severity.</p>
+
+<h2 id="details">Details</h2>
+
+<p>An attacker could send specially-crafted unconfirmed transactions that would take a victim node a
+few seconds each to validate. The non-standard transactions would be rejected but not lead to a
+disconnection and the process could be repeated. This could be exploited to delay block propagation.</p>
+
+<p>The issue was mitigated in multiple steps by reducing the validation time in different Script
+contexts.</p>
+
+<h2 id="attribution">Attribution</h2>
+
+<p>Antoine Poinsot reported this issue to the Bitcoin Core security mailing list.</p>
+
+<p>Pieter Wuille, Anthony Towns and Antoine Poinsot implemented mitigations to reduce the worst case
+validation time of unconfirmed transactions.</p>
+
+<h2 id="timeline">Timeline</h2>
+
+<ul>
+  <li>2025-04-25 - Antoine Poinsot reports the issue</li>
+  <li>2025-05-12 - Pieter Wuille opens PR <a href="https://github.com/bitcoin/bitcoin/pull/32473">#32473</a> to
+mitigate the worst case quadratic signature hashing in legacy Script context</li>
+  <li>2025-07-24 - Anthony Towns opens PR <a href="https://github.com/bitcoin/bitcoin/pull/33050">#33050</a> to
+mitigate the worst case hashing in Tapscript context</li>
+  <li>2025-07-30 - Antoine Poinsot opens PR <a href="https://github.com/bitcoin/bitcoin/pull/33105">#33105</a> to
+further mitigate the worst case in legacy Script context</li>
+  <li>2025-08-08 - PR #33105 is merged into master</li>
+  <li>2025-08-11 - PR #32473 is merged into master</li>
+  <li>2025-08-12 - PR #33050 is merged into master</li>
+  <li>2025-10-10 - Version 30.0 is released with the mitigations</li>
+  <li>2025-10-24 - Public Disclosure</li>
+</ul>
+
+
+      </div>
+      <hr />
+      <footer role="contentinfo">
+        <p class="byline">
+          <strong>CVE-2025-46598 - CPU DoS from unconfirmed transaction processing</strong>
+          was published on
+          <time class="dt-published" datetime="2025-10-24T00:00:00-04:00">
+            October 24, 2025</time>.
+        </p>
+      </footer>
+
+    </div><!-- /.article-wrap -->
+  </article></body></html>

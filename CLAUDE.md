@@ -61,6 +61,8 @@ python -m src.db.cli db-import-nostr output/nostr_relays_<ts>.json  # Load a Nos
 python -m src.db.cli enrich-geo          # Retroactively enrich geo data
 python -m src.db.cli db-link-cves        # (Re)build node→CVE links from cve_entries
 python -m src.db.cli db-link-cves --scan-id 5  # limit to nodes of one scan
+python -m src.db.cli db-reclassify --dry-run   # recompute risk_level / has_exposed_rpc with the current rules (before/after counts)
+python -m src.db.cli db-reclassify             # …and write them (run after rule changes, then db-link-cves)
 python -m src.db.cli db-mark-examples    # Reconcile is_example flag against canonical IP list
 python -m src.db.cli db-seed-examples    # Upsert canonical example nodes (idempotent demo data)
 python -m src.db.cli db-seed-examples --purge-extras  # also drop legacy is_example rows at non-canonical ports
@@ -77,7 +79,7 @@ WEB_API_KEY=          # Secret key for API authentication
 DATABASE_URL=sqlite:///./bitcoin_scanner.db   # or PostgreSQL DSN
 ```
 
-Optional: `MAXMIND_LICENSE_KEY`, `NVD_API_KEY`, `NVD_AUTO_RELINK` (default `true`; when truthy, refreshing the NVD catalog auto-rebuilds `node_vulnerabilities` for every persisted node — set to `false` if you'd rather run `db-link-cves` manually), `WEB_HOST`, `WEB_PORT`, `FRONTEND_ORIGIN` (origin of the Next.js dashboard at `frontend/`, default `http://localhost:3000`; comma-separated for multiple), `ENABLE_API_DOCS` (turns on `/docs`, `/redoc`, `/openapi.json`; default off), `OUTPUT_DIR` (also the root that `db-import`, `db-import-nostr` and the Nostr scanner's `--json` may read/write — default `output`), `INPUT_DIR` (root that `--ips`, the Nostr relay list and `extract_relays` may read/write — default `data`; see `src/safe_paths.py`), `LOG_LEVEL`, `QUERIES`, `QUERIES_OPTIMIZED`, `MAX_RESULTS_NORMAL` (per-query result cap for non-critical queries, default `500`), `MAX_RESULTS_CRITICAL` (cap for critical/RPC queries, default `1000`), `MAX_QUERY_CREDITS_PER_SCAN` (hard ceiling on Shodan search pages — and thus query credits — a single scan run may consume before it aborts; default `50`), `NOSTR_CDN_CACHE_DIR` (where the Nostr scanner caches CDN IP-range lists, default `.cdn_cache`; refreshed every 7 days), `ABUSEIPDB_API_KEY` (enables the AbuseIPDB reputation source; each lookup discloses the node IP to AbuseIPDB), `ABUSEIPDB_DAILY_QUOTA` (default `1000`, tracked per UTC day in the DB), `ABUSEIPDB_MIN_INTERVAL` (seconds between requests, default `1`), `REPUTATION_STALE_DAYS` (re-enrich after N days, default `7`), `BLOCKLISTS` (comma-separated ids, default `firehol_level1,spamhaus_drop,feodo,tor_exit`), `BLOCKLIST_CACHE_DIR` (default `.blocklist_cache`, refreshed every 24h). Copy `.env.example` to `.env` to start.
+Optional: `MAXMIND_LICENSE_KEY`, `NVD_API_KEY`, `NVD_AUTO_RELINK` (default `true`; when truthy, refreshing the NVD catalog auto-rebuilds `node_vulnerabilities` for every persisted node — set to `false` if you'd rather run `db-link-cves` manually), `WEB_HOST`, `WEB_PORT`, `FRONTEND_ORIGIN` (origin of the Next.js dashboard at `frontend/`, default `http://localhost:3000`; comma-separated for multiple), `ENABLE_API_DOCS` (turns on `/docs`, `/redoc`, `/openapi.json`; default off), `OUTPUT_DIR` (also the root that `db-import`, `db-import-nostr` and the Nostr scanner's `--json` may read/write — default `output`), `INPUT_DIR` (root that `--ips`, the Nostr relay list and `extract_relays` may read/write — default `data`; see `src/safe_paths.py`), `LOG_LEVEL`, `QUERIES`, `QUERIES_OPTIMIZED`, `MAX_RESULTS_NORMAL` (per-query result cap for non-critical queries, default `500`), `MAX_RESULTS_CRITICAL` (cap for critical/RPC queries, default `1000`), `MAX_QUERY_CREDITS_PER_SCAN` (hard ceiling on Shodan search pages — and thus query credits — a single scan run may consume before it aborts; default `50`), `NOSTR_CDN_CACHE_DIR` (where the Nostr scanner caches CDN IP-range lists, default `.cdn_cache`; refreshed every 7 days), `ABUSEIPDB_API_KEY` (enables the AbuseIPDB reputation source; each lookup discloses the node IP to AbuseIPDB), `ABUSEIPDB_DAILY_QUOTA` (default `1000`, tracked per UTC day in the DB), `ABUSEIPDB_MIN_INTERVAL` (seconds between requests, default `1`), `REPUTATION_STALE_DAYS` (re-enrich after N days, default `7`), `BLOCKLISTS` (comma-separated ids, default `firehol_level1,spamhaus_drop,feodo,tor_exit`), `BLOCKLIST_CACHE_DIR` (default `.blocklist_cache`, refreshed every 24h), `ADVISORIES_CACHE_DIR` (default `.advisories_cache`; bitcoincore.org advisory pages, fetched once — they are immutable). Copy `.env.example` to `.env` to start.
 
 ## Architecture
 
@@ -135,9 +137,16 @@ FastAPI app mounted at `src/web/main.py`. Authentication via API key + CSRF (`au
 
 Background scans run via `web/background.py` (async task executor) so they don't block the HTTP API. Swagger UI at `/docs`, ReDoc at `/redoc`, and `/openapi.json` are gated behind `ENABLE_API_DOCS` (set to `1`/`true`/`yes` in local dev; disabled by default to keep the public surface minimal).
 
-### NVD Integration (`src/nvd/`)
+### Vulnerability catalog (`src/nvd/`, `src/advisories/`)
 
-Fetches CVE data from the National Vulnerability Database. `client.py` handles HTTP, `service.py` adds caching and database persistence, `models.py` defines the CVE schema.
+`cve_entries` merges two sources. `src/nvd/` fetches CVE data from the National Vulnerability Database (`client.py` HTTP, `service.py` caching + persistence, `matcher.py` version ranges → CVE ids). `src/advisories/` reads Bitcoin Core's own security advisories (bitcoincore.org index + pages; `parser.py` is pure, `client.py` caches pages on disk, `service.py` merges): they are the primary source for Bitcoin Core — affected versions and severity come from the advisory, CVSS/description from NVD (`source` = `nvd` | `bitcoincore` | `both`; advisories without a CVE get `BCADV-YYYYMMDD-N`). The merge runs inside every NVD refresh and never fails it. Wrong parses are corrected in `config/advisory_overrides.json` (keyed by advisory path).
+
+### Node identity and RPC evidence (`src/node_identity.py`)
+
+Single answer, used by every write path, to "is this Bitcoin Core and which version?" and "is JSON-RPC exposed?":
+- **Core family / version** comes only from the P2P user-agent (`/Satoshi:X.Y.Z/…`, stored as `nodes.user_agent`, else the `User-Agent:` line of Shodan's Bitcoin banner). Shodan's `version` field is NOT a Core version (it is the protocol version `70016` for Bitcoin nodes, `0.6` for SimpleHTTPServer…). CVE linking (`CVEMatcher.matches_for_node`) and the vulnerable/dev-version risk factors apply to Core-family nodes only.
+- **RPC exposure** requires the JSON-RPC signature (`WWW-Authenticate: Basic realm="jsonrpc"`) in the banner. Port 8332 alone is not evidence: empty banner on 8332 → `rpc_port_unverified` (MEDIUM); any other recorded service (SSH, VNC, HTTP, raw bytes) → no RPC factor; Satoshi UA on 8332 → P2P on a non-standard port.
+- The one risk rule is `analyzer.compute_risk_level(node) -> (level, factors)`; the scanner, importers and `db-reclassify` all delegate to it.
 
 ### Frontend theming (`frontend/`)
 

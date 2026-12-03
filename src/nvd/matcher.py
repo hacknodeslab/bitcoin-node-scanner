@@ -5,6 +5,7 @@ import re
 from typing import Iterable, List, Optional, Set, Tuple
 
 from ..db.models import CVEEntry as CVEEntryModel
+from ..node_identity import core_version
 from ..utils import parse_version_number
 
 logger = logging.getLogger(__name__)
@@ -160,6 +161,16 @@ class CVEMatcher:
                 continue
             result.add(cve_id)
         return result
+
+    def matches_for_node(self, user_agent: Optional[str], banner: Optional[str] = None) -> Set[str]:
+        """CVEs for a node, gated on Bitcoin Core family.
+
+        The Core version comes from the node's user-agent (or the banner's
+        ``User-Agent:`` line), never from Shodan's ``version`` field, which is
+        service-agnostic (``0.6`` for SimpleHTTPServer, the protocol version
+        ``70016`` for Bitcoin nodes). Non-Core nodes get no Core CVEs.
+        """
+        return self.matches_for(core_version(user_agent, banner))
 
     @property
     def cve_count(self) -> int:

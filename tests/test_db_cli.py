@@ -428,9 +428,17 @@ class TestCmdLinkCves:
                     {"cpe": "...", "start_inc": "0.20.0", "end_exc": "0.22.0"}
                 ]),
             ))
-            s.add(Node(ip="10.0.0.1", port=8333, version="Satoshi:0.21.0"))
-            s.add(Node(ip="10.0.0.2", port=8333, version="Satoshi:25.0.0"))
-            s.add(Node(ip="10.0.0.3", port=8333, version="Satoshi:0.20.5"))
+            s.add(Node(ip="10.0.0.1", port=8333, user_agent="/Satoshi:0.21.0/", version="70016"))
+            s.add(Node(ip="10.0.0.2", port=8333, user_agent="/Satoshi:25.0.0/", version="70016"))
+            s.add(Node(ip="10.0.0.3", port=8333, user_agent="/Satoshi:0.20.5/", version="70015"))
+            # Non-Core service whose `version` falls in the range, already
+            # (wrongly) linked by the old version-only matcher.
+            ssh = Node(ip="10.0.0.4", port=8332, user_agent="OpenSSH", version="0.21.0",
+                       banner="SSH-2.0-OpenSSH_7.4", is_vulnerable=True)
+            s.add(ssh)
+            s.flush()
+            s.add(NodeVulnerability(node_id=ssh.id, cve_id="CVE-RANGE",
+                                    detected_version="0.21.0"))
             s.commit()
 
         @contextmanager
@@ -453,10 +461,16 @@ class TestCmdLinkCves:
             ).all()
             ips = {s.get(Node, nv.node_id).ip for nv in active}
             assert ips == {"10.0.0.1", "10.0.0.3"}
+            ssh = s.scalar(select(Node).where(Node.ip == "10.0.0.4"))
+            assert ssh.is_vulnerable is False
+            ssh_links = s.scalars(
+                select(NodeVulnerability).where(NodeVulnerability.node_id == ssh.id)
+            ).all()
+            assert len(ssh_links) == 1 and ssh_links[0].resolved_at is not None
 
         out = capsys.readouterr().out
         assert "Links created:    2" in out
-        assert "Nodes processed:  3" in out
+        assert "Nodes processed:  4" in out
 
 
 class TestCmdMarkExamples:

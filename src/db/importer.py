@@ -15,6 +15,14 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
+from ..analyzer import (
+    compute_risk_level,
+    is_dev_core_version,
+    is_vulnerable_core_version,
+    node_has_exposed_rpc,
+    _default_config,
+)
+from ..node_identity import core_version
 from .repositories import NodeRepository, ScanRepository
 
 logger = logging.getLogger(__name__)
@@ -61,21 +69,14 @@ def is_vulnerable_version(version: str) -> bool:
 
 
 def analyze_risk_level(node_data: Dict[str, Any]) -> str:
-    """Determine risk level for a node."""
-    if node_data.get("port") == 8332:
-        return "CRITICAL"
+    """Determine risk level for a node (single rule: ``analyzer.compute_risk_level``)."""
+    return compute_risk_level(node_data)[0]
 
-    risk_factors = 0
-    if is_vulnerable_version(node_data.get("version", "")):
-        risk_factors += 1
-    if ".99." in node_data.get("version", ""):
-        risk_factors += 1
 
-    if risk_factors >= 2:
-        return "HIGH"
-    elif risk_factors == 1:
-        return "MEDIUM"
-    return "LOW"
+def is_vulnerable_node(node_data: Dict[str, Any]) -> bool:
+    """Known-vulnerable Bitcoin Core version; False for any non-Core service."""
+    cv = core_version(node_data.get("product") or node_data.get("user_agent"), node_data.get("banner"))
+    return is_vulnerable_core_version(cv, _default_config()[0])
 
 
 def extract_nodes(data: Any) -> List[Dict[str, Any]]:
@@ -132,9 +133,9 @@ def import_node(
 
     # Determine risk level
     db_data["risk_level"] = analyze_risk_level(node_data)
-    db_data["is_vulnerable"] = is_vulnerable_version(node_data.get("version", ""))
-    db_data["has_exposed_rpc"] = port == 8332
-    db_data["is_dev_version"] = ".99." in node_data.get("version", "")
+    db_data["is_vulnerable"] = is_vulnerable_node(node_data)
+    db_data["has_exposed_rpc"] = node_has_exposed_rpc(node_data)
+    db_data["is_dev_version"] = is_dev_core_version(node_data)
 
     # Provenance marker: records from the --ips host-lookup mode carry a
     # `query` of "ip-list:<file>" and the operator-supplied `source_tag`

@@ -1,0 +1,56 @@
+<html><body><article class="post h-entry">
+    <div class="headline-wrap">
+      
+        <h1 class="p-name"><a href="/en/2024/07/03/disclose-bip70-crash/" rel="bookmark" title="CVE-2024-52918 - Crash using malicious BIP72 URI">CVE-2024-52918 - Crash using malicious BIP72 URI</a></h1>
+      
+      
+        <span hidden class="p-author">
+          by .
+        </span>
+      
+    </div><!--/ .headline-wrap -->
+    <div class="article-wrap">
+      <div class="e-content">
+        <p>Bitcoin-Qt could crash upon opening a <a href="https://github.com/bitcoin/bips/blob/master/bip-0072.mediawiki">BIP72</a> URI.</p>
+
+<p>This issue is considered <strong>Medium</strong> severity.</p>
+
+<h2 id="details">Details</h2>
+
+<p><a href="https://github.com/bitcoin/bips/blob/master/bip-0072.mediawiki">BIP72</a> extends the BIP21 URI scheme
+with an <code class="language-plaintext highlighter-rouge">r</code> parameter to fetch a payment request from. An attacker could simply point the URL
+contained in the <code class="language-plaintext highlighter-rouge">r</code> parameter to a very large file, for which Bitcoin-Qt would try to allocate
+enough memory and crash.</p>
+
+<p>The victim could get tricked into opening a rogue payment request. The large download would happen
+in the background with little to no output in the GUI until the application runs out of memory.</p>
+
+<h2 id="attribution">Attribution</h2>
+
+<p>Credits go to Michael Ford (Fanquake) for responsibly disclosing the issue and providing a PoC.</p>
+
+<h2 id="timeline">Timeline</h2>
+
+<ul>
+  <li>2019-08-12 Michael Ford reports the bug to Cory Fields and Wladimir Van Der Laan</li>
+  <li>2019-10-16 Michael Ford opens PR <a href="https://github.com/bitcoin/bitcoin/pull/17165">#17165</a> to get rid of BIP70 support entirely</li>
+  <li>2019-10-26 Michael’s PR is merged into Bitcoin Core</li>
+  <li>2020-06-03 Bitcoin Core version 0.20.0 is released</li>
+  <li>2021-09-13 The last vulnerable Bitcoin Core version (0.19.x) goes EOL</li>
+  <li>2024-07-03 Public disclosure</li>
+</ul>
+
+
+      </div>
+      <hr />
+      <footer role="contentinfo">
+        <p class="byline">
+          <strong>CVE-2024-52918 - Crash using malicious BIP72 URI</strong>
+          was published on
+          <time class="dt-published" datetime="2024-07-03T00:00:00-04:00">
+            July 03, 2024</time>.
+        </p>
+      </footer>
+
+    </div><!-- /.article-wrap -->
+  </article></body></html>

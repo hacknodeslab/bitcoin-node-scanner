@@ -221,6 +221,18 @@ def _migrate_schema(conn) -> None:
             "ON scan_jobs (job_type) WHERE status IN ('pending', 'running')"
         ))
 
+    if "cve_entries" in tables:
+        cve_cols = {col["name"] for col in inspector.get_columns("cve_entries")}
+        if "source" not in cve_cols:
+            # Existing catalog rows all came from NVD.
+            conn.execute(text(
+                "ALTER TABLE cve_entries ADD COLUMN source VARCHAR(12) NOT NULL DEFAULT 'nvd'"
+            ))
+            logger.info("Added source column to cve_entries table")
+        if "advisory_url" not in cve_cols:
+            conn.execute(text("ALTER TABLE cve_entries ADD COLUMN advisory_url VARCHAR(255)"))
+            logger.info("Added advisory_url column to cve_entries table")
+
     if "node_vulnerabilities" in tables:
         nv_indexes = {idx["name"] for idx in inspector.get_indexes("node_vulnerabilities")}
         if "uq_node_vuln_active" not in nv_indexes:

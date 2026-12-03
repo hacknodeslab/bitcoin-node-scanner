@@ -19,6 +19,14 @@ import yaml
 from dotenv import load_dotenv, find_dotenv
 
 from src.safe_paths import UnsafePathError
+from src.analyzer import (
+    FACTOR_RPC_UNVERIFIED,
+    compute_risk_level,
+    is_dev_core_version,
+    is_vulnerable_core_version,
+    node_has_exposed_rpc,
+)
+from src.node_identity import EVIDENCE_UNVERIFIED, EVIDENCE_VERIFIED, core_version, rpc_evidence
 
 # Load environment variables from .env file
 load_dotenv(find_dotenv(), override=True)
@@ -390,32 +398,10 @@ class BitcoinNodeScanner:
         return False
 
     def analyze_risk_level(self, result: Dict) -> str:
-        """Determine node risk level"""
-        risk_factors = []
-
-        if result['port'] == 8332:
-            return 'CRITICAL'
-
-        version_str = self.extract_version_from_banner(result)
-        if self.is_vulnerable_version(version_str):
-            risk_factors.append('vulnerable_version')
-
-        if '.99.' in version_str:
-            risk_factors.append('dev_version')
-
-        enrichment = result.get('enrichment', {})
-        if enrichment:
-            ports = enrichment.get('all_ports', [])
-            high_risk_exposed = [p for p in ports if p in Config.HIGH_RISK_PORTS]
-            if len(high_risk_exposed) > 2:
-                risk_factors.append('multiple_services')
-
-        if len(risk_factors) >= 2:
-            return 'HIGH'
-        elif len(risk_factors) == 1:
-            return 'MEDIUM'
-        else:
-            return 'LOW'
+        """Determine node risk level (single rule: ``analyzer.compute_risk_level``)."""
+        return compute_risk_level(
+            result, Config.VULNERABLE_VERSIONS.keys(), Config.HIGH_RISK_PORTS.keys()
+        )[0]
 
     def generate_statistics(self) -> Dict:
         """Generate scan statistics"""
@@ -447,13 +433,16 @@ class BitcoinNodeScanner:
             risk_dist[risk] += 1
         stats['risk_distribution'] = dict(risk_dist)
 
+        vulnerable_versions = list(Config.VULNERABLE_VERSIONS.keys())
         vulnerable_count = sum(
             1 for r in self.results
-            if self.is_vulnerable_version(self.extract_version_from_banner(r))
+            if is_vulnerable_core_version(
+                core_version(r.get('product'), r.get('banner')), vulnerable_versions
+            )
         )
         stats['vulnerable_nodes'] = vulnerable_count
 
-        rpc_exposed = sum(1 for r in self.results if r['port'] == 8332)
+        rpc_exposed = sum(1 for r in self.results if node_has_exposed_rpc(r))
         stats['rpc_exposed'] = rpc_exposed
 
         return stats
@@ -620,13 +609,17 @@ class BitcoinNodeScanner:
         """Get risk level reason"""
         reasons = []
 
-        if result['port'] == 8332:
+        evidence = rpc_evidence(result.get('port'), result.get('banner'), result.get('product'))
+        if evidence == EVIDENCE_VERIFIED:
             reasons.append("RPC_EXPOSED")
+        elif evidence == EVIDENCE_UNVERIFIED:
+            reasons.append("RPC_PORT_UNVERIFIED")
 
-        if self.is_vulnerable_version(result.get('version', '')):
+        cv = core_version(result.get('product'), result.get('banner'))
+        if is_vulnerable_core_version(cv, Config.VULNERABLE_VERSIONS.keys()):
             reasons.append("VULNERABLE_VERSION")
 
-        if '.99.' in result.get('version', ''):
+        if is_dev_core_version(result):
             reasons.append("DEV_VERSION")
 
         enrichment = result.get('enrichment', {})
@@ -1084,8 +1077,12 @@ class OptimizedBitcoinScanner(BitcoinNodeScanner):
         # Filter for critical nodes
         critical_nodes = []
         for result in results:
-            risk = self.analyze_risk_level(result)
-            if risk in ['CRITICAL', 'HIGH']:
+            risk, factors = compute_risk_level(
+                result, Config.VULNERABLE_VERSIONS.keys(), Config.HIGH_RISK_PORTS.keys()
+            )
+            # Unidentified services on the RPC port are enriched too: the full
+            # host record (free host lookup) is how they get identified.
+            if risk in ['CRITICAL', 'HIGH'] or FACTOR_RPC_UNVERIFIED in factors:
                 critical_nodes.append(result)
         
         self.log(f"Found {len(critical_nodes)} critical/high-risk nodes")

@@ -12,6 +12,18 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src'))
 
 from analyzer import SecurityAnalyzer
 
+JSONRPC_401 = 'HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm="jsonrpc"\r\n'
+
+
+def core_node(version: str) -> dict:
+    """Fields Shodan records for a Bitcoin Core P2P node (version = protocol version)."""
+    ua = f'/Satoshi:{version}/'
+    return {
+        'product': ua,
+        'version': '70016',
+        'banner': f'Bitcoin:\n  User-Agent: {ua}\n  Version: 70016\n  Lastblock: 950000',
+    }
+
 
 # Mock configuration class for testing
 class MockConfig:
@@ -95,7 +107,7 @@ class TestSecurityAnalyzer:
         result = {
             'ip': '192.168.1.1',
             'port': 8332,
-            'version': 'Satoshi:0.21.1',
+            'banner': JSONRPC_401,
             'country_code': 'US'
         }
         
@@ -106,7 +118,7 @@ class TestSecurityAnalyzer:
         result = {
             'ip': '192.168.1.1',
             'port': 8333,
-            'version': 'Satoshi:0.16.3/',
+            **core_node('0.16.3'),
             'country_code': 'US'
         }
         
@@ -118,7 +130,7 @@ class TestSecurityAnalyzer:
         result = {
             'ip': '192.168.1.1',
             'port': 8333,
-            'version': 'Satoshi:0.21.99.0/',
+            **core_node('24.99.0'),
             'country_code': 'US'
         }
         
@@ -130,7 +142,7 @@ class TestSecurityAnalyzer:
         result = {
             'ip': '192.168.1.1',
             'port': 8333,
-            'version': 'Satoshi:0.21.1/',
+            **core_node('0.21.1'),
             'country_code': 'US',
             'enrichment': {
                 'all_ports': [22, 23, 80, 443, 3389]  # Multiple high-risk ports
@@ -145,7 +157,7 @@ class TestSecurityAnalyzer:
         result = {
             'ip': '192.168.1.1',
             'port': 8333,
-            'version': 'Satoshi:0.21.1/',
+            **core_node('0.21.1'),
             'country_code': 'US'
         }
         
@@ -156,19 +168,35 @@ class TestSecurityAnalyzer:
         result = {
             'ip': '192.168.1.1',
             'port': 8332,
-            'version': 'Satoshi:0.21.1',
+            'banner': JSONRPC_401,
             'country_code': 'US'
         }
         
         reason = self.analyzer.get_risk_reason(result, 'CRITICAL')
         assert 'RPC_EXPOSED' in reason
+
+    def test_get_risk_reason_rpc_port_unverified(self):
+        """Empty answer on 8332 is reported as unverified, not exposed"""
+        result = {'ip': '192.168.1.1', 'port': 8332, 'banner': '', 'country_code': 'US'}
+
+        reason = self.analyzer.get_risk_reason(result, 'MEDIUM')
+        assert 'RPC_PORT_UNVERIFIED' in reason
+        assert 'RPC_EXPOSED' not in reason
+
+    def test_analyze_risk_level_rpc_port_without_evidence(self):
+        """8332 alone is not CRITICAL: unverified → MEDIUM, other service → LOW"""
+        empty = {'ip': '1.1.1.1', 'port': 8332, 'banner': ''}
+        ssh = {'ip': '1.1.1.2', 'port': 8332, 'product': 'OpenSSH',
+               'version': '7.4', 'banner': 'SSH-2.0-OpenSSH_7.4'}
+        assert self.analyzer.analyze_risk_level(empty) == 'MEDIUM'
+        assert self.analyzer.analyze_risk_level(ssh) == 'LOW'
     
     def test_get_risk_reason_vulnerable_version(self):
         """Test risk reason for vulnerable version"""
         result = {
             'ip': '192.168.1.1',
             'port': 8333,
-            'version': 'Satoshi:0.16.3/',
+            **core_node('0.16.3'),
             'country_code': 'US'
         }
         
@@ -181,7 +209,7 @@ class TestSecurityAnalyzer:
         result = {
             'ip': '192.168.1.1',
             'port': 8333,
-            'version': 'Satoshi:0.21.99.0/',
+            **core_node('24.99.0'),
             'country_code': 'US'
         }
         
@@ -193,7 +221,7 @@ class TestSecurityAnalyzer:
         result = {
             'ip': '192.168.1.1',
             'port': 8333,
-            'version': 'Satoshi:0.21.1/',
+            **core_node('0.21.1'),
             'country_code': 'US',
             'enrichment': {
                 'all_ports': [22, 23, 80]
@@ -231,21 +259,21 @@ class TestSecurityAnalyzer:
             {
                 'ip': '1.1.1.1',
                 'port': 8333,
-                'version': 'Satoshi:0.21.1/',
+                **core_node('0.16.3'),
                 'country_code': 'US',
                 'asn': 'AS1234'
             },
             {
                 'ip': '2.2.2.2',
                 'port': 8332,
-                'version': 'Satoshi:0.16.3/',
+                'banner': JSONRPC_401,
                 'country_code': 'CN',
                 'asn': 'AS5678'
             },
             {
                 'ip': '3.3.3.3',
                 'port': 8333,
-                'version': 'Satoshi:0.21.99.0/',
+                **core_node('24.99.0'),
                 'country_code': 'US',
                 'asn': 'AS1234'
             }
@@ -270,9 +298,8 @@ class TestSecurityAnalyzer:
         assert stats['asn_distribution']['AS5678'] == 1
         
         # Version distribution
-        assert 'Satoshi:0.21.1/' in stats['version_distribution']
-        assert 'Satoshi:0.16.3/' in stats['version_distribution']
-        assert 'Satoshi:0.21.99.0/' in stats['version_distribution']
+        assert 'Satoshi:0.16.3' in stats['version_distribution']
+        assert 'Satoshi:24.99.0' in stats['version_distribution']
         
         # Risk distribution
         assert 'CRITICAL' in stats['risk_distribution']
@@ -280,8 +307,8 @@ class TestSecurityAnalyzer:
         
         # Security metrics
         assert stats['vulnerable_nodes'] == 1  # 0.16.3
-        assert stats['rpc_exposed'] == 1  # port 8332
-        assert stats['dev_versions'] == 1  # 0.21.99.0
+        assert stats['rpc_exposed'] == 1  # JSON-RPC signature
+        assert stats['dev_versions'] == 1  # 24.99.0
     
     def test_identify_critical_nodes(self):
         """Test critical node identification"""
@@ -289,15 +316,15 @@ class TestSecurityAnalyzer:
             {
                 'ip': '1.1.1.1',
                 'port': 8333,
-                'version': 'Satoshi:0.21.1/',
+                **core_node('0.21.1'),
                 'country_code': 'US',
                 'organization': 'Test Org 1',
                 'asn': 'AS1234'
             },
             {
                 'ip': '2.2.2.2',
-                'port': 8332,  # RPC = CRITICAL
-                'version': 'Satoshi:0.21.1/',
+                'port': 8332,  # JSON-RPC answering = CRITICAL
+                'banner': JSONRPC_401,
                 'country_code': 'CN',
                 'organization': 'Test Org 2',
                 'asn': 'AS5678'
@@ -305,7 +332,7 @@ class TestSecurityAnalyzer:
             {
                 'ip': '3.3.3.3',
                 'port': 8333,
-                'version': 'Satoshi:0.16.3/',  # Vulnerable = HIGH
+                **core_node('0.16.3'),  # Vulnerable = HIGH
                 'country_code': 'DE',
                 'organization': 'Test Org 3',
                 'asn': 'AS9999'
@@ -401,7 +428,7 @@ class TestSecurityAnalyzerEdgeCases:
             {
                 'ip': '1.1.1.1',
                 'port': 8333,
-                'version': 'Satoshi:0.21.1/',
+                **core_node('0.21.1'),
                 'country_code': 'US',
                 'organization': 'Test Org',
                 'asn': 'AS1234'

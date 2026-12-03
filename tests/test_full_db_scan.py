@@ -279,10 +279,17 @@ class TestMapMatch:
         assert node["banner"].startswith("/Satoshi:")
         assert len(node["banner"]) <= 500
 
-    def test_port_8332_flags_exposed_rpc(self):
+    def test_jsonrpc_signature_flags_exposed_rpc(self):
         scanner = StubScanner()
-        node = full_db_scan.map_match(make_match(port=8332), scanner)
+        banner = 'HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm="jsonrpc"\r\n'
+        node = full_db_scan.map_match(make_match(port=8332, version=banner), scanner)
         assert node["has_exposed_rpc"] is True
+
+    @pytest.mark.parametrize("banner", ["SSH-2.0-OpenSSH_7.4", ""])
+    def test_port_8332_without_jsonrpc_is_not_exposed_rpc(self, banner):
+        scanner = StubScanner()
+        node = full_db_scan.map_match(make_match(port=8332, version=banner), scanner)
+        assert node["has_exposed_rpc"] is False
 
     def test_dev_version_flag(self):
         scanner = StubScanner()

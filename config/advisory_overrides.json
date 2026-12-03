@@ -1,0 +1,9 @@
+{
+  "_comment": "Manual corrections for bitcoincore.org advisories the parser cannot read correctly. Keyed by advisory path. Each value may set affected_versions (list of {start_inc|start_exc, end_inc|end_exc}), severity (LOW|MEDIUM|HIGH|CRITICAL) and/or cve_id.",
+  "overrides": {
+    "/en/2018/09/20/notice/": {
+      "severity": "CRITICAL",
+      "affected_versions": [{"start_inc": "0.14.0", "end_exc": "0.16.3"}]
+    }
+  }
+}

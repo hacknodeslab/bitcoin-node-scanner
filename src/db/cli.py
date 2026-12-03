@@ -345,16 +345,19 @@ def cmd_link_cves(args):
             stmt = select(Node)
         nodes = list(session.scalars(stmt).all())
 
+        from src.node_identity import is_core_family
+
         vuln_repo = VulnerabilityRepository(session)
         total_added = 0
         total_resolved = 0
-        skipped = 0
+        non_core = 0
         is_vuln_changed = 0
         for node in nodes:
-            expected = matcher.matches_for(node.version)
-            if not expected and not node.version:
-                skipped += 1
-                continue
+            # Every node is synced, including non-Core ones: an empty expected
+            # set resolves links left by the old version-only matcher.
+            if not is_core_family(node.user_agent, node.banner):
+                non_core += 1
+            expected = matcher.matches_for_node(node.user_agent, node.banner)
             added, resolved = vuln_repo.sync_node_links(node, expected)
             total_added += added
             total_resolved += resolved
@@ -369,10 +372,77 @@ def cmd_link_cves(args):
     print("CVE LINK BACKFILL COMPLETE")
     print("=" * 50)
     print(f"  Nodes processed:  {len(nodes)}")
-    print(f"  Skipped (no version): {skipped}")
+    print(f"  Non-Core (no Core CVEs): {non_core}")
     print(f"  Links created:    {total_added}")
     print(f"  Links resolved:   {total_resolved}")
     print(f"  is_vulnerable updated: {is_vuln_changed}")
+    return 0
+
+
+RISK_LEVELS = ("CRITICAL", "HIGH", "MEDIUM", "LOW")
+
+
+def cmd_reclassify(args):
+    """Recompute risk_level / has_exposed_rpc / is_dev_version for persisted nodes."""
+    if not is_database_configured():
+        print("Error: DATABASE_URL not configured")
+        return 1
+
+    init_db()
+
+    from collections import Counter
+    from sqlalchemy import select
+    from src.analyzer import compute_risk_level, is_dev_core_version, node_has_exposed_rpc
+    from src.db.models import Node
+
+    batch = 1000
+    before: Counter = Counter()
+    after: Counter = Counter()
+    rpc_before = rpc_after = changed = 0
+
+    with get_db_session() as session:
+        if session is None:
+            print("Error: Could not connect to database")
+            return 1
+        last_id = 0
+        while True:
+            nodes = list(session.scalars(
+                select(Node).where(Node.id > last_id).order_by(Node.id).limit(batch)
+            ).all())
+            if not nodes:
+                break
+            for node in nodes:
+                evidence = {"port": node.port, "banner": node.banner,
+                            "user_agent": node.user_agent, "version": node.version}
+                level, _ = compute_risk_level(evidence)
+                rpc = node_has_exposed_rpc(evidence)
+                dev = is_dev_core_version(evidence)
+                before[node.risk_level] += 1
+                after[level] += 1
+                rpc_before += bool(node.has_exposed_rpc)
+                rpc_after += rpc
+                if (node.risk_level, bool(node.has_exposed_rpc), bool(node.is_dev_version)) != (level, rpc, dev):
+                    changed += 1
+                    if not args.dry_run:
+                        node.risk_level = level
+                        node.has_exposed_rpc = rpc
+                        node.is_dev_version = dev
+            last_id = nodes[-1].id
+            if not args.dry_run:
+                session.flush()
+        if args.dry_run:
+            session.rollback()
+        else:
+            session.commit()
+
+    print("=" * 50)
+    print("RECLASSIFY " + ("(dry run — nothing written)" if args.dry_run else "COMPLETE"))
+    print("=" * 50)
+    print(f"  {'level':<10}{'before':>8}{'after':>8}")
+    for level in RISK_LEVELS:
+        print(f"  {level:<10}{before[level]:>8}{after[level]:>8}")
+    print(f"  {'RPC exp.':<10}{rpc_before:>8}{rpc_after:>8}")
+    print(f"  Nodes changed: {changed}")
     return 0
 
 
@@ -575,6 +645,18 @@ def main():
         help="Limit backfill to nodes of a specific scan id",
     )
 
+    # db-reclassify command
+    reclassify_parser = subparsers.add_parser(
+        "db-reclassify",
+        help="Recompute risk_level / has_exposed_rpc / is_dev_version for stored nodes",
+    )
+    reclassify_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        default=False,
+        help="Report before/after counts without writing",
+    )
+
     # db-mark-examples command
     subparsers.add_parser(
         "db-mark-examples",
@@ -632,6 +714,8 @@ def main():
         return cmd_enrich_geo(args)
     elif args.command == "db-link-cves":
         return cmd_link_cves(args)
+    elif args.command == "db-reclassify":
+        return cmd_reclassify(args)
     elif args.command == "db-mark-examples":
         return cmd_mark_examples(args)
     elif args.command == "db-seed-examples":

@@ -20,6 +20,24 @@ def _confine_cli_paths_to_tmp(tmp_path, monkeypatch):
     monkeypatch.setenv("OUTPUT_DIR", str(tmp_path))
 
 
+def pytest_configure(config):
+    config.addinivalue_line(
+        "markers",
+        "advisory_source: exercises the bitcoincore.org advisory source (no autouse stub)",
+    )
+
+
+@pytest.fixture(autouse=True)
+def _no_advisory_network(request, monkeypatch, tmp_path):
+    """NVD refreshes also merge bitcoincore.org advisories — never over the
+    network in tests. Tests of the advisory source opt out with
+    ``@pytest.mark.advisory_source`` and inject their own client."""
+    monkeypatch.setenv("ADVISORIES_CACHE_DIR", str(tmp_path / "advisories_cache"))
+    if request.node.get_closest_marker("advisory_source"):
+        return
+    monkeypatch.setattr("src.nvd.service.refresh_advisories", lambda *a, **k: 0)
+
+
 # Database fixtures for DB tests
 @pytest.fixture(scope="function")
 def db_engine():

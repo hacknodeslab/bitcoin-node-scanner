@@ -9,6 +9,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..db.models import CVEEntry as CVEEntryModel
+from ..advisories.client import AdvisoryFetchError
+from ..advisories.service import refresh_advisories
 from .client import NVDClient
 from .models import CVEEntry, NVDAPIError
 
@@ -101,13 +103,17 @@ class NVDService:
         client = NVDClient()
         entries: List[CVEEntry] = client.fetch_bitcoin_cves()
 
-        # Snapshot existing affected_versions hashes so we can detect changes.
-        previous = {
-            row[0]: row[1]
-            for row in self._session.execute(
-                select(CVEEntryModel.cve_id, CVEEntryModel.affected_versions)
-            ).all()
-        }
+        # Snapshot existing affected_versions hashes so we can detect changes,
+        # and each row's source: rows already merged with a Bitcoin Core
+        # advisory keep the advisory's affected versions and severity.
+        previous = {}
+        advisory_backed = set()
+        for cve_id, affected, source in self._session.execute(
+            select(CVEEntryModel.cve_id, CVEEntryModel.affected_versions, CVEEntryModel.source)
+        ).all():
+            previous[cve_id] = affected
+            if source in ("bitcoincore", "both"):
+                advisory_backed.add(cve_id)
 
         now = datetime.now(timezone.utc).replace(tzinfo=None)
         stored = 0
@@ -117,11 +123,7 @@ class NVDService:
                 # Defensive: client should already have skipped non-Bitcoin-Core CVEs
                 continue
             new_affected_json = json.dumps(entry.affected_versions)
-            prev_affected = previous.get(entry.cve_id)
-            if prev_affected is None or prev_affected != new_affected_json:
-                changed_cves += 1
-
-            self._upsert_entry({
+            values = {
                 "cve_id": entry.cve_id,
                 "published": entry.published,
                 "last_modified": entry.last_modified,
@@ -130,11 +132,31 @@ class NVDService:
                 "description": entry.description,
                 "affected_versions": new_affected_json,
                 "fetched_at": now,
-            })
+                "source": "nvd",
+            }
+            if entry.cve_id in advisory_backed:
+                # NVD contributes CVSS/description only; ranges and severity
+                # stay those of the Bitcoin Core advisory.
+                del values["affected_versions"], values["severity"]
+                values["source"] = "both"
+            else:
+                prev_affected = previous.get(entry.cve_id)
+                if prev_affected is None or prev_affected != new_affected_json:
+                    changed_cves += 1
+
+            self._upsert_entry(values)
             stored += 1
 
         self._session.commit()
         logger.info("NVD cache refreshed: %d entries stored, %d new/changed", stored, changed_cves)
+
+        # Bitcoin Core's own advisories are the primary source for Core: merge
+        # them on top. Their failure must never fail the NVD refresh.
+        try:
+            changed_cves += refresh_advisories(self._session)
+        except (AdvisoryFetchError, OSError, ValueError) as exc:
+            self._session.rollback()
+            logger.warning("Bitcoin Core advisories not refreshed: %s", exc)
 
         if changed_cves and os.getenv("NVD_AUTO_RELINK", "true").lower() in {"1", "true", "yes"}:
             self._relink_all_nodes()
@@ -152,7 +174,7 @@ class NVDService:
         added = resolved = is_vuln_changed = 0
         nodes = list(self._session.scalars(select(Node)).all())
         for node in nodes:
-            expected = matcher.matches_for(node.version)
+            expected = matcher.matches_for_node(node.user_agent, node.banner)
             a, r = vuln_repo.sync_node_links(node, expected)
             added += a
             resolved += r

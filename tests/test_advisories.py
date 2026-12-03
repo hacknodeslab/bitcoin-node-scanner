@@ -1,0 +1,292 @@
+"""Bitcoin Core security advisories: parser, client cache, merge into cve_entries."""
+import json
+import os
+from datetime import date, datetime, timedelta, timezone
+from unittest.mock import MagicMock, patch
+
+import pytest
+import requests
+import sqlalchemy as sa
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from src.advisories import service as adv_service
+from src.advisories.client import AdvisoryClient, AdvisoryFetchError
+from src.advisories.parser import (
+    Advisory,
+    advisory_paths,
+    affected_versions,
+    parse_advisory,
+    ranges_from_fixed,
+)
+from src.db.models import Base, CVEEntry as CVEEntryModel
+from src.nvd.matcher import CVEMatcher
+from src.nvd.models import CVEEntry
+from src.nvd.service import NVDService
+
+FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures", "advisories")
+
+
+def fixture(name: str) -> str:
+    with open(os.path.join(FIXTURES, f"{name}.html"), encoding="utf-8") as fh:
+        return fh.read()
+
+
+# --------------------------------------------------------------------------
+# Parser on real pages
+# --------------------------------------------------------------------------
+
+def test_index_lists_unique_paths_with_dates():
+    paths = dict(advisory_paths(fixture("index")))
+    assert len(paths) == 32
+    assert paths["/en/2026/11/20/disclose-orphan-inv-stall/"] == date(2026, 11, 20)
+    assert paths["/en/2018/09/20/notice/"] == date(2018, 9, 20)
+
+
+def test_index_without_anchor_yields_nothing():
+    assert advisory_paths("<html>nothing here</html>") == []
+
+
+def test_explicit_affected_ranges():
+    adv = parse_advisory(fixture("explicit_ranges"), "/en/2026/11/20/disclose-orphan-inv-stall/",
+                         date(2026, 11, 20))
+    assert adv.cve_id == "CVE-2026-117348"
+    assert adv.severity == "MEDIUM"
+    assert adv.affected_versions == [
+        {"start_inc": "29.0", "end_inc": "29.5"},
+        {"start_inc": "30.0", "end_inc": "30.4"},
+        {"start_inc": "31.0", "end_inc": "31.2"},
+    ]
+
+
+def test_fixed_in_single_version():
+    adv = parse_advisory(fixture("fixed_in_single"), "/en/2025/10/24/disclose-cve-2025-46598/",
+                         date(2025, 10, 24))
+    assert adv.cve_id == "CVE-2025-46598"
+    assert adv.severity == "LOW"
+    assert adv.affected_versions == [{"end_exc": "30.0"}]
+
+
+def test_before_versions_list():
+    adv = parse_advisory(fixture("before_versions_list"), "/en/2026/11/10/disclose-cve-2025-62860/",
+                         date(2026, 11, 10))
+    assert adv.affected_versions == [
+        {"end_exc": "28.0"},
+        {"start_inc": "28.0", "end_exc": "28.3"},
+        {"start_inc": "29.0", "end_exc": "29.2"},
+    ]
+
+
+def test_advisory_without_cve():
+    adv = parse_advisory(fixture("no_cve"), "/en/2024/10/08/disclose-large-inv-to-send/",
+                         date(2024, 10, 8))
+    assert adv.cve_id is None
+    assert adv.severity == "MEDIUM"
+    assert adv.affected_versions == [{"end_exc": "25.0"}]
+
+
+def test_no_severity_and_release_candidate_dropped():
+    adv = parse_advisory(fixture("no_severity_rc"), "/en/2018/09/20/notice/", date(2018, 9, 20))
+    assert adv.cve_id == "CVE-2018-17144"
+    assert adv.severity == "UNKNOWN"
+    # 0.17.0rc4 is not a release: only 0.16.3 counts as fixed-in.
+    assert adv.affected_versions == [
+        {"end_exc": "0.16.0"},
+        {"start_inc": "0.16.0", "end_exc": "0.16.3"},
+    ]
+
+
+def test_after_before_lower_bound():
+    adv = parse_advisory(fixture("after_before_timeline"), "/en/2024/07/03/disclose-header-spam/",
+                         date(2024, 7, 3))
+    assert adv.affected_versions == [{"start_exc": "0.12.0", "end_exc": "0.15.0"}]
+
+
+def test_last_vulnerable_fallback():
+    adv = parse_advisory(fixture("last_vulnerable_fallback"), "/en/2024/07/03/disclose-bip70-crash/",
+                         date(2024, 7, 3))
+    assert adv.affected_versions == [{"end_exc": "0.20.0"}]
+
+
+def test_unparseable_text_yields_no_ranges():
+    assert affected_versions("Something happened. No versions are named here.") == []
+
+
+def test_ranges_from_fixed_skips_series_start_fix():
+    # "before versions 28.3, 29.2 and 30.0" — 30.0 adds no [30.0, 30.0) range
+    assert ranges_from_fixed(["28.3", "29.2", "30.0"]) == [
+        {"end_exc": "28.0"},
+        {"start_inc": "28.0", "end_exc": "28.3"},
+        {"start_inc": "29.0", "end_exc": "29.2"},
+    ]
+
+
+def test_parsed_ranges_drive_the_matcher():
+    adv = parse_advisory(fixture("explicit_ranges"), "/x/", date(2026, 11, 20))
+    entry = CVEEntryModel(cve_id="CVE-2026-117348", severity="MEDIUM",
+                          affected_versions=json.dumps(adv.affected_versions))
+    matcher = CVEMatcher([entry])
+    assert matcher.matches_for_node("/Satoshi:30.2.0/") == {"CVE-2026-117348"}
+    assert matcher.matches_for_node("/Satoshi:30.5.0/") == set()
+    assert matcher.matches_for_node("/Satoshi:32.0.0/") == set()
+    assert matcher.matches_for_node("SimpleHTTPServer") == set()
+
+
+# --------------------------------------------------------------------------
+# Client: retries, cache
+# --------------------------------------------------------------------------
+
+def _resp(status, text=""):
+    r = MagicMock()
+    r.status_code = status
+    r.text = text
+    return r
+
+
+def test_page_fetched_once_then_served_from_cache(tmp_path):
+    http = MagicMock()
+    http.get.return_value = _resp(200, "<html>page</html>")
+    client = AdvisoryClient(cache_dir=str(tmp_path), session=http, delay=0)
+
+    assert client.fetch_page("/en/2025/10/24/x/") == "<html>page</html>"
+    assert client.fetch_page("/en/2025/10/24/x/") == "<html>page</html>"
+    assert http.get.call_count == 1
+    _, kwargs = http.get.call_args
+    assert "bitcoin-node-scanner" in kwargs["headers"]["User-Agent"]
+    assert kwargs["timeout"]
+
+
+def test_empty_cache_file_is_refetched(tmp_path):
+    http = MagicMock()
+    http.get.return_value = _resp(200, "<html>fresh</html>")
+    client = AdvisoryClient(cache_dir=str(tmp_path), session=http, delay=0)
+    open(client._cache_path("/en/2025/10/24/x/"), "w").close()
+    assert client.fetch_page("/en/2025/10/24/x/") == "<html>fresh</html>"
+
+
+def test_retries_on_server_error(tmp_path):
+    http = MagicMock()
+    http.get.side_effect = [_resp(503), _resp(200, "ok")]
+    client = AdvisoryClient(cache_dir=str(tmp_path), session=http, delay=0)
+    with patch("src.advisories.client.time.sleep"):
+        assert client.fetch_index() == "ok"
+    assert http.get.call_count == 2
+
+
+def test_gives_up_with_fetch_error(tmp_path):
+    http = MagicMock()
+    http.get.side_effect = requests.ConnectionError("down")
+    client = AdvisoryClient(cache_dir=str(tmp_path), session=http, delay=0)
+    with patch("src.advisories.client.time.sleep"), pytest.raises(AdvisoryFetchError):
+        client.fetch_index()
+
+
+def test_failed_page_is_skipped(tmp_path):
+    http = MagicMock()
+    http.get.side_effect = [_resp(404), _resp(200, "ok")]
+    client = AdvisoryClient(cache_dir=str(tmp_path), session=http, delay=0)
+    assert client.fetch_pages(["/a/", "/b/"]) == [("/b/", "ok")]
+
+
+# --------------------------------------------------------------------------
+# Merge into the catalog
+# --------------------------------------------------------------------------
+
+@pytest.fixture
+def session():
+    engine = sa.create_engine("sqlite://", connect_args={"check_same_thread": False},
+                              poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    s = sessionmaker(bind=engine)()
+    yield s
+    s.close()
+    engine.dispose()
+
+
+class FixtureClient:
+    """Serves the saved fixtures instead of bitcoincore.org."""
+
+    PAGES = {
+        "/en/2026/11/20/disclose-orphan-inv-stall/": "explicit_ranges",
+        "/en/2025/10/24/disclose-cve-2025-46598/": "fixed_in_single",
+        "/en/2024/10/08/disclose-large-inv-to-send/": "no_cve",
+        "/en/2018/09/20/notice/": "no_severity_rc",
+    }
+
+    def fetch_index(self):
+        links = "".join(f'<a href="{p}">x</a>' for p in self.PAGES)
+        return f"<h2>Past Security Advisories</h2>{links}"
+
+    def fetch_pages(self, paths):
+        return [(p, fixture(self.PAGES[p])) for p in paths]
+
+
+def _adv(url, published, cve_id, severity="LOW", ranges=None):
+    return Advisory(url=url, published=published, title="t", cve_id=cve_id,
+                    severity=severity, affected_versions=ranges or [{"end_exc": "30.0"}])
+
+
+def test_synthetic_ids_and_newest_duplicate_wins():
+    by_id = adv_service.assign_ids([
+        _adv("/en/2024/07/31/a/", date(2024, 7, 31), "CVE-2024-52919", ranges=[{"end_exc": "22.0"}]),
+        _adv("/en/2025/04/28/b/", date(2025, 4, 28), "CVE-2024-52919", ranges=[{"end_exc": "29.0"}]),
+        _adv("/en/2024/10/08/z/", date(2024, 10, 8), None),
+        _adv("/en/2024/10/08/y/", date(2024, 10, 8), None),
+    ])
+    assert by_id["CVE-2024-52919"].affected_versions == [{"end_exc": "29.0"}]
+    assert by_id["BCADV-20241008-1"].url == "/en/2024/10/08/y/"
+    assert by_id["BCADV-20241008-2"].url == "/en/2024/10/08/z/"
+    assert all(len(k) <= 20 for k in by_id)
+
+
+@pytest.mark.advisory_source
+def test_refresh_merges_with_existing_nvd_row(session):
+    session.add(CVEEntryModel(
+        cve_id="CVE-2025-46598", severity="MEDIUM", cvss_score=5.3,
+        description="NVD text", affected_versions=json.dumps([{"cpe": "c", "end_exc": "29.0"}]),
+        fetched_at=datetime(2026, 6, 17), source="nvd",
+    ))
+    session.commit()
+
+    changed = adv_service.refresh_advisories(session, client=FixtureClient())
+
+    row = session.get(CVEEntryModel, "CVE-2025-46598")
+    assert row.source == "both"
+    assert row.severity == "LOW"
+    assert row.cvss_score == 5.3
+    assert row.description == "NVD text"
+    assert json.loads(row.affected_versions) == [{"end_exc": "30.0"}]
+    assert row.advisory_url == "https://bitcoincore.org/en/2025/10/24/disclose-cve-2025-46598/"
+
+    new = session.get(CVEEntryModel, "CVE-2026-117348")
+    assert new.source == "bitcoincore" and new.severity == "MEDIUM"
+    synthetic = session.get(CVEEntryModel, "BCADV-20241008-1")
+    assert synthetic is not None and synthetic.source == "bitcoincore"
+    assert changed == 4
+
+
+@pytest.mark.advisory_source
+def test_override_applied(session):
+    adv_service.refresh_advisories(session, client=FixtureClient())
+    row = session.get(CVEEntryModel, "CVE-2018-17144")
+    assert row.severity == "CRITICAL"
+    assert json.loads(row.affected_versions) == [{"start_inc": "0.14.0", "end_exc": "0.16.3"}]
+
+
+@pytest.mark.advisory_source
+def test_nvd_refresh_survives_advisory_outage(session):
+    stale = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=25)
+    session.add(CVEEntryModel(cve_id="CVE-OLD", severity="LOW", fetched_at=stale))
+    session.commit()
+    nvd_entry = CVEEntry(
+        cve_id="CVE-2025-0001", published=datetime(2025, 1, 1), last_modified=datetime(2025, 1, 2),
+        severity="HIGH", cvss_score=7.5, description="d",
+        affected_versions=[{"cpe": "cpe:2.3:a:bitcoin:bitcoin_core:*", "end_exc": "29.0"}],
+    )
+    failing = MagicMock(side_effect=AdvisoryFetchError("bitcoincore.org down"))
+    with patch("src.nvd.service.NVDClient") as client, \
+         patch("src.nvd.service.refresh_advisories", failing):
+        client.return_value.fetch_bitcoin_cves.return_value = [nvd_entry]
+        result = NVDService(session).get_vulnerabilities()
+    assert {r.cve_id for r in result} >= {"CVE-2025-0001"}
+    failing.assert_called_once()
