@@ -15,12 +15,12 @@
 
 ## 3. Credit budget and cadence (on the CT)
 
-- [ ] 3.1 Run `scripts/run_ingestion.py --full` manually as the first backfill; record Shodan credits consumed (credit tracker before/after) in the change docs
-- [ ] 3.2 Choose cadence from the measured budget (daily vs weekly vs capped volume via `INGESTION_MAX_IPS`); document the decision
-- [ ] 3.3 Enable `bitcoin-scanner-ingest.timer` and `bitcoin-scanner-geoip.timer`; verify the next timer run produces a fresh scan, `db-link-cves` links, geo coverage, and enrichment
+- [x] 3.1 Run `scripts/run_ingestion.py --full` manually as the first backfill; record Shodan credits consumed (credit tracker before/after) in the change docs
+- [x] 3.2 Choose cadence from the measured budget (daily vs weekly vs capped volume via `INGESTION_MAX_IPS`); document the decision
+- [x] 3.3 Enable `bitcoin-scanner-ingest.timer` and `bitcoin-scanner-geoip.timer`; verify the next timer run produces a fresh scan, `db-link-cves` links, geo coverage, and enrichment
 
 ## 4. Verification
 
-- [ ] 4.1 `scripts/freshness_report.py` shows a fresh scan, fresh nodes (>0% seen <7d), and young GeoIP DB mtimes after the backfill
-- [ ] 4.2 `GET /api/v1/stats.freshness` reflects the same numbers in production (verified via the public API after deploy)
+- [x] 4.1 `scripts/freshness_report.py` shows a fresh scan, fresh nodes (>0% seen <7d), and young GeoIP DB mtimes after the backfill
+- [x] 4.2 `GET /api/v1/stats.freshness` reflects the same numbers in production (verified via the public API after deploy)
 - [x] 4.3 Full backend test suite passes (`python -m pytest tests/`); AGENTS.md updated with the new script and timer notes

@@ -1,0 +1,57 @@
+# ingestion-scheduler Specification
+
+## Purpose
+
+Defines the automated, timer-driven execution of the full data-ingestion chain on the production host: cadence configuration, Shodan credit-budget guards, per-stage failure isolation, run locking, and freshness verification at the end of each run, so the dataset never ages out silently.
+
+## Requirements
+### Requirement: Scheduled ingestion runs the full chain unattended
+The production host SHALL run the complete ingestion chain on a daily timer without manual intervention: fetch the alt-bitnodes snapshot union → Shodan `--ips` scan (source tag `alt-bitnodes`) → db-import → db-link-cves → enrich-geo → db-enrich-ips → freshness report. The chain SHALL be implemented as one orchestrator (`scripts/run_ingestion.py`) so the identical run can also be launched manually for backfills.
+
+#### Scenario: Daily timer fires
+- **WHEN** the ingestion systemd timer fires
+- **THEN** the orchestrator executes every stage in order and writes a run log plus a freshness JSON to `output/logs/`
+
+#### Scenario: Manual backfill
+- **WHEN** an operator runs the orchestrator manually (e.g. `--full`)
+- **THEN** the same chain executes with the same logging and verification as a timer run
+
+### Requirement: Shodan credit budget is measured and guarded
+Before any recurring cadence is enabled, the real credit cost of one full run SHALL be measured and recorded in the docs. The orchestrator SHALL support capping the scan volume (`INGESTION_MAX_IPS`), and the ingestion timer SHALL ship disabled until the measured budget is known and the cadence (daily vs lower) is chosen deliberately.
+
+#### Scenario: Budget measured
+- **WHEN** the first manual backfill completes
+- **THEN** the consumed Shodan credits are recorded in the change docs, and the cadence decision cites that number
+
+#### Scenario: Volume capped
+- **WHEN** `INGESTION_MAX_IPS` is set below the snapshot size
+- **THEN** the scan stage processes at most that many IPs from the snapshot union
+
+### Requirement: Stage failures are isolated and visible
+Each stage SHALL log its outcome; a failed stage SHALL NOT silently abort the whole run when later stages are safe to run, and the run SHALL end with a non-zero exit code if any required stage failed. A freshness report SHALL be produced at the end of every run so a stale or partial run is visible in the next report. Before every db-import, the SQLite database SHALL be copied to `backups/` so a bad run can be rolled back.
+
+#### Scenario: Scan stage fails, enrichment still runs
+- **WHEN** the Shodan scan stage fails but the DB already has data
+- **THEN** the orchestrator logs the failure, still runs db-link-cves / enrich-geo / db-enrich-ips, and exits non-zero
+
+#### Scenario: Rollback after a bad import
+- **WHEN** a db-import writes corrupted or partial data
+- **THEN** the operator can restore the pre-import copy from `backups/`
+
+### Requirement: Runs never overlap
+A timer-triggered run SHALL hold an exclusive lock (flock) so a slow run skips the next timer fire instead of stacking overlapping scans.
+
+#### Scenario: Second fire while a run is active
+- **WHEN** the timer fires while a previous run still holds the lock
+- **THEN** the new run exits immediately without starting a second scan
+
+### Requirement: Geo and NVD refresh on a weekly timer
+GeoLite2 databases SHALL be downloaded and re-applied (`enrich-geo`) on a weekly timer, and the NVD catalog SHALL be refreshed weekly so it never ages out silently (in addition to its lazy refresh on API reads).
+
+#### Scenario: Weekly geo refresh
+- **WHEN** the geo systemd timer fires
+- **THEN** the latest GeoLite2 DBs are downloaded and `enrich-geo` re-runs against the full node set
+
+#### Scenario: Weekly NVD refresh
+- **WHEN** the weekly refresh runs
+- **THEN** `cve_entries` is refreshed from the NVD and node→CVE links are rebuilt via the existing auto-relink path
