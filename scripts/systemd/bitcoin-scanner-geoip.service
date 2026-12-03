@@ -1,0 +1,20 @@
+[Unit]
+Description=Bitcoin Node Scanner — weekly GeoIP + NVD refresh (openspec automate-ingestion-pipeline)
+Documentation=https://github.com/hacknodeslab/bitcoin-node-scanner
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=deploy
+Group=deploy
+WorkingDirectory=/home/deploy/bitcoin-node-scanner
+# .env supplies MAXMIND_LICENSE_KEY, DATABASE_URL, GEOIP_DB_DIR, ...
+EnvironmentFile=/home/deploy/bitcoin-node-scanner/.env
+ExecStart=/home/deploy/bitcoin-node-scanner/scripts/download_geoip_dbs.sh
+ExecStart=/home/deploy/bitcoin-node-scanner/venv/bin/python -m src.db.cli enrich-geo
+# Guaranteed weekly NVD refresh (the API path only refreshes lazily on reads).
+ExecStart=/home/deploy/bitcoin-node-scanner/venv/bin/python scripts/refresh_nvd.py
+TimeoutStartSec=30min
+StandardOutput=journal
+StandardError=journal

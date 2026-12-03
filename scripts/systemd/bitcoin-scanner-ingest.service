@@ -1,0 +1,18 @@
+[Unit]
+Description=Bitcoin Node Scanner — daily ingestion pipeline (openspec automate-ingestion-pipeline)
+Documentation=https://github.com/hacknodeslab/bitcoin-node-scanner
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=deploy
+Group=deploy
+WorkingDirectory=/home/deploy/bitcoin-node-scanner
+# .env supplies SHODAN_API_KEY, DATABASE_URL, optional INGESTION_MAX_IPS, ...
+EnvironmentFile=/home/deploy/bitcoin-node-scanner/.env
+ExecStart=/home/deploy/bitcoin-node-scanner/venv/bin/python scripts/run_ingestion.py
+# A full --ips run (~2.7k hosts at ~1 req/s) takes about an hour.
+TimeoutStartSec=3h
+StandardOutput=journal
+StandardError=journal
