@@ -151,7 +151,7 @@ The active mode (`dark` / `light` / `system`) lives in `localStorage['bns:theme'
 
 - **Shodan credit efficiency**: The `OptimizedBitcoinScanner` and `CachedNodeManager` exist specifically to minimize API credit usage — avoid adding code paths that bypass this.
 - **Dual geo sources**: Nodes have both Shodan-provided geo fields (`country_code`, `city`) and MaxMind fields (`geo_country_code`, `geo_subdivision`, `asn`). Don't conflate them.
-- **Risk level enum**: Always use `CRITICAL`, `HIGH`, `MEDIUM`, `LOW` strings (defined in `analyzer.py`) — not numeric scores.
+- **Risk level enum**: Always use `CRITICAL`, `HIGH`, `MEDIUM`, `LOW` strings (defined in `analyzer.py`) — not numeric scores. (Exception: the gated `risk_score` 0-100 from `src/risk/` is a separate infrastructure-signal score, numeric by design — never rename `risk_level` semantics to it.)
 - **Database portability**: Session management in `db/connection.py` handles SQLite foreign key pragmas automatically; PostgreSQL and SQLite behave differently for some queries.
 
 ## Registro en el segundo cerebro (Logseq)

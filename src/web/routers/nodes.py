@@ -7,7 +7,7 @@ import json
 from datetime import timedelta
 from typing import Annotated, Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import asc, desc, func, or_, select
 from sqlalchemy.orm import Session
@@ -17,9 +17,18 @@ from ...db.models import CVEEntry, IpReputation, Node, NodeVulnerability, _utcno
 from ...db.repositories import NodeRepository, ReputationRepository, VulnerabilityRepository
 from ...enrichers.blocklists import BLOCKLISTS
 from ...enrichers.service import stale_days_from_env
-from ..auth import require_api_key
+from ...risk.classifier import (
+    abuse_threshold_from_env,
+    assess,
+    jurisdictions_from_env,
+    weights_from_env,
+)
+from ..auth import is_risk_token, require_api_key
 
 router = APIRouter()
+
+# Closed set of gated risk filters (keeps conditions free of user wildcards).
+RISK_FLAGS = ("high_risk_jurisdiction", "blocklisted", "abuse_reported", "tor")
 
 # Whitelist of allowed sort columns mapped to Node attributes
 _SORT_COLUMNS = {
@@ -47,6 +56,12 @@ class CVELink(BaseModel):
     detected_at: Optional[str] = None
     detected_version: Optional[str] = None
     resolved_at: Optional[str] = None
+
+
+class RiskFlagOut(BaseModel):
+    name: str
+    confidence: str
+    detail: str
 
 
 class NodeOut(BaseModel):
@@ -90,6 +105,11 @@ class NodeOut(BaseModel):
     # CVE linking
     cve_count: int = 0
     top_cve: Optional[CVESummary] = None
+    # Risk classification (gated — unset unless X-API-Key ∈ RISK_ACCESS_TOKENS)
+    risk_flags: Optional[List[RiskFlagOut]] = None
+    risk_score: Optional[int] = None
+    risk_details: Optional[Dict[str, Any]] = None
+    risk_updated_at: Optional[str] = None
 
 
 class ReputationOut(BaseModel):
@@ -183,8 +203,7 @@ def _node_out_kwargs(n: Node) -> dict:
     )
 
 
-def _reputation_out(db: Session, ip: str) -> Optional[ReputationOut]:
-    row = ReputationRepository(db).get_by_ip(ip)
+def _reputation_out(row: Optional[IpReputation]) -> Optional[ReputationOut]:
     if row is None:
         return None
     enriched = row.reputation_enriched_at
@@ -206,8 +225,9 @@ def _make_node_out(
     n: Node,
     cve_count: int = 0,
     top_cve: Optional[CVESummary] = None,
+    risk: Optional[Dict[str, Any]] = None,
 ) -> NodeOut:
-    return NodeOut(**_node_out_kwargs(n), cve_count=cve_count, top_cve=top_cve)
+    return NodeOut(**_node_out_kwargs(n), cve_count=cve_count, top_cve=top_cve, **(risk or {}))
 
 
 def _cve_summary_for_nodes(db: Session, node_ids: List[int]) -> dict[int, tuple[int, Optional[CVESummary]]]:
@@ -249,6 +269,46 @@ def _cve_summary_for_nodes(db: Session, node_ids: List[int]) -> dict[int, tuple[
     return {nid: (counts.get(nid, 0), top_per_node.get(nid)) for nid in node_ids}
 
 
+def _risk_kwargs_for_nodes(db: Session, nodes: List[Node]) -> Dict[int, Dict[str, Any]]:
+    """Bulk risk classification: reputation queries chunked under DB variable
+    limits (SQLite's SQLITE_MAX_VARIABLE_NUMBER can be as low as 999 on old
+    builds), one chunk query per 500 IPs."""
+    if not nodes:
+        return {}
+    ips = sorted({n.ip for n in nodes})
+    rep_rows: Dict[str, IpReputation] = {}
+    for i in range(0, len(ips), 500):
+        chunk = ips[i:i + 500]
+        for r in db.scalars(select(IpReputation).where(IpReputation.ip.in_(chunk))).all():
+            rep_rows[r.ip] = r
+    jurisdictions = jurisdictions_from_env()
+    threshold = abuse_threshold_from_env()
+    weights = weights_from_env()
+    out: Dict[int, Dict[str, Any]] = {}
+    for n in nodes:
+        rep = rep_rows.get(n.ip)
+        a = assess(
+            geo_country_code=n.geo_country_code,
+            tags_json=n.tags_json,
+            hostname=n.hostname,
+            abuse_confidence_score=rep.abuse_confidence_score if rep else None,
+            blocklists=ReputationRepository.blocklists_of(rep) if rep else None,
+            jurisdictions=jurisdictions,
+            abuse_threshold=threshold,
+            weights=weights,
+        )
+        out[n.id] = dict(
+            risk_flags=[
+                RiskFlagOut(name=f.name, confidence=f.confidence, detail=f.detail)
+                for f in a.flags
+            ],
+            risk_score=a.score,
+            risk_details=a.details,
+            risk_updated_at=a.updated_at,
+        )
+    return out
+
+
 @router.get("/nodes/countries", response_model=List[str])
 #def list_countries(db: Session = Depends(get_db)):
 def list_countries(db: Annotated[Session, Depends(get_db)]):
@@ -263,10 +323,11 @@ def list_countries(db: Annotated[Session, Depends(get_db)]):
     return list(db.scalars(stmt).all())
 
 
-@router.get("/nodes", response_model=List[NodeOut])
+@router.get("/nodes", response_model=List[NodeOut], response_model_exclude_unset=True)
 def list_nodes(
     response: Response,
     db: Annotated[Session, Depends(get_db)],
+    x_api_key: Annotated[Optional[str], Header()] = None,
     risk_level: Annotated[Optional[str], Query(description="Filter by risk level: CRITICAL, HIGH, MEDIUM, LOW")] = None,
     country: Annotated[Optional[str], Query(description="Filter by server location country name (case-insensitive)")] = None,
     exposed: Annotated[Optional[bool], Query(description="Filter by has_exposed_rpc.")] = None,
@@ -278,6 +339,8 @@ def list_nodes(
     blocklist: Annotated[Optional[str], Query(description="Only nodes whose IP is on this blocklist id (e.g. spamhaus_drop)")] = None,
     abuse_min: Annotated[Optional[int], Query(ge=0, le=100, description="Only nodes whose IP has an AbuseIPDB confidence score >= this value")] = None,
     reported: Annotated[Optional[bool], Query(description="Only nodes whose IP has at least one AbuseIPDB report. Only `true` is supported.")] = None,
+    risk_flag: Annotated[Optional[List[str]], Query(description="Gated: only nodes carrying this risk flag (repeatable, AND semantics)")] = None,
+    risk_min: Annotated[Optional[int], Query(ge=0, le=100, description="Gated: only nodes with risk_score >= this value")] = None,
     sort_by: Annotated[Optional[str], Query(description="Column to sort by")] = None,
     sort_dir: Annotated[Optional[str], Query(description="Sort direction: asc_or_desc")] = "desc",
     limit: Annotated[int, Query(ge=1, le=1000)] = 100,
@@ -328,6 +391,13 @@ def list_nodes(
             detail=f"Unknown blocklist '{blocklist}'. Expected one of: {', '.join(BLOCKLISTS)}.",
         )
 
+    risk_unlocked = is_risk_token(x_api_key)
+    if (risk_flag or risk_min is not None) and not risk_unlocked:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Risk filters require a risk access token.",
+        )
+
     conds = []
     if risk_level:
         conds.append(Node.risk_level == risk_level.upper())
@@ -361,37 +431,85 @@ def list_nodes(
         conds.append(Node.ip.in_(
             select(IpReputation.ip).where(IpReputation.abuse_total_reports > 0)
         ))
+    for flag in (risk_flag or []):
+        if flag not in RISK_FLAGS:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Unknown risk_flag '{flag}'. Expected one of: {', '.join(RISK_FLAGS)}.",
+            )
+        if flag == "high_risk_jurisdiction":
+            # assess() uppercases geo_country_code; the filter must too.
+            conds.append(func.upper(Node.geo_country_code).in_(jurisdictions_from_env()))
+        elif flag == "blocklisted":
+            conds.append(Node.ip.in_(
+                select(IpReputation.ip).where(
+                    IpReputation.blocklists_json.notin_(["[]", "", "null"])
+                )
+            ))
+        elif flag == "abuse_reported":
+            conds.append(Node.ip.in_(
+                select(IpReputation.ip).where(
+                    IpReputation.abuse_confidence_score >= abuse_threshold_from_env()
+                )
+            ))
+        elif flag == "tor":
+            # Exact quoted tag element: '%tor%' would also match 'monitor'.
+            # func.lower keeps it portable (PostgreSQL LIKE is case-sensitive;
+            # assess() lowercases tags before comparing).
+            conds.append(or_(
+                func.lower(Node.tags_json).like('%"tor"%'),
+                Node.hostname.like("%.onion"),
+            ))
 
-    total = db.scalar(select(func.count()).select_from(Node).where(*conds)) or 0
+    if risk_min is not None:
+        # Gated demo path: score filtering happens after classification, so
+        # the full filtered set is assessed and sliced in memory.
+        all_nodes = list(db.scalars(
+            select(Node).where(*conds).order_by(order_fn(sort_col))
+        ).all())
+        risk_map = _risk_kwargs_for_nodes(db, all_nodes)
+        kept = [n for n in all_nodes if risk_map[n.id]["risk_score"] >= risk_min]
+        total = len(kept)
+        nodes = kept[offset:offset + limit]
+    else:
+        total = db.scalar(select(func.count()).select_from(Node).where(*conds)) or 0
+        stmt = (
+            select(Node)
+            .where(*conds)
+            .order_by(order_fn(sort_col))
+            .offset(offset)
+            .limit(limit)
+        )
+        nodes = list(db.scalars(stmt).all())
+        risk_map = _risk_kwargs_for_nodes(db, nodes) if risk_unlocked else {}
+
     response.headers["X-Total-Count"] = str(total)
+    # The payload depends on X-API-Key when risk tokens are configured.
+    response.headers["Vary"] = "X-API-Key"
 
-    stmt = (
-        select(Node)
-        .where(*conds)
-        .order_by(order_fn(sort_col))
-        .offset(offset)
-        .limit(limit)
-    )
-    nodes = list(db.scalars(stmt).all())
     summary = _cve_summary_for_nodes(db, [n.id for n in nodes])
 
     out: List[NodeOut] = []
     for n in nodes:
         count, top = summary.get(n.id, (0, None))
-        out.append(_make_node_out(n, cve_count=count, top_cve=top))
+        out.append(_make_node_out(n, cve_count=count, top_cve=top, risk=risk_map.get(n.id)))
     return out
 
 
-@router.get("/nodes/{node_id}", response_model=NodeDetailOut)
+@router.get("/nodes/{node_id}", response_model=NodeDetailOut, response_model_exclude_unset=True)
 def get_node_detail(
     node_id: int,
+    response: Response,
     db: Annotated[Session, Depends(get_db)],
+    x_api_key: Annotated[Optional[str], Header()] = None,
     include_resolved: Annotated[bool, Query(description="Include resolved CVE links")] = False,
 ):
     repo = NodeRepository(db)
     node = repo.get_by_id(node_id)
     if node is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Node not found.")
+
+    response.headers["Vary"] = "X-API-Key"
 
     vuln_repo = VulnerabilityRepository(db)
     links = vuln_repo.get_links_for_node(node, include_resolved=include_resolved)
@@ -425,12 +543,34 @@ def get_node_detail(
         first = active_links[0]
         top = CVESummary(cve_id=first.cve_id, severity=first.severity, cvss_score=first.cvss_score)
 
+    rep_row = ReputationRepository(db).get_by_ip(node.ip)
+
+    risk: Optional[Dict[str, Any]] = None
+    if is_risk_token(x_api_key):
+        a = assess(
+            geo_country_code=node.geo_country_code,
+            tags_json=node.tags_json,
+            hostname=node.hostname,
+            abuse_confidence_score=rep_row.abuse_confidence_score if rep_row else None,
+            blocklists=ReputationRepository.blocklists_of(rep_row) if rep_row else None,
+        )
+        risk = dict(
+            risk_flags=[
+                RiskFlagOut(name=f.name, confidence=f.confidence, detail=f.detail)
+                for f in a.flags
+            ],
+            risk_score=a.score,
+            risk_details=a.details,
+            risk_updated_at=a.updated_at,
+        )
+
     return NodeDetailOut(
         **_node_out_kwargs(node),
         cve_count=len(active_links),
         top_cve=top,
         cves=cve_links,
-        reputation=_reputation_out(db, node.ip),
+        reputation=_reputation_out(rep_row),
+        **(risk or {}),
     )
 
 

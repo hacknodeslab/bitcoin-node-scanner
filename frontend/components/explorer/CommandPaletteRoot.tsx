@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { mutate } from "swr";
 import {
@@ -9,9 +9,22 @@ import {
   type CommandItem,
 } from "@/components/ui/CommandPalette";
 import { COMMAND_SPECS, type CommandSpec } from "@/lib/commands";
+import { clearRiskToken, getRiskToken, setRiskToken, validateRiskToken } from "@/lib/risk-token";
+import { cn } from "@/lib/utils";
 import { useExplorerCommands } from "./explorer-context";
 
-const GROUP_ORDER = ["SCAN", "STATS", "NODES", "VULNERABILITIES", "NAV"] as const;
+const GROUP_ORDER = ["SCAN", "STATS", "NODES", "VULNERABILITIES", "RISK", "NAV"] as const;
+
+// Bumped on every token clear: a late validateRiskToken 200 from before the
+// clear must not re-store the token and undo it. Module-level (not a ref):
+// the command closures read it at event time and the react-hooks/refs rule
+// forbids ref access from render-created closures.
+let riskTokenEpoch = 0;
+
+interface PaletteNotice {
+  text: string;
+  tone: "ok" | "error";
+}
 
 /**
  * Mounts the global ⌘K listener and wires each shipped command spec to a
@@ -26,8 +39,17 @@ const GROUP_ORDER = ["SCAN", "STATS", "NODES", "VULNERABILITIES", "NAV"] as cons
  */
 export function CommandPaletteRoot() {
   const [open, setOpen] = useState(false);
+  const [notice, setNotice] = useState<PaletteNotice | null>(null);
   const cmds = useExplorerCommands();
   const router = useRouter();
+
+  // Transient result line (token validation, filter clears) — the palette
+  // closes on submit, so feedback surfaces as a small floating note instead.
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(null), 4000);
+    return () => clearTimeout(t);
+  }, [notice]);
 
   const groups: CommandGroup[] = useMemo(() => {
     function actionFor(spec: CommandSpec): () => void | Promise<void> {
@@ -69,6 +91,20 @@ export function CommandPaletteRoot() {
           return () => {};
         case "nav.paletteClose":
           return () => setOpen(false);
+        case "risk.clearToken":
+          return () => {
+            riskTokenEpoch += 1;
+            if (clearRiskToken()) {
+              setNotice({ text: "· risk token cleared — gated mode off", tone: "ok" });
+            } else {
+              setNotice({ text: "· could not clear risk token (storage blocked)", tone: "error" });
+            }
+          };
+        case "risk.minClear":
+          return () => {
+            cmds.setRiskMin(null);
+            setNotice({ text: "· risk min filter cleared", tone: "ok" });
+          };
         case "theme.dark":
           return () => cmds.setThemeMode("dark");
         case "theme.light":
@@ -92,6 +128,41 @@ export function CommandPaletteRoot() {
           return (arg) => cmds.showScanStatus(arg.trim());
         case "node.filter.country":
           return (arg) => cmds.setQuery(`country=${arg.trim()}`);
+        case "risk.setToken":
+          // Validate BEFORE storing: the candidate probes the gated filter on
+          // /nodes with a manual fetch; only a 200 makes it into sessionStorage.
+          return (arg) => {
+            const candidate = arg.trim();
+            const epoch = riskTokenEpoch;
+            void (async () => {
+              const ok = await validateRiskToken(candidate);
+              // A clear happened while validating: keep the cleared state.
+              if (epoch !== riskTokenEpoch) return;
+              if (!ok) {
+                setNotice({ text: "· invalid risk token — not stored", tone: "error" });
+              } else if (setRiskToken(candidate)) {
+                setNotice({ text: "· risk token set — gated mode on", tone: "ok" });
+              } else {
+                setNotice({ text: "· token valid but storage blocked — not stored", tone: "error" });
+              }
+            })();
+          };
+        case "risk.min":
+          return (arg) => {
+            const n = Number(arg.trim());
+            if (!Number.isInteger(n) || n < 0 || n > 100) {
+              setNotice({ text: "· risk min: must be an integer 0-100", tone: "error" });
+              return;
+            }
+            // Without a token the backend never receives risk_min — say so
+            // instead of pretending the filter is active.
+            if (!getRiskToken()) {
+              setNotice({ text: "· risk min needs a token first (risk: set token <t>)", tone: "error" });
+              return;
+            }
+            cmds.setRiskMin(n);
+            setNotice({ text: `· risk min set to ${n}`, tone: "ok" });
+          };
         default:
           return () => {};
       }
@@ -122,11 +193,27 @@ export function CommandPaletteRoot() {
   }, [cmds, router]);
 
   return (
-    <CommandPalette
-      open={open}
-      onOpenChange={setOpen}
-      groups={groups}
-      installShortcut
-    />
+    <>
+      <CommandPalette
+        open={open}
+        onOpenChange={setOpen}
+        groups={groups}
+        installShortcut
+      />
+      {notice ? (
+        <div
+          role="status"
+          data-testid="palette-notice"
+          data-tone={notice.tone}
+          className={cn(
+            "fixed bottom-[44px] left-1/2 -translate-x-1/2 z-50",
+            "px-[14px] py-[8px] bg-bg border border-border text-body-sm",
+            notice.tone === "ok" ? "text-ok" : "text-alert",
+          )}
+        >
+          {notice.text}
+        </div>
+      ) : null}
+    </>
   );
 }

@@ -11,7 +11,8 @@ export type PillKind =
   | { kind: "OK" }
   | { kind: "EXAMPLE" }
   | { kind: "DEV" }
-  | { kind: "RISK"; severity: CveSeverity }
+  /** severity from risk_level (drawer) or risk_score bands (explorer table). */
+  | { kind: "RISK"; severity: CveSeverity; score?: number }
   | { kind: "BITCOIN" }
   | { kind: "CDN"; verdict: string }
   | { kind: "TAG"; label: string }
@@ -76,7 +77,9 @@ export function Pill(props: PillKind & { className?: string }) {
     props.kind === "TAG"
       ? props.label.toUpperCase()
       : props.kind === "RISK"
-        ? props.severity.toUpperCase()
+        ? props.score !== undefined
+          ? `${props.severity.toUpperCase()} ${props.score}`
+          : props.severity.toUpperCase()
         : props.kind === "CDN"
           ? props.verdict.replace(/_/g, " ").toUpperCase()
           : props.kind === "ABUSE"

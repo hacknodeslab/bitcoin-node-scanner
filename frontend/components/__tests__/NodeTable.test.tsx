@@ -86,6 +86,19 @@ const NODE_VULN: NodeOut = {
   cve_count: 3,
   top_cve: { cve_id: "CVE-2023-AAAA", severity: "CRITICAL", cvss_score: 9.8 },
 };
+const NODE_RISK_CLASS: NodeOut = {
+  ...BASE,
+  id: 6,
+  ip: "6.6.6.6",
+  port: 8333,
+  risk_flags: [
+    { name: "blocklisted", confidence: "high", detail: "on spamhaus_drop" },
+    { name: "tor", confidence: "high", detail: null },
+  ],
+  risk_score: 45,
+  risk_details: null,
+  risk_updated_at: "2026-04-26T10:00:00Z",
+};
 
 describe("NodeTable", () => {
   it("renders one row per node", () => {
@@ -131,6 +144,38 @@ describe("NodeTable", () => {
     expect(vulnRow.querySelector('[data-testid="cve-count"]')?.textContent).toBe("3");
     const lowRow = screen.getByTestId("node-row-1.1.1.1");
     expect(lowRow.querySelector('[data-testid="cve-count"]')?.textContent).toBe("—");
+  });
+
+  it("node with risk_flags renders a RISK pill with band severity + score + flag tooltip", () => {
+    render(<NodeTable nodes={[NODE_RISK_CLASS]} />);
+    const row = screen.getByTestId("node-row-6.6.6.6");
+    const pill = row.querySelector('[data-pill-kind="RISK"]');
+    expect(pill).toBeTruthy();
+    // score 45 → 25-49 band → medium; label carries the score too.
+    expect(pill?.textContent).toBe("MEDIUM 45");
+    // Flag names + confidence surface in the tooltip.
+    const wrapper = pill?.closest("span[title]");
+    expect(wrapper?.getAttribute("title")).toBe("blocklisted (high), tor (high)");
+  });
+
+  it("node without risk fields renders no RISK pill (public view unchanged)", () => {
+    render(<NodeTable nodes={[NODE_LOW]} />);
+    const row = screen.getByTestId("node-row-1.1.1.1");
+    expect(row.querySelector('[data-pill-kind="RISK"]')).toBeNull();
+  });
+
+  it("empty risk_flags array renders no RISK pill", () => {
+    const emptyFlags: NodeOut = {
+      ...BASE,
+      id: 7,
+      ip: "7.7.7.7",
+      port: 8333,
+      risk_flags: [],
+      risk_score: 0,
+    };
+    render(<NodeTable nodes={[emptyFlags]} />);
+    const row = screen.getByTestId("node-row-7.7.7.7");
+    expect(row.querySelector('[data-pill-kind="RISK"]')).toBeNull();
   });
 
   it("EXAMPLE node renders the EXAMPLE pill and is marked with data-example", () => {

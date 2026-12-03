@@ -19,6 +19,12 @@ export interface ExplorerCommands {
    * shows in the footer (used by `scan: status <job_id>`).
    */
   showScanStatus: (jobId: string) => void;
+  /**
+   * Set/clear the gated `risk_min` node filter (used by `risk: min <score>`
+   * and `risk: min clear`). Only sent to the backend while a risk token is
+   * active — otherwise the endpoint would 401.
+   */
+  setRiskMin: (min: number | null) => void;
 }
 
 export const ExplorerCommandsContext = createContext<ExplorerCommands | null>(null);

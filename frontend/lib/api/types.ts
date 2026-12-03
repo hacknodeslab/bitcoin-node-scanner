@@ -6,6 +6,13 @@
 
 export type RiskLevel = "CRITICAL" | "HIGH" | "MEDIUM" | "LOW";
 
+/** One risk-classification flag, e.g. `blocklisted` with confidence `high`. */
+export interface RiskFlagOut {
+  name: string;
+  confidence: string;
+  detail: string | null;
+}
+
 export interface CVESummary {
   cve_id: string;
   severity: string;
@@ -58,6 +65,15 @@ export interface NodeOut {
   cpe: string[] | null;
   cve_count: number;
   top_cve: CVESummary | null;
+  /**
+   * Gated risk-classification fields — present only when the request's
+   * `X-API-Key` belongs to the backend `RISK_ACCESS_TOKENS`. Absent on the
+   * public dashboard; do not assume they exist.
+   */
+  risk_flags?: RiskFlagOut[] | null;
+  risk_score?: number | null;
+  risk_details?: Record<string, unknown> | null;
+  risk_updated_at?: string | null;
 }
 
 /** Passive IP reputation (AbuseIPDB score + public blocklist hits). */
@@ -203,6 +219,11 @@ export interface NodeListParams {
   abuse_min?: number;
   /** Only nodes whose IP has at least one AbuseIPDB report (true only). */
   reported?: boolean;
+  /**
+   * Gated: only nodes whose risk-classification score is >= this (0-100).
+   * Returns 401 unless the request carries a risk token.
+   */
+  risk_min?: number;
 }
 
 /**

@@ -15,6 +15,8 @@ import {
   setCsrfToken,
 } from "../api/client";
 import { fetchCsrfToken, listNodesWithTotal } from "../api/endpoints";
+import { API_KEY } from "../api/config";
+import { clearRiskToken, setRiskToken } from "../risk-token";
 
 function makeResponse(
   status: number,
@@ -71,6 +73,46 @@ describe("API client headers", () => {
     fetchMock.mockResolvedValue(makeResponse(200, { csrfToken: "abc-123" }));
     const t = await fetchCsrfToken();
     expect(t).toBe("abc-123");
+  });
+});
+
+describe("API client risk-token override", () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    clearRiskToken();
+  });
+
+  afterEach(() => {
+    clearRiskToken();
+    vi.unstubAllGlobals();
+  });
+
+  it("sends the session risk token as X-API-Key on /nodes requests when set", async () => {
+    setRiskToken("risk-tok");
+    fetchMock.mockResolvedValue(makeResponse(200, []));
+    await request("GET", "/nodes");
+    const [, init] = fetchMock.mock.calls[0];
+    expect(init.headers["X-API-Key"]).toBe("risk-tok");
+  });
+
+  it("keeps the bundle key on non-/nodes paths even with a risk token set", async () => {
+    setRiskToken("risk-tok");
+    fetchMock.mockResolvedValue(makeResponse(200, { ok: true }));
+    await request("GET", "/stats");
+    const [, init] = fetchMock.mock.calls[0];
+    // API_KEY is "" in the test env → header absent; either way the risk
+    // token must never leak onto authed endpoints.
+    expect(init.headers["X-API-Key"] ?? "").toBe(API_KEY);
+  });
+
+  it("falls back to the bundle key on /nodes when no risk token is set", async () => {
+    fetchMock.mockResolvedValue(makeResponse(200, []));
+    await request("GET", "/nodes");
+    const [, init] = fetchMock.mock.calls[0];
+    expect(init.headers["X-API-Key"] ?? "").toBe(API_KEY);
   });
 });
 

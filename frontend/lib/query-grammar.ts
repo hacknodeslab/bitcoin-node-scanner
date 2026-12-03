@@ -25,6 +25,9 @@ export type ExplorerFilters = Pick<
   | "blocklist"
   | "abuse_min"
   | "reported"
+  // Not part of the query-bar grammar — merged in by the Explorer from the
+  // `risk: min <score>` palette command's lifted state.
+  | "risk_min"
 >;
 
 export interface ParseResult {

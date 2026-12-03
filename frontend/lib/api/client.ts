@@ -14,6 +14,7 @@
  *      via `fetchProtected`, so callers can branch without throwing.
  */
 import { API_BASE_URL, API_KEY } from "./config";
+import { getRiskToken } from "../risk-token";
 import type { ProtectedResult } from "./types";
 
 let _csrfToken: string | null = null;
@@ -73,7 +74,15 @@ async function rawRequest(
     Accept: "application/json",
     ...opts.headers,
   };
-  if (API_KEY) headers["X-API-Key"] = API_KEY;
+  // The session risk token only unlocks the gated risk fields/filters on the
+  // nodes endpoints — every other path keeps the bundle WEB_API_KEY so the
+  // general API gating (scans, enrichment, import/export…) stays intact.
+  const riskToken = path.startsWith("/nodes") ? getRiskToken() : null;
+  if (riskToken) {
+    headers["X-API-Key"] = riskToken;
+  } else if (API_KEY) {
+    headers["X-API-Key"] = API_KEY;
+  }
   if (opts.body !== undefined) headers["Content-Type"] = "application/json";
   if (MUTATING.has(method) && _csrfToken) {
     headers["X-CSRF-Token"] = _csrfToken;

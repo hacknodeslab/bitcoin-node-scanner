@@ -8,12 +8,20 @@ first_seen on updates, and derives risk/vulnerability flags the same way
 for every caller.
 """
 import json
+import logging
+import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
 from .repositories import NodeRepository, ScanRepository
+
+logger = logging.getLogger(__name__)
+
+# Same pattern as scanner._SOURCE_TAG_RE — duplicated to keep the db layer
+# free of scanner imports. Dumps come from files/operators, so validate.
+_SOURCE_TAG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
 
 
 def merge_tag(tags_json: Optional[str], tag: str) -> str:
@@ -137,6 +145,13 @@ def import_node(
     prov_tag = None
     if str(node_data.get("query", "")).startswith("ip-list:"):
         prov_tag = str(node_data.get("source_tag") or "ip-list")
+        if not _SOURCE_TAG_RE.match(prov_tag):
+            # A crafted tag (e.g. `not"tor`) would smuggle substrings into
+            # tags_json that the tor risk filter matches but the classifier
+            # does not — normalize to the neutral fallback instead. Do not log
+            # the raw tag: it is operator/dump-controlled input (log injection).
+            logger.warning("invalid source_tag in dump record; using 'ip-list'")
+            prov_tag = "ip-list"
 
     if existing:
         # Update existing node, preserve first_seen
