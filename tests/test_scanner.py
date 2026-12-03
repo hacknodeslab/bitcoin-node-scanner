@@ -785,8 +785,11 @@ class TestOptimizedBitcoinScanner:
             'os': 'Linux', 'last_update': '',
         }
         results = [
-            {'ip': '1.2.3.4', 'port': 8332, 'version': '25.0'},
+            {'ip': '1.2.3.4', 'port': 8332, 'version': '25.0', 'banner': JSONRPC_401},
             {'ip': '5.6.7.8', 'port': 8333, 'version': '25.0'},
+            # Silent 8332 (MEDIUM, unverified) is not enriched: the host
+            # record would not reach RPC classification anyway.
+            {'ip': '9.9.9.9', 'port': 8332, 'version': '', 'banner': ''},
         ]
         scanner.enrich_critical_only(results, max_enrichments=10)
         assert scanner.credit_usage['scan_credits_used'] == 1

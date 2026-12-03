@@ -5,7 +5,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Any
 
-from sqlalchemy import select, and_, or_
+from sqlalchemy import select, and_, or_, update
 from sqlalchemy.orm import Session
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -15,6 +15,22 @@ from ..models import Node
 from ..connection import is_postgresql, get_database_url
 
 logger = logging.getLogger(__name__)
+
+
+def update_derived_fields(session: Session, node_id: int, **values: Any) -> None:
+    """Write fields derived from stored evidence (risk, flags) without
+    touching ``last_seen``.
+
+    ``Node.last_seen`` has ``onupdate=_utcnow``; an ORM attribute change would
+    record a new observation although nothing was scanned. Supplying
+    ``last_seen`` = itself in the UPDATE suppresses that default.
+    """
+    session.execute(
+        update(Node)
+        .where(Node.id == node_id)
+        .values(**values, last_seen=Node.last_seen)
+        .execution_options(synchronize_session=False)
+    )
 
 
 class NodeRepository:

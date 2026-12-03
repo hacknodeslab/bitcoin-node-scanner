@@ -234,9 +234,19 @@ def test_synthetic_ids_and_newest_duplicate_wins():
         _adv("/en/2024/10/08/y/", date(2024, 10, 8), None),
     ])
     assert by_id["CVE-2024-52919"].affected_versions == [{"end_exc": "29.0"}]
-    assert by_id["BCADV-20241008-1"].url == "/en/2024/10/08/y/"
-    assert by_id["BCADV-20241008-2"].url == "/en/2024/10/08/z/"
+    synthetic = {k: v.url for k, v in by_id.items() if k.startswith("BCADV-")}
+    assert sorted(synthetic.values()) == ["/en/2024/10/08/y/", "/en/2024/10/08/z/"]
+    assert all(k.startswith("BCADV-20241008-") for k in synthetic)
     assert all(len(k) <= 20 for k in by_id)
+
+
+def test_synthetic_id_does_not_depend_on_other_pages():
+    """A page skipped on one run must not renumber the others."""
+    y = _adv("/en/2024/10/08/y/", date(2024, 10, 8), None)
+    z = _adv("/en/2024/10/08/z/", date(2024, 10, 8), None)
+    alone = {v.url: k for k, v in adv_service.assign_ids([z]).items()}
+    both = {v.url: k for k, v in adv_service.assign_ids([y, z]).items()}
+    assert alone["/en/2024/10/08/z/"] == both["/en/2024/10/08/z/"]
 
 
 @pytest.mark.advisory_source
@@ -260,8 +270,10 @@ def test_refresh_merges_with_existing_nvd_row(session):
 
     new = session.get(CVEEntryModel, "CVE-2026-117348")
     assert new.source == "bitcoincore" and new.severity == "MEDIUM"
-    synthetic = session.get(CVEEntryModel, "BCADV-20241008-1")
-    assert synthetic is not None and synthetic.source == "bitcoincore"
+    synthetic = session.scalars(
+        sa.select(CVEEntryModel).where(CVEEntryModel.cve_id.like("BCADV-20241008-%"))
+    ).all()
+    assert len(synthetic) == 1 and synthetic[0].source == "bitcoincore"
     assert changed == 4
 
 

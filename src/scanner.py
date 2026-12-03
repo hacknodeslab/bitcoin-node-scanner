@@ -20,9 +20,9 @@ from dotenv import load_dotenv, find_dotenv
 
 from src.safe_paths import UnsafePathError
 from src.analyzer import (
-    FACTOR_RPC_UNVERIFIED,
     compute_risk_level,
     is_dev_core_version,
+    is_vulnerable_core_node,
     is_vulnerable_core_version,
     is_vulnerable_version_string,
     node_has_exposed_rpc,
@@ -360,7 +360,7 @@ class BitcoinNodeScanner:
         for result in self.results:
             if result['port'] == 8332:  # RPC
                 critical_ips.add(result['ip'])
-            elif self.is_vulnerable_version(self.extract_version_from_banner(result)):
+            elif is_vulnerable_core_node(result, Config.VULNERABLE_VERSIONS.keys()):
                 critical_ips.add(result['ip'])
 
         self.log(f"Critical nodes identified: {len(critical_ips)}")
@@ -527,7 +527,10 @@ class BitcoinNodeScanner:
         report.append("-"*80)
         for version, count in list(stats['version_distribution'].items())[:20]:
             percentage = (count / stats['total_results'] * 100) if stats['total_results'] > 0 else 0
-            vulnerable = "⚠ VULNERABLE" if self.is_vulnerable_version(version) else ""
+            # Only Core user-agent versions ("Satoshi:X") can be vulnerable Core;
+            # "SimpleHTTPServer:0.6" is another product, not an old Core.
+            is_core = str(version).startswith("Satoshi:")
+            vulnerable = "⚠ VULNERABLE" if is_core and self.is_vulnerable_version(version) else ""
             report.append(f"{version:40} {count:6} ({percentage:5.2f}%) {vulnerable}")
         report.append("")
 
@@ -1066,12 +1069,8 @@ class OptimizedBitcoinScanner(BitcoinNodeScanner):
         # Filter for critical nodes
         critical_nodes = []
         for result in results:
-            risk, factors = compute_risk_level(
-                result, Config.VULNERABLE_VERSIONS.keys(), Config.HIGH_RISK_PORTS.keys()
-            )
-            # Unidentified services on the RPC port are enriched too: the full
-            # host record (free host lookup) is how they get identified.
-            if risk in ['CRITICAL', 'HIGH'] or FACTOR_RPC_UNVERIFIED in factors:
+            risk = self.analyze_risk_level(result)
+            if risk in ['CRITICAL', 'HIGH']:
                 critical_nodes.append(result)
         
         self.log(f"Found {len(critical_nodes)} critical/high-risk nodes")

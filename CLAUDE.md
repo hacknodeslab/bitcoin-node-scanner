@@ -139,7 +139,7 @@ Background scans run via `web/background.py` (async task executor) so they don't
 
 ### Vulnerability catalog (`src/nvd/`, `src/advisories/`)
 
-`cve_entries` merges two sources. `src/nvd/` fetches CVE data from the National Vulnerability Database (`client.py` HTTP, `service.py` caching + persistence, `matcher.py` version ranges → CVE ids). `src/advisories/` reads Bitcoin Core's own security advisories (bitcoincore.org index + pages; `parser.py` is pure, `client.py` caches pages on disk, `service.py` merges): they are the primary source for Bitcoin Core — affected versions and severity come from the advisory, CVSS/description from NVD (`source` = `nvd` | `bitcoincore` | `both`; advisories without a CVE get `BCADV-YYYYMMDD-N`). The merge runs inside every NVD refresh and never fails it. Wrong parses are corrected in `config/advisory_overrides.json` (keyed by advisory path).
+`cve_entries` merges two sources. `src/nvd/` fetches CVE data from the National Vulnerability Database (`client.py` HTTP, `service.py` caching + persistence, `matcher.py` version ranges → CVE ids). `src/advisories/` reads Bitcoin Core's own security advisories (bitcoincore.org index + pages; `parser.py` is pure, `client.py` caches pages on disk, `service.py` merges): they are the primary source for Bitcoin Core — affected versions and severity come from the advisory, CVSS/description from NVD (`source` = `nvd` | `bitcoincore` | `both`; advisories without a CVE get `BCADV-YYYYMMDD-<hash5>`, derived from the page path so it never renumbers). The merge runs inside every NVD refresh and never fails it. Wrong parses are corrected in `config/advisory_overrides.json` (keyed by advisory path).
 
 ### Node identity and RPC evidence (`src/node_identity.py`)
 

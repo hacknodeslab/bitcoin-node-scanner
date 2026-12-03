@@ -108,7 +108,7 @@ Vulnerability catalog for Bitcoin Core, merged from two sources: NVD and Bitcoin
 
 | Column | Type | Description |
 |--------|------|-------------|
-| cve_id | String(20) | Primary key. CVE id, or `BCADV-YYYYMMDD-N` for an advisory without CVE |
+| cve_id | String(20) | Primary key. CVE id, or `BCADV-YYYYMMDD-<5 hex of the page path hash>` for an advisory without CVE |
 | published | DateTime | Publication date |
 | last_modified | DateTime | Last NVD modification (null for advisory-only rows) |
 | severity | String(20) | CRITICAL/HIGH/MEDIUM/LOW/UNKNOWN |

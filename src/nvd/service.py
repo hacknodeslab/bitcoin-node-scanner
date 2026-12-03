@@ -81,16 +81,12 @@ class NVDService:
         # advisory keep the advisory's affected versions and severity.
         previous = {}
         advisory_backed = set()
-        advisory_severity = set()
-        for cve_id, affected, source, severity in self._session.execute(
-            select(CVEEntryModel.cve_id, CVEEntryModel.affected_versions,
-                   CVEEntryModel.source, CVEEntryModel.severity)
+        for cve_id, affected, source in self._session.execute(
+            select(CVEEntryModel.cve_id, CVEEntryModel.affected_versions, CVEEntryModel.source)
         ).all():
             previous[cve_id] = affected
             if source in ("bitcoincore", "both"):
                 advisory_backed.add(cve_id)
-                if severity and severity != "UNKNOWN":
-                    advisory_severity.add(cve_id)
 
         now = datetime.now(timezone.utc).replace(tzinfo=None)
         stored = 0
@@ -112,12 +108,11 @@ class NVDService:
                 "source": "nvd",
             }
             if entry.cve_id in advisory_backed:
-                # NVD contributes CVSS/description; ranges stay the advisory's,
-                # and so does severity when the advisory stated one (an
-                # advisory without a severity sentence falls back to NVD's).
+                # NVD contributes CVSS, description and its severity; ranges
+                # stay the advisory's. The advisory merge that runs right
+                # after re-applies the advisory's severity when it states one,
+                # so NVD keeps updating rows whose advisory has none.
                 del values["affected_versions"]
-                if entry.cve_id in advisory_severity:
-                    del values["severity"]
                 values["source"] = "both"
             else:
                 prev_affected = previous.get(entry.cve_id)
@@ -146,6 +141,7 @@ class NVDService:
         """Rebuild node_vulnerabilities for every node using the refreshed catalog."""
         from ..db.models import Node
         from ..db.repositories import VulnerabilityRepository
+        from ..db.repositories.node_repository import update_derived_fields
         from .matcher import CVEMatcher
 
         entries = list(self._session.scalars(select(CVEEntryModel)).all())
@@ -161,7 +157,7 @@ class NVDService:
             resolved += r
             desired = bool(expected)
             if node.is_vulnerable != desired:
-                node.is_vulnerable = desired
+                update_derived_fields(self._session, node.id, is_vulnerable=desired)
                 is_vuln_changed += 1
         self._session.commit()
         logger.info(

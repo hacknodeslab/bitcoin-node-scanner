@@ -3,12 +3,12 @@
 Advisories are the primary source for Bitcoin Core: when a CVE exists in both
 NVD and an advisory, the advisory's affected versions and severity win and
 NVD keeps contributing CVSS and the description (``source = 'both'``).
-Advisories without a CVE get a stable synthetic id ``BCADV-YYYYMMDD-N``.
+Advisories without a CVE get a stable synthetic id ``BCADV-YYYYMMDD-<hash>``.
 """
+import hashlib
 import json
 import logging
 import os
-from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Dict, Iterable, List, Optional
 
@@ -52,18 +52,19 @@ def apply_overrides(advisories: Iterable[Advisory], overrides: Dict[str, dict]) 
     return out
 
 
+def synthetic_id(adv: Advisory) -> str:
+    """Stable id for an advisory without CVE: its date plus a hash of its
+    page path (``BCADV-YYYYMMDD-xxxxx``, 20 chars). Derived from the page
+    itself, so a skipped or newly listed page never renumbers another."""
+    digest = hashlib.sha1(adv.url.encode("utf-8")).hexdigest()[:5]
+    return f"BCADV-{adv.published.strftime('%Y%m%d')}-{digest}"
+
+
 def assign_ids(advisories: Iterable[Advisory]) -> Dict[str, Advisory]:
-    """catalog id → advisory. Newest page wins for a CVE disclosed twice."""
+    """catalog id -> advisory. Newest page wins for a CVE disclosed twice."""
     by_id: Dict[str, Advisory] = {}
-    no_cve: Dict[str, List[Advisory]] = defaultdict(list)
     for adv in sorted(advisories, key=lambda a: (a.published, a.url)):
-        if adv.cve_id:
-            by_id[adv.cve_id] = adv  # later (newer) overwrites earlier
-        else:
-            no_cve[adv.published.strftime("%Y%m%d")].append(adv)
-    for day, items in no_cve.items():
-        for n, adv in enumerate(sorted(items, key=lambda a: a.url), start=1):
-            by_id[f"BCADV-{day}-{n}"] = adv
+        by_id[adv.cve_id or synthetic_id(adv)] = adv  # later (newer) overwrites earlier
     return by_id
 
 

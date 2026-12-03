@@ -19,12 +19,16 @@ from typing import Optional
 
 RPC_PORT = 8332
 
-# /Satoshi:30.2.0/  /Satoshi:29.3.0/Knots:20260210/  /Satoshi:28.1.0(FutureBit-Apollo-Node)/
-_CORE_UA_RE = re.compile(r"^/Satoshi:(\d{1,4}\.\d{1,4}(?:\.\d{1,4})?)(?:\([^)/]*\))?/")
+# /Satoshi:30.2.0/  /Satoshi:29.3.0/Knots:20260210/  /Satoshi:28.1.0(FutureBit-Apollo-Node)/  /Satoshi:0.19.0.1/
+_CORE_UA_RE = re.compile(r"^/Satoshi:(\d{1,4}\.\d{1,4}(?:\.\d{1,4}){0,2})(?:\([^)/]*\))?/")
 # Shodan's Bitcoin module banner: "Bitcoin:\n  User-Agent: /Satoshi:25.1.0/\n ...",
 # or a banner that is the bare subversion string ("/Satoshi:25.0.0/...").
 _BANNER_UA_RE = re.compile(r"User-Agent:\s*(/\S+/)|^\s*(/Satoshi:\S+/)")
-_JSONRPC_RE = re.compile(r'realm\s*=\s*"?jsonrpc"?', re.IGNORECASE)
+# Bitcoin Core's 401 challenge: the header itself, Basic scheme, realm exactly "jsonrpc".
+_JSONRPC_RE = re.compile(
+    r'^\s*WWW-Authenticate:\s*Basic\s+realm\s*=\s*"jsonrpc"\s*(?:,|$)',
+    re.IGNORECASE | re.MULTILINE,
+)
 
 EVIDENCE_VERIFIED = "verified"
 EVIDENCE_UNVERIFIED = "unverified"

@@ -346,6 +346,7 @@ def cmd_link_cves(args):
         nodes = list(session.scalars(stmt).all())
 
         from src.node_identity import is_core_family
+        from src.db.repositories.node_repository import update_derived_fields
 
         vuln_repo = VulnerabilityRepository(session)
         total_added = 0
@@ -363,7 +364,7 @@ def cmd_link_cves(args):
             total_resolved += resolved
             desired = bool(expected)
             if node.is_vulnerable != desired:
-                node.is_vulnerable = desired
+                update_derived_fields(session, node.id, is_vulnerable=desired)
                 is_vuln_changed += 1
 
         session.commit()
@@ -406,6 +407,7 @@ def cmd_reclassify(args):
     from sqlalchemy import select
     from src.analyzer import compute_risk_level, is_dev_core_version, node_has_exposed_rpc
     from src.db.models import Node
+    from src.db.repositories.node_repository import update_derived_fields
 
     batch = 1000
     before: Counter = Counter()
@@ -437,12 +439,9 @@ def cmd_reclassify(args):
                 if (node.risk_level, bool(node.has_exposed_rpc), bool(node.is_dev_version)) != (level, rpc, dev):
                     changed += 1
                     if not args.dry_run:
-                        node.risk_level = level
-                        node.has_exposed_rpc = rpc
-                        node.is_dev_version = dev
+                        update_derived_fields(session, node.id, risk_level=level,
+                                              has_exposed_rpc=rpc, is_dev_version=dev)
             last_id = nodes[-1].id
-            if not args.dry_run:
-                session.flush()
         if args.dry_run:
             session.rollback()
         else:

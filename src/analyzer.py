@@ -27,12 +27,12 @@ FACTOR_DEV_VERSION = 'dev_version'
 FACTOR_MULTIPLE_SERVICES = 'multiple_services'
 
 
-def _version_tuple(version: str) -> Optional[Tuple[int, int, int]]:
+def _version_tuple(version: str) -> Optional[Tuple[int, int, int, int]]:
     parts = version.split('.')
-    if not 2 <= len(parts) <= 3 or not all(p.isdigit() for p in parts):
+    if not 2 <= len(parts) <= 4 or not all(p.isdigit() for p in parts):
         return None
-    nums = [int(p) for p in parts] + [0] * (3 - len(parts))
-    return nums[0], nums[1], nums[2]
+    nums = [int(p) for p in parts] + [0] * (4 - len(parts))
+    return nums[0], nums[1], nums[2], nums[3]
 
 
 def is_vulnerable_core_version(version: Optional[str], vulnerable_versions: Iterable[str]) -> bool:
@@ -49,7 +49,7 @@ def is_vulnerable_core_version(version: Optional[str], vulnerable_versions: Iter
     return any(_version_tuple(str(v)) == parsed for v in vulnerable_versions)
 
 
-_VERSION_TOKEN_RE = re.compile(r"(\d+\.\d+(?:\.\d+)?)")
+_VERSION_TOKEN_RE = re.compile(r"(\d+\.\d+(?:\.\d+){0,2})")
 
 
 def is_vulnerable_version_string(version: Optional[str], vulnerable_versions: Iterable[str]) -> bool:
@@ -59,6 +59,15 @@ def is_vulnerable_version_string(version: Optional[str], vulnerable_versions: It
     not match the key "0.10.0"), or flagged if older than 0.21."""
     m = _VERSION_TOKEN_RE.search(version or '')
     return bool(m) and is_vulnerable_core_version(m.group(1), vulnerable_versions)
+
+
+def is_vulnerable_core_node(node: Mapping[str, Any], vulnerable_versions: Iterable[str]) -> bool:
+    """Node-facing vulnerable label: Bitcoin Core-family nodes only, judged
+    on the Core version from their user-agent (a SimpleHTTPServer 0.6 is
+    never "vulnerable Core")."""
+    return is_vulnerable_core_version(
+        core_version(_node_user_agent(node), node.get('banner') or ''), vulnerable_versions
+    )
 
 
 def _node_user_agent(node: Mapping[str, Any]) -> str:

@@ -9,6 +9,7 @@ scanned nodes is sent anywhere.
 import logging
 import os
 import re
+import tempfile
 import time
 from typing import List, Optional, Tuple
 
@@ -83,10 +84,17 @@ class AdvisoryClient:
             pass
         text = self._get(path)
         os.makedirs(self._cache_dir, exist_ok=True)
-        tmp = f"{cached}.tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            fh.write(text)
-        os.replace(tmp, cached)
+        # A unique temp file per write: concurrent refreshes sharing the cache
+        # never clobber each other's partial writes; os.replace is atomic.
+        fd, tmp = tempfile.mkstemp(dir=self._cache_dir, suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            os.replace(tmp, cached)
+        except BaseException:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+            raise
         if self._delay:
             time.sleep(self._delay)
         return text

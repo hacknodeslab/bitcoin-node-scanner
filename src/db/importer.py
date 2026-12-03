@@ -110,15 +110,30 @@ def import_node(
         "asn": node_data.get("asn"),
         "asn_name": node_data.get("organization") or node_data.get("isp") or node_data.get("asn_name"),
         "version": node_data.get("version"),
-        "user_agent": node_data.get("product"),
+        # Scanner dumps call the P2P user-agent `product`; db-export dumps
+        # call it `user_agent`. Persist whichever is present, so the stored
+        # row carries the same evidence the classification used.
+        "user_agent": node_data.get("product") or node_data.get("user_agent"),
         "banner": node_data.get("banner"),
     }
 
-    # Determine risk level
-    db_data["risk_level"] = analyze_risk_level(node_data)
-    db_data["is_vulnerable"] = is_vulnerable_node(node_data)
-    db_data["has_exposed_rpc"] = node_has_exposed_rpc(node_data)
-    db_data["is_dev_version"] = is_dev_core_version(node_data)
+    # Classify the evidence the row will hold after this write: on an update,
+    # fields omitted from the dump (None) keep their stored values.
+    evidence = {
+        "port": port,
+        "version": db_data["version"],
+        "user_agent": db_data["user_agent"],
+        "banner": db_data["banner"],
+        "enrichment": node_data.get("enrichment"),
+    }
+    if existing is not None:
+        for key in ("version", "user_agent", "banner"):
+            if evidence[key] is None:
+                evidence[key] = getattr(existing, key)
+    db_data["risk_level"] = analyze_risk_level(evidence)
+    db_data["is_vulnerable"] = is_vulnerable_node(evidence)
+    db_data["has_exposed_rpc"] = node_has_exposed_rpc(evidence)
+    db_data["is_dev_version"] = is_dev_core_version(evidence)
 
     # Provenance marker: records from the --ips host-lookup mode carry a
     # `query` of "ip-list:<file>" and the operator-supplied `source_tag`
