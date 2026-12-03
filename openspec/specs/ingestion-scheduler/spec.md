@@ -6,7 +6,7 @@ Defines the automated, timer-driven execution of the full data-ingestion chain o
 
 ## Requirements
 ### Requirement: Scheduled ingestion runs the full chain unattended
-The production host SHALL run the complete ingestion chain on a daily timer without manual intervention: fetch the alt-bitnodes snapshot union → Shodan `--ips` scan (source tag `alt-bitnodes`) → db-import → db-link-cves → enrich-geo → db-enrich-ips → freshness report. The chain SHALL be implemented as one orchestrator (`scripts/run_ingestion.py`) so the identical run can also be launched manually for backfills.
+The production host SHALL run the complete ingestion chain on a daily timer without manual intervention: fetch the alt-bitnodes snapshot union → Shodan `--ips` scan (source tag `alt-bitnodes`) → db-import → db-reclassify → db-link-cves → enrich-geo → db-enrich-ips → freshness report. The chain SHALL be implemented as one orchestrator (`scripts/run_ingestion.py`) so the identical run can also be launched manually for backfills. The db-reclassify stage SHALL recompute the persisted classification (`risk_level`, `has_exposed_rpc`, `is_dev_version`) with the current rules before CVE linking, so stored nodes stay coherent when the classification rules change; it SHALL be idempotent (a no-op when nothing changed).
 
 #### Scenario: Daily timer fires
 - **WHEN** the ingestion systemd timer fires

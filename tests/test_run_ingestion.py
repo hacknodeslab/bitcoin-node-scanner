@@ -61,14 +61,22 @@ class TestSequencing:
         summary = _summary(capsys)
         assert summary["ok"] is True
         assert summary["failed"] == []
-        # fetch → scan → import → link-cves → geo → enrich → freshness order
+        # fetch → scan → import → reclassify → link-cves → geo → enrich →
+        # freshness order
         cmds = [" ".join(c) for c in calls]
         assert cmds[0].endswith("src.peers.fetch alt-bitnodes")
         assert any("src.scanner --ips" in c and "--source-tag alt-bitnodes" in c for c in cmds)
         assert any("db-import" in c and "nodes_fake.json" in c for c in cmds)
+        assert any("db-reclassify" in c for c in cmds)
         assert any("db-link-cves" in c for c in cmds)
         assert any("enrich-geo" in c for c in cmds)
         assert any("db-enrich-ips" in c for c in cmds)
+        # reclassify runs after import and before link-cves
+        stage_index = {
+            name: next(i for i, c in enumerate(cmds) if name in c)
+            for name in ("db-import", "db-reclassify", "db-link-cves")
+        }
+        assert stage_index["db-import"] < stage_index["db-reclassify"] < stage_index["db-link-cves"]
         # freshness JSON written to the log dir
         assert list((env / "logs").glob("ingestion-*-freshness.json"))
 
@@ -86,6 +94,7 @@ class TestSequencing:
         assert set(summary["skipped"]) == {"scan-ips", "db-import"}
         cmds = [" ".join(c) for c in calls]
         # independent stages still run on the existing data
+        assert any("db-reclassify" in c for c in cmds)
         assert any("db-link-cves" in c for c in cmds)
         assert any("enrich-geo" in c for c in cmds)
         assert any("db-enrich-ips" in c for c in cmds)
