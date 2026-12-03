@@ -39,7 +39,6 @@ export interface NodeOut {
   services: string | null;
   risk_level: RiskLevel | null;
   is_vulnerable: boolean;
-  has_exposed_rpc: boolean;
   is_dev_version: boolean;
   is_example: boolean;
   country_code: string | null;
@@ -63,8 +62,14 @@ export interface NodeOut {
   vulns: string[] | null;
   tags: string[] | null;
   cpe: string[] | null;
-  cve_count: number;
-  top_cve: CVESummary | null;
+  /**
+   * Gated exploitability fields — present only when the request's
+   * `X-API-Key` belongs to the backend `RISK_ACCESS_TOKENS`. Absent on the
+   * public dashboard; do not assume they exist.
+   */
+  has_exposed_rpc?: boolean;
+  cve_count?: number;
+  top_cve?: CVESummary | null;
   /**
    * Gated risk-classification fields — present only when the request's
    * `X-API-Key` belongs to the backend `RISK_ACCESS_TOKENS`. Absent on the
@@ -89,7 +94,8 @@ export interface ReputationOut {
 }
 
 export interface NodeDetailOut extends NodeOut {
-  cves: CVELink[];
+  /** Gated with the other exploitability fields — absent without a risk token. */
+  cves?: CVELink[];
   /** null when the IP has never been enriched. */
   reputation?: ReputationOut | null;
 }

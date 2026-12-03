@@ -5,13 +5,14 @@ GET /api/v1/vulnerabilities/{cve_id}/nodes — nodes currently affected by a CVE
 import json
 from typing import Any, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from ...db.repositories import VulnerabilityRepository
 from ...nvd.models import NVDAPIError
 from ...nvd.service import NVDService
+from ..auth import is_risk_token
 from .nodes import get_db
 
 router = APIRouter()
@@ -97,7 +98,17 @@ def get_vulnerabilities(db: Session = Depends(get_db)):
     "/vulnerabilities/{cve_id}/nodes",
     response_model=AffectedNodesOut,
 )
-def get_affected_nodes(cve_id: str, db: Session = Depends(get_db)):
+def get_affected_nodes(
+    cve_id: str,
+    db: Session = Depends(get_db),
+    x_api_key: Optional[str] = Header(None),
+):
+    # Per-IP CVE linkage is gated like the other exploitability data.
+    if not is_risk_token(x_api_key):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Gated endpoint: a risk access token is required.",
+        )
     repo = VulnerabilityRepository(db)
     cve = repo.find_by_cve_id(cve_id)
     if cve is None:

@@ -92,7 +92,7 @@ Repository pattern in `db/repositories/` abstracts all queries. `db/scanner_inte
 ### Web API (`src/web/`)
 
 FastAPI app mounted at `src/web/main.py`. Authentication via API key + CSRF (`auth.py`). Routers:
-- `GET /api/v1/nodes` — Paginated, filterable node list
+- `GET /api/v1/nodes` — Paginated, filterable node list. Per-IP exploitability is gated behind `RISK_ACCESS_TOKENS`: without a risk token the response omits `has_exposed_rpc`, `cve_count`, `top_cve`, and the `exposed` filter and `sort_by=cve_count` return 401
 - `GET /api/v1/stats` — Aggregate statistics (all-time counts + `period_stats` mirroring CLI `stats`, scoped by `days` + `freshness` block: per-source data age, shared with `scripts/freshness_report.py` via `db/freshness.py`)
 - `POST /api/v1/scans`, `GET /api/v1/scans/{job_id}` — Background scan jobs
 - `POST /api/v1/enrichment/run` — Background IP-reputation batch
@@ -100,7 +100,7 @@ FastAPI app mounted at `src/web/main.py`. Authentication via API key + CSRF (`au
 - `GET /api/v1/trends` — Vulnerability trends (parity with `db-trends`; computation shared via `db/analysis.py:compute_vulnerability_trends`)
 - `GET /api/v1/credits` — Locally tracked Shodan credit usage (never calls the Shodan API)
 - `GET /api/v1/export`, `POST /api/v1/import` — DB dump out/in (parity with `db-export`/`db-import`; shared logic in `db/exporter.py` and `db/importer.py`)
-- `GET /api/v1/vulnerabilities` — CVE lookups
+- `GET /api/v1/vulnerabilities` — CVE lookups (public). `GET /api/v1/vulnerabilities/{cve_id}/nodes` (per-IP CVE linkage) requires a risk token, 401 otherwise
 - `GET /api/v1/csrf-token` — CSRF token endpoint
 
 Background scans run via `web/background.py` (async task executor) so they don't block the HTTP API. Swagger UI at `/docs`, ReDoc at `/redoc`, and `/openapi.json` are gated behind `ENABLE_API_DOCS` (set to `1`/`true`/`yes` in local dev; disabled by default to keep the public surface minimal).

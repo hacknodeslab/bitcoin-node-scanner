@@ -8,6 +8,7 @@ import { SWRConfig } from "swr";
 import type { ReactNode } from "react";
 
 import { NodeTable } from "../explorer/NodeTable";
+import { setRiskToken, clearRiskToken } from "@/lib/risk-token";
 import type { NodeOut } from "@/lib/api/types";
 
 // Wrap renders in a fresh SWR cache so tests don't share fetched data via the
@@ -101,6 +102,10 @@ const NODE_RISK_CLASS: NodeOut = {
 };
 
 describe("NodeTable", () => {
+  afterEach(() => {
+    clearRiskToken();
+  });
+
   it("renders one row per node", () => {
     render(<NodeTable nodes={[NODE_LOW, NODE_EXPOSED]} />);
     expect(screen.getByTestId("node-row-1.1.1.1")).toBeTruthy();
@@ -138,12 +143,20 @@ describe("NodeTable", () => {
   });
 
   it("renders the CVES column with the count, and a dash when zero", () => {
+    setRiskToken("risk-token");
     render(<NodeTable nodes={[NODE_VULN, NODE_LOW]} />);
     expect(screen.getByTestId("sort-cves")).toBeTruthy();
     const vulnRow = screen.getByTestId("node-row-5.5.5.5");
     expect(vulnRow.querySelector('[data-testid="cve-count"]')?.textContent).toBe("3");
     const lowRow = screen.getByTestId("node-row-1.1.1.1");
     expect(lowRow.querySelector('[data-testid="cve-count"]')?.textContent).toBe("—");
+  });
+
+  it("hides the CVES column in the public view (no risk token)", () => {
+    clearRiskToken();
+    render(<NodeTable nodes={[NODE_VULN, NODE_LOW]} />);
+    expect(screen.queryByTestId("sort-cves")).toBeNull();
+    expect(screen.queryByTestId("cve-count")).toBeNull();
   });
 
   it("node with risk_flags renders a RISK pill with band severity + score + flag tooltip", () => {
