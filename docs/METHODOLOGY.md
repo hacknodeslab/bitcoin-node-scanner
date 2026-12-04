@@ -160,6 +160,12 @@ relink excluded **1,189 non-Core nodes** and resolved 3,606 wrong links.
 - `db-reclassify` applies today's rules to stored data, so historical
   comparisons across a rule change need the archived change docs for
   context.
+- Aggregated time series (`daily_snapshot`, served by
+  `GET /api/v1/stats/series`) have **per-run resolution**: the row for a day
+  reflects the state at the end of that day's ingestion run, not a canonical
+  day boundary. History reaches back only to the oldest surviving DB backup
+  (2026-12-03); earlier days are unrecoverable. Aggregates only — no
+  per-node history is kept (see `docs/data-policy.md`).
 
 ## 7. Reproducing the figures
 
@@ -171,3 +177,4 @@ relink excluded **1,189 non-Core nodes** and resolved 3,606 wrong links.
 | CVE catalog by source | `SELECT source, COUNT(*) FROM cve_entries GROUP BY source;` |
 | Reachable-network split | bitnodes `/api/v1/snapshots/latest/`, classify by address suffix (§3) |
 | Shodan credit cost of a run | `python -m src.scanner --check-credits` before/after |
+| Daily aggregates over time | `GET /api/v1/stats/series?metric=<name>&days=90` (public); rebuild past rows with `python -m src.db.cli db-snapshot --backfill backups/` |

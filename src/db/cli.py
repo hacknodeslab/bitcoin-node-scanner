@@ -179,6 +179,77 @@ def cmd_import(args):
     return result.returncode
 
 
+def cmd_snapshot(args):
+    """Daily aggregate snapshot (openspec add-aggregated-time-series, design D5).
+
+    No args: compute/upsert today's row. --date + --from-db: recompute a past
+    day from a SQLite backup (opened read-only). --backfill <dir>: insert the
+    rows for every backup in the dir whose date is still missing (additive
+    only — existing rows are never overwritten).
+    """
+    if not is_database_configured():
+        print("Error: DATABASE_URL not configured")
+        return 1
+    init_db()
+    from src.db.snapshot import compute_snapshot, compute_snapshot_values, upsert_snapshot
+
+    with get_db_session() as session:
+        if session is None:
+            print("Error: Could not connect to database")
+            return 1
+
+        if args.backfill:
+            from src.db.snapshot_backfill import backfill_snapshots
+            report = backfill_snapshots(
+                session, args.backfill,
+                compute_fn=compute_snapshot_values, write_fn=upsert_snapshot)
+            print("=" * 50)
+            print("SNAPSHOT BACKFILL COMPLETE")
+            print("=" * 50)
+            print(f"  Inserted:            {report['inserted']}")
+            print(f"  Skipped (existing):  {report['skipped']}")
+            print(f"  Errors:              {report['errors']}")
+            for path, err in report["error_detail"]:
+                print(f"    {path}: {err}")
+            return 0
+
+        if args.date:
+            return _snapshot_from_backup(session, args, compute_snapshot_values,
+                                         upsert_snapshot)
+
+        values = compute_snapshot(session)
+        print(f"Snapshot upserted for {values['date']} "
+              f"(nodes_total={values['nodes_total']}, reachable_48h={values['reachable_48h']})")
+        return 0
+
+
+def _snapshot_from_backup(session, args, compute_fn, write_fn) -> int:
+    """`db-snapshot --date D --from-db <backup>`: recompute a past day from a
+    backup and insert it only if that date has no row yet (additive)."""
+    from src.db.models import DailySnapshot
+    from src.db.snapshot_backfill import compute_from_backup
+
+    try:
+        day = datetime.strptime(args.date, "%Y-%m-%d").strftime("%Y-%m-%d")
+    except ValueError:
+        print(f"Error: --date must be YYYY-MM-DD, got {args.date!r}")
+        return 1
+    if not args.from_db:
+        print("Error: --date requires --from-db <backup.sqlite>")
+        return 1
+    if session.get(DailySnapshot, day) is not None:
+        print(f"Skipped: {day} already has a snapshot row (never overwritten)")
+        return 0
+    try:
+        values = compute_from_backup(args.from_db, compute_fn, day)
+    except (OSError, ValueError) as exc:
+        print(f"Error: cannot read backup: {exc}")
+        return 1
+    write_fn(session, values)
+    print(f"Inserted snapshot for {values['date']} from backup {args.from_db}")
+    return 0
+
+
 def cmd_import_sightings(args):
     """Load merged peer sightings (``python -m src.peers.fetch peers``) into the DB."""
     if not is_database_configured():
@@ -765,44 +836,49 @@ def main():
         help="Print the plan (candidates, quota stop point) without any network call or write",
     )
 
+    # db-snapshot command
+    snapshot_parser = subparsers.add_parser(
+        "db-snapshot",
+        help="Compute/upsert today's daily aggregate snapshot (aggregated time series)",
+    )
+    snapshot_parser.add_argument("--date", default=None,
+                                 help="Recompute this past day (YYYY-MM-DD); requires --from-db")
+    snapshot_parser.add_argument("--from-db", default=None,
+                                 help="SQLite backup to recompute --date from (read-only)")
+    snapshot_parser.add_argument("--backfill", default=None,
+                                 help="Dir of backups; inserts rows only for dates still missing")
+
     args = parser.parse_args()
 
-    if args.command == "stats":
-        return cmd_stats(args)
-    elif args.command == "db-stats":
+    handlers = {
+        "stats": cmd_stats,
+        "db-trends": cmd_trends,
+        "db-export": cmd_export,
+        "db-import": cmd_import,
+        "db-import-sightings": cmd_import_sightings,
+        "db-import-nostr": cmd_import_nostr,
+        "db-node": cmd_node,
+        "enrich-geo": cmd_enrich_geo,
+        "db-link-cves": cmd_link_cves,
+        "db-reclassify": cmd_reclassify,
+        "db-mark-examples": cmd_mark_examples,
+        "db-seed-examples": cmd_seed_examples,
+        "db-enrich-ips": cmd_enrich_ips,
+        "db-snapshot": cmd_snapshot,
+    }
+
+    if args.command == "db-stats":
         print(
             "warning: `db-stats` is deprecated, use `stats` — "
             "the alias will be removed in the next release",
             file=sys.stderr,
         )
         return cmd_stats(args)
-    elif args.command == "db-trends":
-        return cmd_trends(args)
-    elif args.command == "db-export":
-        return cmd_export(args)
-    elif args.command == "db-import":
-        return cmd_import(args)
-    elif args.command == "db-import-sightings":
-        return cmd_import_sightings(args)
-    elif args.command == "db-import-nostr":
-        return cmd_import_nostr(args)
-    elif args.command == "db-node":
-        return cmd_node(args)
-    elif args.command == "enrich-geo":
-        return cmd_enrich_geo(args)
-    elif args.command == "db-link-cves":
-        return cmd_link_cves(args)
-    elif args.command == "db-reclassify":
-        return cmd_reclassify(args)
-    elif args.command == "db-mark-examples":
-        return cmd_mark_examples(args)
-    elif args.command == "db-seed-examples":
-        return cmd_seed_examples(args)
-    elif args.command == "db-enrich-ips":
-        return cmd_enrich_ips(args)
-    else:
+    handler = handlers.get(args.command)
+    if handler is None:
         parser.print_help()
         return 1
+    return handler(args)
 
 
 if __name__ == "__main__":

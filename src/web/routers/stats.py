@@ -199,3 +199,45 @@ def get_stats(
         period_stats=_compute_period_stats(db, days),
         freshness=freshness,
     )
+
+
+class SeriesPoint(BaseModel):
+    date: str  # YYYY-MM-DD (UTC)
+    value: int
+
+
+class SeriesOut(BaseModel):
+    """Aggregated daily time series (openspec add-aggregated-time-series).
+
+    Aggregates only, so the endpoint is public: no API key, no risk token —
+    per-IP exploitability gating does not apply to day-level counters
+    (docs/data-policy.md).
+    """
+
+    metric: str
+    days: int
+    points: List[SeriesPoint]
+
+
+@router.get("/stats/series", response_model=SeriesOut,
+            responses={400: {"description": "Unknown metric (response lists available metrics)"}})
+def get_series(
+    db: Annotated[Session, Depends(get_db)],
+    metric: Annotated[str, Query(description="One of the snapshot metrics")],
+    days: Annotated[int, Query(ge=1, le=365, description="Days back; no interpolation")] = 90,
+):
+    from fastapi import HTTPException
+
+    from ...db.repositories.snapshot_repository import SERIES_METRICS, SnapshotRepository
+
+    repo = SnapshotRepository(db)
+    try:
+        points = repo.series(metric, days)
+    except ValueError:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": f"unknown metric: {metric}",
+                    "available_metrics": list(SERIES_METRICS)},
+        )
+    return SeriesOut(metric=metric, days=days,
+                     points=[SeriesPoint(**p) for p in points])
