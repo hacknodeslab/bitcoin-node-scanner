@@ -21,9 +21,11 @@ report a problem or opt out.
 
 ## What we publish
 
-- **Public, unauthenticated:** aggregate statistics — counts by risk level,
-  country, version distribution, freshness of each data source, and aggregate
-  vulnerability figures (e.g. affected-node counts per CVE).
+- **Public (any dashboard client):** aggregate statistics — counts by risk
+  level, country, version distribution, freshness of each data source, and
+  aggregate vulnerability figures (e.g. affected-node counts per CVE). These
+  are served either anonymously (CVE catalog counts) or under the dashboard
+  API key, which ships in the public frontend bundle.
 - **Gated (risk access token):** per-IP exploitability data — the CVE list and
   count for a specific node, whether a specific node exposes its RPC port, and
   the node lists linked to a specific CVE. This tier exists for researchers

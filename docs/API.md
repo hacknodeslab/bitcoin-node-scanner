@@ -7,14 +7,16 @@ The primary interface is the FastAPI REST API.
 **Auth model.** Anonymous read endpoints: `GET /api/v1/nodes`,
 `/api/v1/nodes/{id}`, `/api/v1/nodes/countries`, `/api/v1/nodes/{id}/geo`,
 `GET /api/v1/vulnerabilities`, plus `/api/v1/csrf-token` and
-`/api/v1/l402/example`. All other endpoints (`/stats`, `/trends`, `/credits`,
-`/scans`, `/enrichment`, `/enrich-geo`, `/export`, `/import`, `/nostr/*`)
-require the `X-API-Key` header (`WEB_API_KEY`); mutating verbs also require
-`X-CSRF-Token`. Note: in the dashboard deployment `WEB_API_KEY` is embedded
-in the public frontend bundle, so "key-required" is an operator-convenience
-boundary, not a security boundary — the security boundary for sensitive data
-is the risk token below. Swagger UI (`/docs`) is available when
-`ENABLE_API_DOCS=1`.
+`/api/v1/l402/example`. One endpoint sits outside both groups:
+`GET /api/v1/vulnerabilities/{cve_id}/nodes` requires a **risk token**
+(not `WEB_API_KEY`) because its payload is per-IP CVE linkage. All other
+endpoints (`/stats`, `/trends`, `/credits`, `/scans`, `/enrichment`,
+`/enrich-geo`, `/export`, `/import`, `/nostr/*`) require the `X-API-Key`
+header (`WEB_API_KEY`); mutating verbs also require `X-CSRF-Token`. Note: in
+the dashboard deployment `WEB_API_KEY` is embedded in the public frontend
+bundle, so "key-required" is an operator-convenience boundary, not a
+security boundary — the security boundary for sensitive data is the risk
+token below. Swagger UI (`/docs`) is available when `ENABLE_API_DOCS=1`.
 
 Endpoint table with filters and auth notes: [docs/bitcoin-scanner.md](bitcoin-scanner.md#api).
 

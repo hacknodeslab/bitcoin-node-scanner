@@ -61,8 +61,9 @@ venv/bin/python -m pytest tests/ -q              # test suite
 ## Dashboard (optional)
 
 ```bash
-# terminal 1 — backend
-venv/bin/python -m src.web.main
+# terminal 1 — backend (after activating the venv:
+# source venv/bin/activate  ·  Windows: venv\Scripts\activate)
+python -m src.web.main
 
 # terminal 2 — frontend
 cd frontend
