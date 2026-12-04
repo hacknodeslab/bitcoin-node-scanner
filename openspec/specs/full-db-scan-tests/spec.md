@@ -36,10 +36,15 @@ The test suite SHALL verify that `map_match` produces a node dictionary whose fi
 - **WHEN** a match with `ip_str`, `port`, `location`, `asn`, `org`, and a Satoshi banner is mapped
 - **THEN** the returned dict contains matching `ip`, `port`, `country_code`, `country_name`, `city`, `latitude`, `longitude`, `asn`, `asn_name`, `version`, and a `banner` truncated to 500 chars
 
-#### Scenario: Port 8332 is flagged as exposed RPC
+#### Scenario: JSON-RPC signature is flagged as exposed RPC
 
-- **WHEN** the match `port` is `8332`
+- **WHEN** the match `port` is `8332` and its banner contains `realm="jsonrpc"`
 - **THEN** `has_exposed_rpc` is `True` in the mapped dict
+
+#### Scenario: Port 8332 without JSON-RPC signature is not exposed RPC
+
+- **WHEN** the match `port` is `8332` and its banner is `SSH-2.0-OpenSSH_7.4` or empty
+- **THEN** `has_exposed_rpc` is `False` in the mapped dict
 
 #### Scenario: Dev version banner
 
@@ -48,7 +53,7 @@ The test suite SHALL verify that `map_match` produces a node dictionary whose fi
 
 #### Scenario: Missing port defaults to 8333
 
-- **WHEN** the match has no `port` key
+- **WHEN** the match has no `port` key and its banner has no JSON-RPC signature
 - **THEN** `port` defaults to `8333` and `has_exposed_rpc` is `False`
 
 #### Scenario: Risk and vulnerability are delegated to the scanner
