@@ -26,4 +26,4 @@
 ## 5. First week
 
 - [ ] 5.1 Watch the `connectivitycheck_addr_tried` rate, CPU and egress on node01; adjust `CPUQuota`; record the numbers
-- [ ] 5.2 Note in the deployed README how to answer an AWS abuse report about the probes
+- [x] 5.2 Note in the deployed README how to answer an AWS abuse report about the probes
