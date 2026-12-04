@@ -8,7 +8,7 @@ MaxMind-only fields (subdivision, coordinates, geo_country_*) are always set.
 """
 from typing import TYPE_CHECKING, Callable, Dict, Optional
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from .models import Node
@@ -37,7 +37,9 @@ def enrich_nodes_geo(
     Returns:
         Counts: {"total", "updated", "skipped", "no_match"}.
     """
-    total = session.query(Node).count()
+    total = session.query(Node).filter(
+        or_(Node.network.in_(("ipv4", "ipv6")), Node.network.is_(None))
+    ).count()
     updated = skipped = no_match = processed = 0
 
     # Keyset pagination on Node.id: an OFFSET cursor has no stable order
@@ -49,6 +51,8 @@ def enrich_nodes_geo(
             session.scalars(
                 select(Node)
                 .where(Node.id > last_id)
+                # MaxMind only knows IPs: skip onion/i2p/cjdns (NULL = legacy IP row).
+                .where(or_(Node.network.in_(("ipv4", "ipv6")), Node.network.is_(None)))
                 .order_by(Node.id)
                 .limit(batch_size)
             ).all()

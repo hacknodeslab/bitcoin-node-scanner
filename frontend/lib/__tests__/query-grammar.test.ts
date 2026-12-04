@@ -153,7 +153,7 @@ describe("ip search", () => {
   it("an invalid ip value warns", () => {
     const r = parseQueryToFilters("ip=999.1.1.1");
     expect(r.filters).toEqual({});
-    expect(r.warnings[0]).toMatch(/IPv4 or IPv6/);
+    expect(r.warnings[0]).toMatch(/IPv4, IPv6, onion or I2P/);
   });
 
   it("non-IP bare words warn instead of being silently ignored", () => {
@@ -182,5 +182,23 @@ describe("tokensToFilters direct entry point", () => {
   it("accepts already-parsed tokens", () => {
     const r = tokensToFilters([{ key: "risk", value: "critical" }]);
     expect(r.filters.risk_level).toBe("CRITICAL");
+  });
+
+  it("network=onion,i2p → filters.network; unknown network → warning", () => {
+    expect(parseQueryToFilters("network=Onion,i2p").filters.network).toBe("onion,i2p");
+    const bad = parseQueryToFilters("network=tor");
+    expect(bad.filters.network).toBeUndefined();
+    expect(bad.warnings[0]).toMatch(/network=tor/);
+  });
+
+  it("reachable=48 (or 48h) → reachable_within_hours; out of range → warning", () => {
+    expect(parseQueryToFilters("reachable=48").filters.reachable_within_hours).toBe(48);
+    expect(parseQueryToFilters("reachable=24h").filters.reachable_within_hours).toBe(24);
+    expect(parseQueryToFilters("reachable=0").warnings[0]).toMatch(/reachable=0/);
+  });
+
+  it("ip=<onion v3> is accepted as an exact address", () => {
+    const onion = "a".repeat(56) + ".onion";
+    expect(parseQueryToFilters(`ip=${onion}`).filters.ip).toBe(onion);
   });
 });

@@ -1,6 +1,7 @@
 """Tests for scripts/run_ingestion.py — sequencing, failure isolation, cap, lock."""
 import fcntl
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -30,17 +31,27 @@ def env(tmp_path, monkeypatch):
     # Never touch the repo's real SQLite DB during tests.
     monkeypatch.setenv("DATABASE_URL", "sqlite:///:memory:")
     monkeypatch.delenv("INGESTION_MAX_IPS", raising=False)
+    # fetch-peers writes its outputs under INPUT_DIR (absolute → used as is).
+    monkeypatch.setenv("INPUT_DIR", str(tmp_path / "data"))
     return tmp_path
 
 
-def make_fake(calls, fail_markers=(), raw_dir=None):
-    """subprocess.run stand-in: records calls, fails on marker commands."""
+def make_fake(calls, fail_markers=(), raw_dir=None, candidates=("1.2.3.4:8333",)):
+    """subprocess.run stand-in: records calls, fails on marker commands.
+    A successful fetch-peers writes the Shodan candidate list."""
     def fake_run(cmd, **kwargs):
         joined = " ".join(cmd)
         calls.append(cmd)
+        rc = 1 if any(m in joined for m in fail_markers) else 0
+        if "src.peers.fetch" in joined and rc == 0:
+            out = Path(os.environ["INPUT_DIR"]) / "peers"
+            out.mkdir(parents=True, exist_ok=True)
+            (out / "sightings.jsonl").write_text("")
+            (out / "shodan-candidates.txt").write_text(
+                "# header\n" + "".join(c + "\n" for c in candidates)
+            )
         if "src.scanner" in joined and raw_dir is not None:
             (raw_dir / "nodes_fake.json").write_text("[]")
-        rc = 1 if any(m in joined for m in fail_markers) else 0
         return FakeProc(returncode=rc)
     return fake_run
 
@@ -61,12 +72,16 @@ class TestSequencing:
         summary = _summary(capsys)
         assert summary["ok"] is True
         assert summary["failed"] == []
-        # fetch → scan → import → reclassify → link-cves → geo → enrich →
-        # freshness order
+        # fetch-peers → import-sightings → scan → import → reclassify →
+        # link-cves → geo → enrich → freshness order
         cmds = [" ".join(c) for c in calls]
-        assert cmds[0].endswith("src.peers.fetch alt-bitnodes")
-        assert any("src.scanner --ips" in c and "--source-tag alt-bitnodes" in c for c in cmds)
-        assert any("db-import" in c and "nodes_fake.json" in c for c in cmds)
+        assert cmds[0].endswith("src.peers.fetch peers")
+        assert "db-import-sightings" in cmds[1]
+        assert cmds[1].endswith("sightings.jsonl")
+        assert "src.scanner --ips" in cmds[2]
+        assert "shodan-candidates.txt" in cmds[2]
+        assert "--source-tag peer-sightings" in cmds[2]
+        assert any(c.endswith("db-import " + str(raw_dir / "nodes_fake.json")) for c in cmds)
         assert any("db-reclassify" in c for c in cmds)
         assert any("db-link-cves" in c for c in cmds)
         assert any("enrich-geo" in c for c in cmds)
@@ -90,8 +105,8 @@ class TestSequencing:
         )
         assert run_ingestion.run() == 1
         summary = _summary(capsys)
-        assert summary["failed"] == ["fetch-alt-bitnodes"]
-        assert set(summary["skipped"]) == {"scan-ips", "db-import"}
+        assert summary["failed"] == ["fetch-peers"]
+        assert set(summary["skipped"]) == {"import-sightings", "scan-ips", "db-import"}
         cmds = [" ".join(c) for c in calls]
         # independent stages still run on the existing data
         assert any("db-reclassify" in c for c in cmds)
@@ -110,6 +125,23 @@ class TestSequencing:
         summary = _summary(capsys)
         assert summary["failed"] == ["scan-ips"]
         assert summary["skipped"] == ["db-import"]
+        # Shodan down: the sightings still landed, DB-side stages still ran
+        cmds = [" ".join(c) for c in calls]
+        assert any("db-import-sightings" in c for c in cmds)
+        assert any("db-link-cves" in c for c in cmds)
+
+    def test_no_candidates_skips_scan_exit_zero(self, env, monkeypatch, capsys):
+        calls = []
+        monkeypatch.setattr(
+            run_ingestion.subprocess, "run",
+            make_fake(calls, raw_dir=env / "raw", candidates=()),
+        )
+        assert run_ingestion.run() == 0
+        summary = _summary(capsys)
+        assert {"scan-ips", "db-import"} <= set(summary["skipped"])
+        cmds = [" ".join(c) for c in calls]
+        assert not any("src.scanner" in c for c in cmds)
+        assert any("db-import-sightings" in c for c in cmds)
 
     def test_scan_ok_but_no_dump_skips_import(self, env, monkeypatch, capsys):
         calls = []

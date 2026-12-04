@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from ..db.models import _utcnow
 from ..db.repositories import ReputationRepository
 from ..example_ips import is_example_ip
+from ..peers.sightings import is_ip_network
 from . import REGISTRY, Enricher
 
 logger = logging.getLogger(__name__)
@@ -66,6 +67,8 @@ def _enrich(
     repo = ReputationRepository(session)
     targets = [ip for ip in ips if not is_example_ip(ip)]
     stats["ips_skipped_example"] = len(ips) - len(targets)
+    # Defence in depth: an overlay address must never reach an external service.
+    targets = [ip for ip in targets if is_ip_network(ip)]
     if not active or not targets:
         return
 

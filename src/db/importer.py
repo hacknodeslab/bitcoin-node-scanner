@@ -13,6 +13,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
+from sqlalchemy import or_, update
 from sqlalchemy.orm import Session
 
 from ..analyzer import (
@@ -24,6 +25,7 @@ from ..analyzer import (
     _default_config,
 )
 from ..node_identity import core_version
+from ..peers.sightings import network_of
 from .repositories import NodeRepository, ScanRepository
 
 logger = logging.getLogger(__name__)
@@ -60,6 +62,74 @@ def is_vulnerable_node(node_data: Dict[str, Any]) -> bool:
     """Known-vulnerable Bitcoin Core version; False for any non-Core service."""
     cv = core_version(node_data.get("product") or node_data.get("user_agent"), node_data.get("banner"))
     return is_vulnerable_core_version(cv, _default_config()[0])
+
+
+def _parse_ts(value: Any) -> Optional[datetime]:
+    """ISO timestamp (Shodan's ``timestamp``, a lookup's ``at``) → naive UTC."""
+    if not value or not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
+    return parsed
+
+
+def _provenance_tag(node_data: Dict[str, Any]) -> Optional[str]:
+    """Tag for records from the --ips host-lookup mode (``query`` of
+    ``ip-list:<file>``): the operator-supplied ``source_tag``, or ``ip-list``."""
+    if not str(node_data.get("query", "")).startswith("ip-list:"):
+        return None
+    tag = str(node_data.get("source_tag") or "ip-list")
+    if _SOURCE_TAG_RE.match(tag):
+        return tag
+    # A crafted tag (e.g. `not"tor`) would smuggle substrings into tags_json
+    # that the tor risk filter matches but the classifier does not —
+    # normalize to the neutral fallback instead. Do not log the raw tag: it is
+    # operator/dump-controlled input (log injection).
+    logger.warning("invalid source_tag in dump record; using 'ip-list'")
+    return "ip-list"
+
+
+def _p2p_user_agent_is_fresher(existing: Any, node_data: Dict[str, Any]) -> bool:
+    """A fresh P2P handshake beats a cached Shodan banner: keep the stored
+    user-agent when a peer source saw the node answer after Shodan's banner
+    was captured (openspec peer-observer-altbitnodes-merge, D6)."""
+    if existing is None or existing.last_reachable_at is None or not existing.user_agent:
+        return False
+    banner_at = _parse_ts(node_data.get("timestamp_shodan"))
+    return banner_at is not None and existing.last_reachable_at > banner_at
+
+
+def extract_lookups(data: Any) -> List[Dict[str, Any]]:
+    """The ``lookups`` list of an ``--ips`` dump envelope (``[]`` otherwise)."""
+    if isinstance(data, dict) and isinstance(data.get("lookups"), list):
+        return [x for x in data["lookups"] if isinstance(x, dict) and x.get("ip")]
+    return []
+
+
+def stamp_shodan_checks(session: Session, lookups: List[Dict[str, Any]]) -> int:
+    """Set ``nodes.shodan_checked_at`` for every address the run looked up,
+    hit or miss, without moving ``last_seen``. Addresses with no node row are
+    skipped (a miss for an address nobody has sighted is not worth a row)."""
+    from .models import Node
+
+    stamped = 0
+    for item in lookups:
+        at = _parse_ts(item.get("at"))
+        if at is None:
+            continue
+        result = session.execute(
+            update(Node)
+            .where(Node.ip == str(item["ip"]))
+            .where(or_(Node.shodan_checked_at.is_(None), Node.shodan_checked_at < at))
+            .values(shodan_checked_at=at, last_seen=Node.last_seen)
+            .execution_options(synchronize_session=False)
+        )
+        stamped += result.rowcount or 0
+    return stamped
 
 
 def extract_nodes(data: Any) -> List[Dict[str, Any]]:
@@ -104,6 +174,7 @@ def import_node(
     db_data = {
         "ip": ip,
         "port": port,
+        "network": network_of(str(ip)),
         "country_code": node_data.get("country_code"),
         "country_name": node_data.get("country") or node_data.get("country_name"),
         "city": node_data.get("city"),
@@ -116,6 +187,17 @@ def import_node(
         "user_agent": node_data.get("product") or node_data.get("user_agent"),
         "banner": node_data.get("banner"),
     }
+
+    banner_at = _parse_ts(node_data.get("timestamp_shodan")) if db_data["banner"] else None
+    if (existing is not None and existing.banner_seen_at is not None
+            and banner_at is not None and banner_at < existing.banner_seen_at):
+        banner_at = None  # replaying an older dump never moves the banner time back
+    db_data["banner_seen_at"] = banner_at
+    if _p2p_user_agent_is_fresher(existing, node_data):
+        # The P2P handshake is the newer identity evidence: keep its
+        # user-agent and the Core version it states.
+        db_data["user_agent"] = existing.user_agent
+        db_data["version"] = core_version(existing.user_agent, None) or existing.version
 
     # Classify the evidence the row will hold after this write: on an update,
     # fields omitted from the dump (None) keep their stored values.
@@ -141,16 +223,7 @@ def import_node(
     # distinguishable from query-discovered ones (the Node table has no
     # dedicated source column). Dumps written before `source_tag` existed
     # fall back to the neutral "ip-list". Tags are merged, never clobbered.
-    prov_tag = None
-    if str(node_data.get("query", "")).startswith("ip-list:"):
-        prov_tag = str(node_data.get("source_tag") or "ip-list")
-        if not _SOURCE_TAG_RE.match(prov_tag):
-            # A crafted tag (e.g. `not"tor`) would smuggle substrings into
-            # tags_json that the tor risk filter matches but the classifier
-            # does not — normalize to the neutral fallback instead. Do not log
-            # the raw tag: it is operator/dump-controlled input (log injection).
-            logger.warning("invalid source_tag in dump record; using 'ip-list'")
-            prov_tag = "ip-list"
+    prov_tag = _provenance_tag(node_data)
 
     if existing:
         # Update existing node, preserve first_seen
@@ -167,6 +240,32 @@ def import_node(
             db_data["tags_json"] = json.dumps([prov_tag])
         node_repo.upsert(db_data)
         return "imported", db_data["risk_level"], db_data["is_vulnerable"]
+
+
+def _import_nodes(
+    node_repo: NodeRepository,
+    nodes: List[Dict[str, Any]],
+    timestamp: Optional[datetime],
+    stats: Dict[str, int],
+) -> Tuple[Dict[str, int], int]:
+    """Import each node, counting results into ``stats``; returns the risk
+    counts and the number of vulnerable nodes among imported/updated ones."""
+    risk_counts = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0}
+    vulnerable_count = 0
+    for node_data in nodes:
+        try:
+            result, risk_level, is_vulnerable = import_node(node_repo, node_data, timestamp)
+        except Exception:
+            stats["errors"] += 1
+            continue
+        if result in stats:
+            stats[result] += 1
+        if result not in ("imported", "updated"):
+            continue
+        if risk_level in risk_counts:
+            risk_counts[risk_level] += 1
+        vulnerable_count += bool(is_vulnerable)
+    return risk_counts, vulnerable_count
 
 
 def import_dump(
@@ -189,25 +288,20 @@ def import_dump(
     """
     stats = {"imported": 0, "updated": 0, "skipped": 0, "errors": 0}
     nodes = extract_nodes(data)
+    lookups = extract_lookups(data)
     if not nodes:
+        if lookups:
+            stamp_shodan_checks(session, lookups)
+            ScanRepository(session).record_import(file_name=source_name, timestamp=timestamp)
         return stats
 
-    risk_counts = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0}
-    vulnerable_count = 0
+    risk_counts, vulnerable_count = _import_nodes(
+        NodeRepository(session), nodes, timestamp, stats
+    )
 
-    node_repo = NodeRepository(session)
-    for node_data in nodes:
-        try:
-            result, risk_level, is_vulnerable = import_node(node_repo, node_data, timestamp)
-            if result in stats:
-                stats[result] += 1
-            if result in ("imported", "updated"):
-                if risk_level in risk_counts:
-                    risk_counts[risk_level] += 1
-                if is_vulnerable:
-                    vulnerable_count += 1
-        except Exception:
-            stats["errors"] += 1
+    if lookups:
+        session.flush()
+        stamp_shodan_checks(session, lookups)
 
     # Record the import as a Scan row (provenance marker) in the same
     # transaction as the nodes, so a failed import leaves no completed

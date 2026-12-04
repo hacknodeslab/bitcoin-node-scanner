@@ -3,8 +3,9 @@
  * NodeListParams shape consumed by `useNodes`.
  *
  * The grammar is closed: only `risk`, `country`, `exposed`, `tor`, `example`,
- * `port`, `ip`, `blocklisted`, `blocklist`, `abuse_min`, `reported` are
- * accepted. A bare IP is shorthand for `ip=<addr>`; other bare words warn. Unknown keys produce diagnostics but are not silently
+ * `port`, `ip`, `blocklisted`, `blocklist`, `abuse_min`, `reported`,
+ * `network` (ipv4|ipv6|onion|i2p|cjdns, comma-separated) and `reachable`
+ * (hours, 1-720) are accepted. A bare IP is shorthand for `ip=<addr>`; other bare words warn. Unknown keys produce diagnostics but are not silently
  * dropped — `tokensToFilters` returns a `warnings` array so the UI can
  * surface them inline if it wants.
  */
@@ -25,6 +26,8 @@ export type ExplorerFilters = Pick<
   | "blocklist"
   | "abuse_min"
   | "reported"
+  | "network"
+  | "reachable_within_hours"
   // Not part of the query-bar grammar — merged in by the Explorer from the
   // `risk: min <score>` palette command's lifted state.
   | "risk_min"
@@ -36,6 +39,8 @@ export interface ParseResult {
 }
 
 const VALID_RISK = new Set<RiskLevel>(["CRITICAL", "HIGH", "MEDIUM", "LOW"]);
+const VALID_NETWORKS = ["ipv4", "ipv6", "onion", "i2p", "cjdns"];
+const OVERLAY_ADDR_RE = /^([a-z2-7]{56}\.onion|[a-z2-7]{52,56}\.b32\.i2p)$/i;
 
 function parseBool(value: string): boolean | "invalid" {
   const v = value.toLowerCase();
@@ -104,11 +109,34 @@ export function tokensToFilters(tokens: QueryToken[]): ParseResult {
       }
       case "ip": {
         const ip = t.value.replace(/^\[|\]$/g, "");
+        if (OVERLAY_ADDR_RE.test(ip)) {
+          filters.ip = ip.toLowerCase();
+          break;
+        }
         if (!looksLikeIp(ip)) {
-          warnings.push(`ip=${t.value}: must be an IPv4 or IPv6 address (exact match)`);
+          warnings.push(`ip=${t.value}: must be an IPv4, IPv6, onion or I2P address (exact match)`);
           break;
         }
         filters.ip = ip;
+        break;
+      }
+      case "network": {
+        const nets = t.value.toLowerCase().split(",").map((v) => v.trim()).filter(Boolean);
+        const bad = nets.filter((n) => !VALID_NETWORKS.includes(n));
+        if (nets.length === 0 || bad.length > 0) {
+          warnings.push(`network=${t.value}: must be ${VALID_NETWORKS.join("|")} (comma-separated)`);
+          break;
+        }
+        filters.network = nets.join(",");
+        break;
+      }
+      case "reachable": {
+        const n = Number(t.value.replace(/h$/i, ""));
+        if (!Number.isInteger(n) || n < 1 || n > 720) {
+          warnings.push(`reachable=${t.value}: hours, an integer between 1 and 720`);
+          break;
+        }
+        filters.reachable_within_hours = n;
         break;
       }
       case "abuse_min": {

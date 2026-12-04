@@ -13,7 +13,7 @@ from sqlalchemy import asc, desc, func, or_, select
 from sqlalchemy.orm import Session
 
 from ...db.connection import get_session_factory
-from ...db.models import CVEEntry, IpReputation, Node, NodeVulnerability, _utcnow
+from ...db.models import CVEEntry, IpReputation, Node, NodeSighting, NodeVulnerability, _utcnow
 from ...db.repositories import NodeRepository, ReputationRepository, VulnerabilityRepository
 from ...enrichers.blocklists import BLOCKLISTS
 from ...enrichers.service import stale_days_from_env
@@ -23,6 +23,7 @@ from ...risk.classifier import (
     jurisdictions_from_env,
     weights_from_env,
 )
+from ...peers.sightings import NETWORKS
 from ..auth import is_risk_token, require_api_key
 
 router = APIRouter()
@@ -70,6 +71,8 @@ class NodeOut(BaseModel):
     id: int
     ip: str
     port: int
+    # ipv4 | ipv6 | onion | i2p | cjdns
+    network: Optional[str] = None
     version: Optional[str]
     user_agent: Optional[str]
     protocol_version: Optional[int]
@@ -90,6 +93,9 @@ class NodeOut(BaseModel):
     longitude: Optional[float] = None
     first_seen: Optional[str]
     last_seen: Optional[str]
+    # Newest P2P handshake seen by any peer source (alt-bitnodes, bitnod.es,
+    # peer-observer). Null when only Shodan has seen the node.
+    last_reachable_at: Optional[str] = None
     hostname: Optional[str]
     tags: Optional[List[str]]
     # Shodan enrichment (gated — unset unless X-API-Key ∈ RISK_ACCESS_TOKENS)
@@ -121,11 +127,20 @@ class ReputationOut(BaseModel):
     sources: Dict[str, str] = {}
 
 
+class SightingOut(BaseModel):
+    source: str
+    first_seen: str
+    last_seen: str
+
+
 class NodeDetailOut(NodeOut):
     # Gated with the other exploitability fields (unset without a risk token).
     cves: Optional[List[CVELink]] = None
     # Passive IP reputation; null when the IP was never enriched.
     reputation: Optional[ReputationOut] = None
+    # Per-source P2P sightings (first/last only; no per-event history).
+    # Gated: unset unless X-API-Key ∈ RISK_ACCESS_TOKENS.
+    sightings: Optional[List[SightingOut]] = None
 
 
 class NodeGeoOut(BaseModel):
@@ -174,6 +189,7 @@ def _node_out_kwargs(n: Node, include_shodan: bool = False) -> dict:
         id=n.id,
         ip=n.ip,
         port=n.port,
+        network=getattr(n, "network", None),
         version=n.version,
         user_agent=n.user_agent,
         protocol_version=n.protocol_version,
@@ -194,6 +210,8 @@ def _node_out_kwargs(n: Node, include_shodan: bool = False) -> dict:
         longitude=getattr(n, "longitude", None),
         first_seen=n.first_seen.isoformat() if n.first_seen else None,
         last_seen=n.last_seen.isoformat() if n.last_seen else None,
+        last_reachable_at=(n.last_reachable_at.isoformat()
+                           if getattr(n, "last_reachable_at", None) else None),
         hostname=getattr(n, "hostname", None),
         tags=_parse_json_col(getattr(n, "tags_json", None)),
     )
@@ -307,6 +325,7 @@ def _risk_kwargs_for_nodes(db: Session, nodes: List[Node]) -> Dict[int, Dict[str
             geo_country_code=n.geo_country_code,
             tags_json=n.tags_json,
             hostname=n.hostname,
+            network=n.network,
             abuse_confidence_score=rep.abuse_confidence_score if rep else None,
             blocklists=ReputationRepository.blocklists_of(rep) if rep else None,
             jurisdictions=jurisdictions,
@@ -339,7 +358,12 @@ def list_countries(db: Annotated[Session, Depends(get_db)]):
     return list(db.scalars(stmt).all())
 
 
-@router.get("/nodes", response_model=List[NodeOut], response_model_exclude_unset=True)
+@router.get(
+    "/nodes",
+    response_model=List[NodeOut],
+    response_model_exclude_unset=True,
+    responses={422: {"description": "Unknown `blocklist` id or `network` value, or a parameter out of range"}},
+)
 def list_nodes(
     response: Response,
     db: Annotated[Session, Depends(get_db)],
@@ -351,6 +375,8 @@ def list_nodes(
     is_example: Annotated[Optional[bool], Query(description="Filter by is_example flag. Omit to include both example and real nodes.")] = None,
     port: Annotated[Optional[int], Query(description="Filter by exact port number")] = None,
     ip: Annotated[Optional[str], Query(description="Filter by exact IP address")] = None,
+    network: Annotated[Optional[str], Query(description="Comma-separated networks: ipv4, ipv6, onion, i2p, cjdns")] = None,
+    reachable_within_hours: Annotated[Optional[int], Query(ge=1, le=720, description="Only nodes a peer source saw answer a P2P handshake within this many hours")] = None,
     blocklisted: Annotated[Optional[bool], Query(description="Only nodes whose IP is on at least one public blocklist. Only `true` is supported.")] = None,
     blocklist: Annotated[Optional[str], Query(description="Only nodes whose IP is on this blocklist id (e.g. spamhaus_drop)")] = None,
     abuse_min: Annotated[Optional[int], Query(ge=0, le=100, description="Only nodes whose IP has an AbuseIPDB confidence score >= this value")] = None,
@@ -424,6 +450,17 @@ def list_nodes(
             detail=f"Unknown blocklist '{blocklist}'. Expected one of: {', '.join(BLOCKLISTS)}.",
         )
 
+    networks: List[str] = []
+    if network:
+        networks = [n.strip().lower() for n in network.split(",") if n.strip()]
+        unknown = [n for n in networks if n not in NETWORKS]
+        if unknown or not networks:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Unknown network '{','.join(unknown) or network}'. "
+                       f"Expected any of: {', '.join(NETWORKS)}.",
+            )
+
     conds = []
     if risk_level:
         conds.append(Node.risk_level == risk_level.upper())
@@ -433,13 +470,18 @@ def list_nodes(
         conds.append(Node.has_exposed_rpc == exposed)
     if tor is True:
         # Same predicate as NodeRepository.count_tor — keep them in sync.
-        conds.append(or_(Node.tags_json.like("%tor%"), Node.hostname.like("%.onion")))
+        conds.append(or_(Node.network == "onion", Node.tags_json.like("%tor%"),
+                         Node.hostname.like("%.onion")))
     if is_example is not None:
         conds.append(Node.is_example == is_example)
     if port is not None:
         conds.append(Node.port == port)
     if ip:
         conds.append(Node.ip == ip)
+    if networks:
+        conds.append(Node.network.in_(networks))
+    if reachable_within_hours is not None:
+        conds.append(Node.last_reachable_at >= _utcnow() - timedelta(hours=reachable_within_hours))
     if blocklisted or blocklist:
         # Reputation lives per IP in ip_reputation; blocklists_json is a JSON
         # list ('[]' when clean), so a hit is a non-empty list / a quoted id.
@@ -483,6 +525,7 @@ def list_nodes(
             # func.lower keeps it portable (PostgreSQL LIKE is case-sensitive;
             # assess() lowercases tags before comparing).
             conds.append(or_(
+                Node.network == "onion",
                 func.lower(Node.tags_json).like('%"tor"%'),
                 Node.hostname.like("%.onion"),
             ))
@@ -593,6 +636,7 @@ def get_node_detail(
             geo_country_code=node.geo_country_code,
             tags_json=node.tags_json,
             hostname=node.hostname,
+            network=node.network,
             abuse_confidence_score=rep_row.abuse_confidence_score if rep_row else None,
             blocklists=ReputationRepository.blocklists_of(rep_row) if rep_row else None,
         )
@@ -617,6 +661,17 @@ def get_node_detail(
             # exploitability fields (unset without a risk token).
             reputation=_reputation_out(rep_row),
         )
+    if unlocked:
+        # Per-source coverage of one node is a per-node record (data-policy):
+        # gated. Its reachability summary (last_reachable_at) stays public.
+        kwargs["sightings"] = [
+            SightingOut(source=s.source, first_seen=s.first_seen.isoformat(),
+                        last_seen=s.last_seen.isoformat())
+            for s in db.scalars(
+                select(NodeSighting).where(NodeSighting.node_id == node.id)
+                .order_by(NodeSighting.last_seen.desc())
+            ).all()
+        ]
     return NodeDetailOut(**kwargs, **(risk or {}))
 
 

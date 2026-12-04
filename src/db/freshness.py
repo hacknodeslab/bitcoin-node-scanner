@@ -78,6 +78,69 @@ def collect_freshness(session, now=None):
                     out[name] = mtime.isoformat()
         return out
 
+    data["peers"] = _peer_freshness(session, now)
+
     data["geoip_dbs"] = _dir_mtimes("GEOIP_DB_DIR", "geoip_dbs")
     data["blocklist_cache"] = _dir_mtimes("BLOCKLIST_CACHE_DIR", ".blocklist_cache")
     return data
+
+
+def _fetch_status() -> dict:
+    """Per-source fetch outcomes written by ``python -m src.peers.fetch peers``
+    (last attempt, status, last successful fetch — including empty ones)."""
+    import json
+
+    from ..safe_paths import input_root
+
+    try:
+        return json.loads((input_root() / "peers" / "fetch-status.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _peer_freshness(session, now):
+    """Peer sightings: nodes per network, nodes reachable within the freshness
+    window, and per source the last fetch (status, last success) plus the
+    newest stored handshake and the fresh count
+    (openspec peer-observer-altbitnodes-merge)."""
+    from sqlalchemy.exc import OperationalError, ProgrammingError
+
+    from ..peers.sightings import fresh_hours
+
+    hours = fresh_hours()
+    cutoff = (now - timedelta(hours=hours)).strftime("%Y-%m-%d %H:%M:%S")
+    out = {"window_hours": hours, "by_network": {}, "reachable": None, "sources": {}}
+    for source, status in _fetch_status().items():
+        out["sources"][source] = {
+            "last_fetch": status.get("last_attempt"),
+            "fetch_status": status.get("status"),
+            "last_success": status.get("last_success"),
+            "last_sighting": None,
+            "fresh": 0,
+        }
+    try:
+        by_network = session.execute(text(
+            "SELECT COALESCE(network, 'unknown'), COUNT(*) FROM nodes GROUP BY 1"
+        )).fetchall()
+        reachable = session.execute(text(
+            "SELECT COUNT(*) FROM nodes WHERE last_reachable_at >= :cutoff"
+        ), {"cutoff": cutoff}).scalar() or 0
+        per_source = session.execute(text(
+            "SELECT source, MAX(last_seen), "
+            "SUM(CASE WHEN last_seen >= :cutoff THEN 1 ELSE 0 END) "
+            "FROM node_sightings GROUP BY source ORDER BY source"
+        ), {"cutoff": cutoff}).fetchall()
+    except (OperationalError, ProgrammingError):
+        # Pre-011 schema (no network column / node_sightings table): report
+        # the peer block as unavailable rather than as zeros.
+        session.rollback()
+        out["unavailable"] = "schema before migration 011"
+        return out
+    out["by_network"] = dict(by_network)
+    out["reachable"] = reachable
+    for source, newest, fresh in per_source:
+        entry = out["sources"].setdefault(source, {"last_fetch": None, "fetch_status": None,
+                                                   "last_success": None})
+        entry["last_sighting"] = _to_naive(newest).isoformat() if newest else None
+        entry["fresh"] = fresh or 0
+    return out

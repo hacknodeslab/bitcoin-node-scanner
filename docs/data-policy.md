@@ -7,13 +7,20 @@ redistributed.**
 
 | Source | What we store | Public | Gated (risk token) | Constraint |
 |--------|---------------|--------|--------------------|------------|
-| **Own crawler** (alt-bitnodes, peer-observer) | Node addresses, user-agent, protocol version from P2P handshakes | Counts, version distribution, network split (clearnet/Tor/I2P) | Per-node records | Our own data; per-IP gating is a policy choice (see SECURITY.md), not a license requirement |
+| **Own crawler** (alt-bitnodes, peer-observer connectivity export) | Node addresses, user-agent, protocol version from P2P handshakes | Counts, version distribution, network split (clearnet/Tor/I2P) | Per-node records | Our own data; per-IP gating is a policy choice (see SECURITY.md), not a license requirement |
+| **bitnod.es** daily CSV | Addresses (incl. onion/I2P), user-agent, protocol version, services, height | Counts, version and network splits, credited as "bitnod.es (ayeowch/bitnodes crawler)" | Per-node records | No licence or operator stated: internal use only, the raw CSV is kept private (7 days) and never redistributed; switch off with `BITNODES_CSV_ENABLED=false` |
 | **Shodan** | Host records per node IP: banner, open ports, geo hints, vulns list | Aggregate counts (exposure, versions) | Per-IP banner/ports/vulns fields | Shodan ToS restrict redistribution of per-host data; derived metrics are fine |
 | **NVD** | CVE entries: id, severity, CVSS, description, affected versions | Full catalog | — | US government work, public domain |
 | **bitcoincore.org advisories** | Advisory-derived CVE entries (`source = bitcoincore` / `both`), advisory URLs | Full catalog | — | Public security disclosures; we store summaries and link back, not full text |
 | **MaxMind GeoLite2** | Per-IP country/subdivision/ASN on node records | Aggregate country/ASN distributions | Per-IP geo fields | GeoLite2 EULA (incorporates CC BY-SA 4.0) — attribution required; the `.mmdb` databases themselves are never redistributed |
 | **Blocklists** (Spamhaus DROP, FireHOL level1, abuse.ch Feodo/ThreatFox, Tor exit list) | Per-IP membership flags in `ip_reputation` | Aggregate counts | Per-IP membership | abuse.ch feeds are CC0; Spamhaus/FireHOL permit use but not bulk republishing — we store flags, not the lists |
 | **AbuseIPDB** | Per-IP confidence score, report count, last-reported date | Aggregate counts | Per-IP reputation fields | API terms allow caching for display; per-IP data stays gated |
+
+**Reachability is public.** Whether a node answered a P2P handshake recently
+(`network`, `last_reachable_at`, the `reachable_within_hours` filter) is
+public: it carries no exploitability signal and bitnodes-style crawlers
+publish it per node. Which of our sources saw each node and when (the
+per-node `sightings` list) is a per-node record and stays gated.
 
 ## What "gated" means
 

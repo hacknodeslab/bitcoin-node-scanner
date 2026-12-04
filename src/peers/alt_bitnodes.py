@@ -20,6 +20,7 @@ non-globally-routable address — are skipped and counted.
 from __future__ import annotations
 
 import ipaddress
+import json
 import logging
 import os
 import time
@@ -334,3 +335,107 @@ def build_union(
         "unique_ipv6": unique_v6,
         "output": str(out_path),
     }
+
+
+# ---------------------------------------------------------------------------
+# Sightings adapter (openspec peer-observer-altbitnodes-merge)
+# ---------------------------------------------------------------------------
+#
+# Snapshot values are ``[protocol_version, user_agent, connected_since,
+# services]``. Each key's sighting time is the timestamp of the newest
+# in-window snapshot that holds it. Overlay keys (onion/I2P/CJDNS) are kept
+# here — only the ``--ips`` union above drops them. A separate JSON cache keeps
+# the handshake fields the ``.txt`` cache does not store.
+
+def sightings_cache_dir() -> Path:
+    return input_root() / "peers" / "alt-bitnodes" / "sightings-cache"
+
+
+def _slim_snapshot(nodes: Dict[str, Any]) -> Dict[str, list]:
+    """key → [protocol_version, user_agent, services] (what sightings need)."""
+    out: Dict[str, list] = {}
+    for key, value in nodes.items():
+        if not isinstance(key, str):
+            continue
+        v = value if isinstance(value, list) else []
+        proto = v[0] if len(v) > 0 and isinstance(v[0], int) else None
+        ua = v[1] if len(v) > 1 and isinstance(v[1], str) else None
+        services = str(v[3]) if len(v) > 3 and isinstance(v[3], int) else None
+        out[key] = [proto, ua, services]
+    return out
+
+
+def _read_json_cache(path: Path) -> Optional[Dict[str, list]]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) and data else None
+
+
+def _slim_for(client: AltBitnodesClient, cdir: Path, ts: int, url: str) -> Optional[Dict[str, list]]:
+    """The slimmed snapshot from cache, else downloaded and cached; None if it fails."""
+    path = cdir / f"{ts}.json"
+    slim = _read_json_cache(path)
+    if slim is not None:
+        return slim
+    try:
+        slim = _slim_snapshot(client.fetch_snapshot(url))
+    except (FetchError, requests.RequestException) as exc:
+        logger.warning("alt-bitnodes snapshot %s skipped: %s", ts, exc)
+        return None
+    _atomic_write(path, json.dumps(slim))
+    return slim
+
+
+def _prune_json_cache(cdir: Path, since: float) -> None:
+    for f in cdir.glob("*.json"):
+        try:
+            if int(f.stem) < since:
+                f.unlink(missing_ok=True)
+        except ValueError:
+            continue
+
+
+def collect_sightings(
+    report,
+    client: Optional[AltBitnodesClient] = None,
+    now: Optional[datetime] = None,
+    hours: Optional[int] = None,
+):
+    """Fresh alt-bitnodes sightings. Raises ``FetchError`` if the listing fails
+    or every in-window snapshot fails."""
+    from .sightings import SightingCollector, fresh_cutoff, utcnow
+
+    cutoff = fresh_cutoff(now or utcnow(), hours)
+    since = cutoff.replace(tzinfo=timezone.utc).timestamp()
+    client = client or AltBitnodesClient(
+        base_url=os.getenv("ALT_BITNODES_URL", DEFAULT_URL),
+        delay=float(os.getenv("ALT_BITNODES_DELAY", DEFAULT_DELAY)),
+    )
+    cdir = sightings_cache_dir()
+    safe_input_write(str(cdir / "probe.json"))
+    cdir.mkdir(parents=True, exist_ok=True)
+
+    listed = client.list_snapshots(since)
+    if not listed:
+        # API up but crawler stalled: fail loudly instead of reporting "ok"
+        # with zero sightings (the --ips union treats this as a failure too).
+        raise FetchError(f"no alt-bitnodes snapshot since {cutoff:%Y-%m-%d %H:%M} UTC")
+    collector = SightingCollector(SOURCE_NAME, cutoff, report)
+    failed = 0
+    for ts, url in sorted(listed):
+        slim = _slim_for(client, cdir, ts, url)
+        if slim is None:
+            failed += 1
+            continue
+        seen_at = datetime.fromtimestamp(ts, tz=timezone.utc).replace(tzinfo=None)
+        for key, (proto, ua, services) in slim.items():
+            host, _, port = key.rpartition(":")
+            collector.add(host, port, seen_at, user_agent=ua,
+                          protocol_version=proto, services=services)
+    _prune_json_cache(cdir, since)
+    if listed and failed == len(listed):
+        raise FetchError("every alt-bitnodes snapshot in the window failed")
+    report.detail = f"{len(listed)} snapshots, {failed} failed"
+    return collector.sightings()

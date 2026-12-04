@@ -44,6 +44,18 @@ def format_report(data, now=None):
     lines.append(f"Nodos vistos <7d: {nodes['fresh_7d']}/{nodes['total']} ({pct}%)")
     lines.append(f"CVE catalog:         {_fmt(data['cve_catalog'], now)}")
     lines.append(f"Reputación (IPs):    {_fmt(data['ip_reputation'], now)}")
+    peers = data.get("peers") or {}
+    if peers.get("unavailable"):
+        lines.append(f"Fuentes P2P:         no disponible ({peers['unavailable']})")
+    if peers.get("by_network"):
+        nets = ", ".join(f"{k} {v}" for k, v in sorted(peers["by_network"].items()))
+        lines.append(f"Nodos por red:       {nets}")
+        lines.append(f"Alcanzables <{peers['window_hours']}h:   {peers['reachable']}")
+    for name, src in (peers.get("sources") or {}).items():
+        lines.append(f"Fuente {name}: fetch {_fmt(src.get('last_fetch'), now)} "
+                     f"({src.get('fetch_status') or '?'}), último éxito "
+                     f"{_fmt(src.get('last_success'), now)}, último avistamiento "
+                     f"{_fmt(src.get('last_sighting'), now)} ({src.get('fresh', 0)} frescos)")
     for name, mtime in data["geoip_dbs"].items():
         lines.append(f"GeoIP {name}: {_fmt(mtime, now)}")
     for name, mtime in data["blocklist_cache"].items():

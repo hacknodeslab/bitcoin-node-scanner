@@ -65,7 +65,8 @@ Stores information about scanned Bitcoin nodes.
 | Column | Type | Description |
 |--------|------|-------------|
 | id | Integer | Primary key |
-| ip | String(45) | IP address (IPv4/IPv6) |
+| ip | String(100) | Address: IPv4, IPv6, onion v3 or I2P b32 |
+| network | String(8) | `ipv4`, `ipv6`, `onion`, `i2p` or `cjdns` (backfilled from `ip`) |
 | port | Integer | Port number |
 | country_code | String(2) | ISO country code |
 | country_name | String(100) | Country name |
@@ -82,9 +83,29 @@ Stores information about scanned Bitcoin nodes.
 | has_exposed_rpc | Boolean | RPC port exposed |
 | is_dev_version | Boolean | Running dev version |
 | first_seen | DateTime | First detection timestamp |
-| last_seen | DateTime | Last detection timestamp |
+| last_seen | DateTime | Last Shodan/scan observation (derived-field writes and later sightings never move it); a node created from peer sightings starts with its newest sighting time |
+| last_reachable_at | DateTime | Newest P2P handshake seen by any peer source (`node_sightings`); null if only Shodan saw it |
+| shodan_checked_at | DateTime | Last Shodan host lookup of the address, hit or miss |
+| banner_seen_at | DateTime | When Shodan captured the stored banner (its own timestamp); compared with peer sightings to pick the fresher user-agent |
 
-**Indexes:** ip, ip+port (unique), last_seen, country_code, risk_level, is_vulnerable
+**Indexes:** ip, ip+port (unique), last_seen, country_code, risk_level, is_vulnerable, network, last_reachable_at
+
+#### `node_sightings`
+One row per (node, peer source) — alt-bitnodes, bitnodes (bitnod.es), `peer-observer:<site>` — updated in place: when that source first and last saw the node answer a P2P handshake and what it reported. No per-event history. Written by `db-import-sightings`; see `docs/peer-sources.md`.
+
+| Column | Type | Description |
+|--------|------|-------------|
+| id | Integer | Primary key |
+| node_id | Integer | Foreign key to nodes (cascade delete) |
+| source | String(40) | Peer source name |
+| first_seen | DateTime | First sighting by this source |
+| last_seen | DateTime | Newest sighting by this source (never moves back) |
+| user_agent | String(255) | P2P user-agent at the newest sighting |
+| protocol_version | Integer | P2P protocol version |
+| services | String(50) | Service bits (decimal) |
+| height | Integer | Reported block height |
+
+**Indexes:** node_id+source (unique), source
 
 #### `scans`
 Tracks individual scan sessions.

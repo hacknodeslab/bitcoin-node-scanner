@@ -174,6 +174,56 @@ def cmd_import(args):
     return result.returncode
 
 
+def cmd_import_sightings(args):
+    """Load merged peer sightings (``python -m src.peers.fetch peers``) into the DB."""
+    if not is_database_configured():
+        print("Error: DATABASE_URL not configured")
+        return 1
+    from src.safe_paths import UnsafePathError, safe_input_file
+    try:
+        # One ~250-byte line per (address, port, source): with several sources
+        # this outgrows the 50 MB default for --ips lists.
+        path = safe_input_file(args.file, max_bytes=1024 * 1024 * 1024)
+    except (UnsafePathError, FileNotFoundError) as exc:
+        print(f"Error: {exc}")
+        return 1
+
+    init_db()
+    from src.db.sightings_import import import_sightings
+    from src.peers.sightings import read_jsonl
+
+    try:
+        sightings = list(read_jsonl(path))
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        print(f"Error: cannot read sightings file: {exc}")
+        return 1
+    with get_db_session() as session:
+        if session is None:
+            print("Error: Could not connect to database")
+            return 1
+        result = import_sightings(session, sightings, dry_run=args.dry_run)
+        if args.dry_run:
+            session.rollback()
+
+    def fmt(counts):
+        return ", ".join(f"{k} {v}" for k, v in sorted(counts.items())) or "0"
+
+    print("=" * 50)
+    print("IMPORT SIGHTINGS " + ("(dry run — nothing written)" if args.dry_run else "COMPLETE"))
+    print("=" * 50)
+    print(f"  Sources:             {', '.join(result['sources']) or '-'}")
+    print(f"  Addresses:           {result['addresses']}")
+    print(f"  New nodes:           {fmt(result['created'])}")
+    print(f"  Updated nodes:       {fmt(result['updated'])}")
+    print(f"  User-agent changed:  {result['user_agent_changed']}")
+    if not args.dry_run:
+        print(f"  Sightings new/upd.:  {result['sightings_new']} / {result['sightings_updated']}")
+    print(f"  Risk (touched):      {fmt(result['risk'])}; vulnerable {result['vulnerable']}")
+    if result["rejected"]:
+        print(f"  Rejected rows:       {fmt(result['rejected'])}")
+    return 0
+
+
 def cmd_import_nostr(args):
     """Import a Nostr CDN-recon scanner dump into the database."""
     if not args.file:
@@ -635,6 +685,15 @@ def main():
     )
     import_nostr_parser.add_argument("file", help="Nostr scanner JSON dump to import")
 
+    # db-import-sightings command
+    sightings_parser = subparsers.add_parser(
+        "db-import-sightings",
+        help="Import merged peer sightings (src.peers.fetch peers) — no Shodan needed",
+    )
+    sightings_parser.add_argument("file", help="sightings.jsonl under INPUT_DIR")
+    sightings_parser.add_argument("--dry-run", action="store_true", default=False,
+                                  help="Print new/updated counts per network without writing")
+
     # db-node command
     node_parser = subparsers.add_parser("db-node", help="Get node lifecycle information")
     node_parser.add_argument("ip", help="IP address of the node")
@@ -718,6 +777,8 @@ def main():
         return cmd_export(args)
     elif args.command == "db-import":
         return cmd_import(args)
+    elif args.command == "db-import-sightings":
+        return cmd_import_sightings(args)
     elif args.command == "db-import-nostr":
         return cmd_import_nostr(args)
     elif args.command == "db-node":

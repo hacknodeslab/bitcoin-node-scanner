@@ -5,7 +5,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Any
 
-from sqlalchemy import select, and_, or_, update
+from sqlalchemy import select, and_, func, or_, update
 from sqlalchemy.orm import Session
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -240,14 +240,33 @@ class NodeRepository:
         return self.session.query(Node).filter(Node.has_exposed_rpc == True).count()
 
     def count_stale(self, before: datetime) -> int:
-        """Count nodes whose last_seen is older than `before`."""
-        return self.session.query(Node).filter(Node.last_seen < before).count()
+        """Count nodes not observed since `before` — neither by a scan
+        (`last_seen`) nor by a peer source's handshake (`last_reachable_at`)."""
+        return self.session.query(Node).filter(
+            Node.last_seen < before,
+            or_(Node.last_reachable_at.is_(None), Node.last_reachable_at < before),
+        ).count()
+
+    def count_by_network(self) -> Dict[str, int]:
+        """Nodes per network (ipv4/ipv6/onion/i2p/cjdns; `unknown` for NULL)."""
+        rows = (
+            self.session.query(Node.network, func.count(Node.id))
+            .group_by(Node.network)
+            .all()
+        )
+        return {(net or "unknown"): count for net, count in rows}
+
+    def count_reachable(self, since: datetime) -> int:
+        """Nodes a peer source saw answer a P2P handshake at or after `since`."""
+        return self.session.query(Node).filter(Node.last_reachable_at >= since).count()
 
     def count_tor(self) -> int:
-        """Count nodes with a tor signal — `tor` in the tag set or a `.onion` hostname."""
+        """Count nodes with a tor signal — an onion address, `tor` in the tag set
+        or a `.onion` hostname."""
         return (
             self.session.query(Node)
-            .filter(or_(Node.tags_json.like("%tor%"), Node.hostname.like("%.onion")))
+            .filter(or_(Node.network == "onion", Node.tags_json.like("%tor%"),
+                        Node.hostname.like("%.onion")))
             .count()
         )
 
@@ -262,7 +281,7 @@ class NodeRepository:
             .filter(
                 Node.risk_level == "LOW",
                 Node.has_exposed_rpc == False,
-                Node.last_seen >= stale_before,
+                or_(Node.last_seen >= stale_before, Node.last_reachable_at >= stale_before),
             )
             .count()
         )

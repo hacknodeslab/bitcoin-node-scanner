@@ -320,6 +320,8 @@ export function NodeDetailDrawer({
   const hostRows = node ? buildHostMetadataRows(node) : [];
   const lastSeen = formatTimestamp(node?.last_seen);
   const firstSeen = formatTimestamp(node?.first_seen);
+  const reachable = formatTimestamp(node?.last_reachable_at);
+  const sightings = node?.sightings ?? [];
 
   return (
     <Drawer
@@ -348,6 +350,12 @@ export function NodeDetailDrawer({
               <span data-testid="drawer-first-seen">since {firstSeen}</span>
             </>
           ) : null}
+          {reachable ? (
+            <>
+              <span className="mx-[8px] text-dim">·</span>
+              <span data-testid="drawer-reachable">answered {reachable}</span>
+            </>
+          ) : null}
           {node?.asn ? (
             <>
               <span className="mx-[8px] text-dim">·</span>
@@ -362,7 +370,7 @@ export function NodeDetailDrawer({
 
         {/* Line 2 — IP:port + pill row */}
         <div className="mt-[6px] flex flex-wrap items-center gap-[8px] text-title">
-          <span className="text-text">{node?.ip ?? ip}</span>
+          <span className="text-text break-all">{node?.ip ?? ip}</span>
           <span className="text-dim">:</span>
           <span
             className={node?.has_exposed_rpc ? "text-alert" : "text-text"}
@@ -527,6 +535,31 @@ export function NodeDetailDrawer({
                     </div>
                   )}
                 </Card>
+                {sightings.length > 0 ? (
+                  <Card data-testid="card-sightings">
+                    <CardLabel>p2p sightings</CardLabel>
+                    <div className="flex flex-col">
+                      {sightings.map((s, i) => (
+                        <div
+                          key={s.source}
+                          className={cn(
+                            "flex items-baseline gap-[12px] px-[12px] py-[6px] text-body-sm",
+                            i < sightings.length - 1 ? "border-b border-border-dim" : "",
+                          )}
+                          data-testid={`sighting-${s.source}`}
+                        >
+                          <span className="text-muted text-meta uppercase tracking-[0.3px] w-[120px] shrink-0">
+                            {s.source}
+                          </span>
+                          <span className="text-text-dim">
+                            last {formatTimestamp(s.last_seen) ?? "—"} · first{" "}
+                            {formatTimestamp(s.first_seen) ?? "—"}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </Card>
+                ) : null}
                 {node?.reputation ? <ReputationCard reputation={node.reputation} ip={node.ip} /> : null}
               </TabsContent>
             </div>

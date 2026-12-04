@@ -273,6 +273,42 @@ def _migrate_schema(conn) -> None:
     if "idx_nodes_is_example" not in existing_indexes:
         conn.execute(text("CREATE INDEX IF NOT EXISTS idx_nodes_is_example ON nodes (is_example)"))
 
+    # openspec peer-observer-altbitnodes-merge (mirrors migration 011).
+    # node_sightings itself is created by create_all (new table).
+    if not is_sqlite(get_database_url() or ""):
+        ip_col = next(c for c in inspector.get_columns("nodes") if c["name"] == "ip")
+        length = getattr(ip_col["type"], "length", None)
+        if length is not None and length < 100:
+            conn.execute(text("ALTER TABLE nodes ALTER COLUMN ip TYPE VARCHAR(100)"))
+            logger.info("Widened nodes.ip to VARCHAR(100)")
+    for name, ddl in (
+        ("network", "VARCHAR(8)"),
+        ("last_reachable_at", "TIMESTAMP"),
+        ("shodan_checked_at", "TIMESTAMP"),
+        ("banner_seen_at", "TIMESTAMP"),
+    ):
+        if name not in existing_cols:
+            conn.execute(text(f"ALTER TABLE nodes ADD COLUMN {name} {ddl}"))
+            logger.info("Added %s column to nodes table", name)
+    conn.execute(text(NETWORK_BACKFILL_SQL))
+    conn.execute(text("CREATE INDEX IF NOT EXISTS idx_nodes_network ON nodes (network)"))
+    conn.execute(text(
+        "CREATE INDEX IF NOT EXISTS idx_nodes_last_reachable_at ON nodes (last_reachable_at)"
+    ))
+
+
+# Derive nodes.network from the stored address for rows written before the
+# column existed (same rule as src.peers.sightings.network_of). Idempotent.
+NETWORK_BACKFILL_SQL = (
+    "UPDATE nodes SET network = CASE "
+    "WHEN lower(ip) LIKE '%.onion' THEN 'onion' "
+    "WHEN lower(ip) LIKE '%.i2p' THEN 'i2p' "
+    "WHEN lower(ip) LIKE 'fc__:%' THEN 'cjdns' "
+    "WHEN ip LIKE '%:%' THEN 'ipv6' "
+    "ELSE 'ipv4' END "
+    "WHERE network IS NULL"
+)
+
 
 def close_db() -> None:
     """Close database connection and cleanup."""
