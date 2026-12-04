@@ -90,17 +90,16 @@ class NodeOut(BaseModel):
     longitude: Optional[float] = None
     first_seen: Optional[str]
     last_seen: Optional[str]
-    # Shodan banner (raw text — UA, protocol version, lastblock, etc.)
-    banner: Optional[str] = None
-    # Shodan enrichment
     hostname: Optional[str]
-    os_info: Optional[str]
-    isp: Optional[str]
-    org: Optional[str]
-    open_ports: Optional[List[Any]]
-    vulns: Optional[List[str]]
     tags: Optional[List[str]]
-    cpe: Optional[List[str]]
+    # Shodan enrichment (gated — unset unless X-API-Key ∈ RISK_ACCESS_TOKENS)
+    banner: Optional[str] = None
+    os_info: Optional[str] = None
+    isp: Optional[str] = None
+    org: Optional[str] = None
+    open_ports: Optional[List[Any]] = None
+    vulns: Optional[List[str]] = None
+    cpe: Optional[List[str]] = None
     # Exploitability (gated — unset unless X-API-Key ∈ RISK_ACCESS_TOKENS)
     has_exposed_rpc: Optional[bool] = None
     cve_count: Optional[int] = None
@@ -166,8 +165,12 @@ def _parse_json_col(value: Optional[str]) -> Optional[List]:
         return None
 
 
-def _node_out_kwargs(n: Node) -> dict:
-    return dict(
+def _node_out_kwargs(n: Node, include_shodan: bool = False) -> dict:
+    """Public kwargs always; Shodan per-IP enrichment only with a risk token.
+
+    `tags`/`hostname` stay public: they carry the Tor signal, already exposed
+    as an aggregate (`tor` filter, `tor_count`)."""
+    kwargs = dict(
         id=n.id,
         ip=n.ip,
         port=n.port,
@@ -191,16 +194,20 @@ def _node_out_kwargs(n: Node) -> dict:
         longitude=getattr(n, "longitude", None),
         first_seen=n.first_seen.isoformat() if n.first_seen else None,
         last_seen=n.last_seen.isoformat() if n.last_seen else None,
-        banner=getattr(n, "banner", None),
         hostname=getattr(n, "hostname", None),
-        os_info=getattr(n, "os_info", None),
-        isp=getattr(n, "isp", None),
-        org=getattr(n, "org", None),
-        open_ports=_parse_json_col(getattr(n, "open_ports_json", None)),
-        vulns=_parse_json_col(getattr(n, "vulns_json", None)),
         tags=_parse_json_col(getattr(n, "tags_json", None)),
-        cpe=_parse_json_col(getattr(n, "cpe_json", None)),
     )
+    if include_shodan:
+        kwargs.update(
+            banner=getattr(n, "banner", None),
+            os_info=getattr(n, "os_info", None),
+            isp=getattr(n, "isp", None),
+            org=getattr(n, "org", None),
+            open_ports=_parse_json_col(getattr(n, "open_ports_json", None)),
+            vulns=_parse_json_col(getattr(n, "vulns_json", None)),
+            cpe=_parse_json_col(getattr(n, "cpe_json", None)),
+        )
+    return kwargs
 
 
 def _reputation_out(row: Optional[IpReputation]) -> Optional[ReputationOut]:
@@ -227,8 +234,9 @@ def _make_node_out(
     top_cve: Optional[CVESummary] = None,
     risk: Optional[Dict[str, Any]] = None,
     include_exploitability: bool = False,
+    include_shodan: bool = False,
 ) -> NodeOut:
-    kwargs = _node_out_kwargs(n)
+    kwargs = _node_out_kwargs(n, include_shodan=include_shodan)
     if include_exploitability:
         kwargs.update(
             has_exposed_rpc=n.has_exposed_rpc,
@@ -380,6 +388,23 @@ def list_nodes(
             detail="tor=false is not supported in v0; omit the filter or use tor=true.",
         )
 
+    risk_unlocked = is_risk_token(x_api_key)
+    gated_params = (
+        risk_flag
+        or risk_min is not None
+        or exposed is not None
+        or blocklisted is not None
+        or blocklist is not None
+        or abuse_min is not None
+        or reported is not None
+        or (sort_by or "") == "cve_count"
+    )
+    if gated_params and not risk_unlocked:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Gated filters and sort keys require a risk access token.",
+        )
+
     if blocklisted is False:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -397,19 +422,6 @@ def list_nodes(
             # newer than the declared fastapi floor allows.
             status_code=422,
             detail=f"Unknown blocklist '{blocklist}'. Expected one of: {', '.join(BLOCKLISTS)}.",
-        )
-
-    risk_unlocked = is_risk_token(x_api_key)
-    gated_params = (
-        risk_flag
-        or risk_min is not None
-        or exposed is not None
-        or (sort_by or "") == "cve_count"
-    )
-    if gated_params and not risk_unlocked:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Gated filters and sort keys require a risk access token.",
         )
 
     conds = []
@@ -515,6 +527,7 @@ def list_nodes(
                 top_cve=top,
                 risk=risk_map.get(n.id),
                 include_exploitability=risk_unlocked,
+                include_shodan=risk_unlocked,
             )
         )
     return out
@@ -572,7 +585,7 @@ def get_node_detail(
             first = active_links[0]
             top = CVESummary(cve_id=first.cve_id, severity=first.severity, cvss_score=first.cvss_score)
 
-    rep_row = ReputationRepository(db).get_by_ip(node.ip)
+    rep_row = ReputationRepository(db).get_by_ip(node.ip) if unlocked else None
 
     risk: Optional[Dict[str, Any]] = None
     if unlocked:
@@ -593,19 +606,18 @@ def get_node_detail(
             risk_updated_at=a.updated_at,
         )
 
-    kwargs = _node_out_kwargs(node)
+    kwargs = _node_out_kwargs(node, include_shodan=unlocked)
     if unlocked:
         kwargs.update(
             has_exposed_rpc=node.has_exposed_rpc,
             cve_count=active_count,
             top_cve=top,
             cves=cve_links,
+            # Per-IP reputation is targeting-relevant: gated like the
+            # exploitability fields (unset without a risk token).
+            reputation=_reputation_out(rep_row),
         )
-    return NodeDetailOut(
-        **kwargs,
-        reputation=_reputation_out(rep_row),
-        **(risk or {}),
-    )
+    return NodeDetailOut(**kwargs, **(risk or {}))
 
 
 @router.get(

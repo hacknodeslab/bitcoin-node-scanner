@@ -7,40 +7,46 @@ The primary interface is the FastAPI REST API.
 **Auth model.** Anonymous read endpoints: `GET /api/v1/nodes`,
 `/api/v1/nodes/{id}`, `/api/v1/nodes/countries`, `/api/v1/nodes/{id}/geo`,
 `GET /api/v1/vulnerabilities`, plus `/api/v1/csrf-token` and
-`/api/v1/l402/example`. One endpoint sits outside both groups:
-`GET /api/v1/vulnerabilities/{cve_id}/nodes` requires a **risk token**
-(not `WEB_API_KEY`) because its payload is per-IP CVE linkage. All other
-endpoints (`/stats`, `/trends`, `/credits`, `/scans`, `/enrichment`,
-`/enrich-geo`, `/export`, `/import`, `/nostr/*`) require the `X-API-Key`
-header (`WEB_API_KEY`); mutating verbs also require `X-CSRF-Token`. Note: in
-the dashboard deployment `WEB_API_KEY` is embedded in the public frontend
-bundle, so "key-required" is an operator-convenience boundary, not a
-security boundary — the security boundary for sensitive data is the risk
-token below. Swagger UI (`/docs`) is available when `ENABLE_API_DOCS=1`.
+`/api/v1/l402/example`. Two endpoints sit outside both groups:
+`GET /api/v1/vulnerabilities/{cve_id}/nodes` and `GET /api/v1/export` require
+a **risk token** (not `WEB_API_KEY`) because their payloads are per-IP
+exploitability data. All other endpoints (`/stats`, `/trends`, `/credits`,
+`/scans`, `/enrichment`, `/enrich-geo`, `/import`, `/nostr/*`) require the
+`X-API-Key` header (`WEB_API_KEY`); mutating verbs also require
+`X-CSRF-Token`. Note: in the dashboard deployment `WEB_API_KEY` is embedded
+in the public frontend bundle, so "key-required" is an operator-convenience
+boundary, not a security boundary — the security boundary for sensitive data
+is the risk token below. Swagger UI (`/docs`) is available when
+`ENABLE_API_DOCS=1`.
 
 Endpoint table with filters and auth notes: [docs/bitcoin-scanner.md](bitcoin-scanner.md#api).
 
 **Gated exploitability surface:** per-IP exploitability fields
-(`has_exposed_rpc`, `cve_count`, `top_cve`, the `cves` list on node detail)
-and the affected-nodes endpoint (`GET /api/v1/vulnerabilities/{cve_id}/nodes`)
-require a risk token (`X-API-Key` listed in `RISK_ACCESS_TOKENS`). Without
-one, the fields are omitted from responses and the gated query params
-(`exposed`, `risk_flag`, `risk_min`, `sort_by=cve_count`) return 401.
-Aggregates stay outside the risk-token gate: `affected_node_count` in the
-catalog is anonymous, and `/api/v1/stats` is available to any dashboard
-(`WEB_API_KEY`) request.
+(`has_exposed_rpc`, `cve_count`, `top_cve`, the `cves` list on node detail),
+the Shodan-sourced enrichment fields (`open_ports`, `vulns`, `cpe`, `banner`,
+`os_info`, `isp`, `org`), the `reputation` object on node detail, the
+affected-nodes endpoint (`GET /api/v1/vulnerabilities/{cve_id}/nodes`) and
+the full-DB dump (`GET /api/v1/export`) require a risk token (`X-API-Key`
+listed in `RISK_ACCESS_TOKENS`). Without one, the fields are omitted from
+responses and the gated query params (`exposed`, `risk_flag`, `risk_min`,
+`blocklisted`, `blocklist`, `abuse_min`, `reported`, `sort_by=cve_count`)
+return 401. `tags` and `hostname` stay public — they carry the Tor signal,
+already exposed as an aggregate. Aggregates stay outside the risk-token
+gate: `affected_node_count` in the catalog is anonymous, and `/api/v1/stats`
+is available to any dashboard (`WEB_API_KEY`) request.
 
 Key endpoints:
 
 | Endpoint | Notes |
 |----------|-------|
 | `GET /api/v1/nodes` | Paginated node list; gated fields/params as above |
-| `GET /api/v1/nodes/{id}` | Node detail; `cves` gated, `reputation` public |
+| `GET /api/v1/nodes/{id}` | Node detail; `cves`, Shodan enrichment and `reputation` gated |
 | `GET /api/v1/stats` | Aggregates + `freshness` block (per-source data age) |
 | `GET /api/v1/vulnerabilities` | CVE catalog (NVD + bitcoincore.org advisories) |
 | `GET /api/v1/trends` | Aggregate vulnerability trends |
 | `POST /api/v1/scans`, `GET /api/v1/scans/{job_id}` | Background scan jobs |
-| `GET /api/v1/export`, `POST /api/v1/import` | DB dump out/in |
+| `GET /api/v1/export` | DB dump out — **risk token required** |
+| `POST /api/v1/import` | DB dump in (`WEB_API_KEY` + CSRF) |
 
 ---
 
