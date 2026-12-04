@@ -35,7 +35,7 @@ from sqlalchemy.orm import Session
 from ..analyzer import compute_risk_level, is_dev_core_version, node_has_exposed_rpc
 from ..example_ips import is_example_ip
 from ..node_identity import core_version
-from ..peers.sightings import Sighting, fresh_cutoff, merge, normalise
+from ..peers.sightings import MAX_SOURCE, Sighting, clip_fields, fresh_cutoff, merge, normalise
 from .importer import is_vulnerable_node, merge_tag
 from .models import Node, NodeSighting
 from .repositories.scan_repository import ScanRepository
@@ -127,13 +127,17 @@ def clean_sightings(sightings: Iterable[Sighting], cutoff: datetime,
         if s.seen_at < cutoff:
             rejected["stale"] += 1
             continue
+        if not s.source or len(s.source) > MAX_SOURCE:
+            rejected["bad_source"] += 1
+            continue
         norm, reason = normalise(s.address, s.port)
         if norm is None:
             rejected[reason] += 1
             continue
         address, port, network = norm
-        good.append(Sighting(address, port, network, s.seen_at, s.source, s.user_agent,
-                             s.protocol_version, s.services, s.height))
+        fields = clip_fields({"user_agent": s.user_agent, "services": s.services})
+        good.append(Sighting(address, port, network, s.seen_at, s.source, fields["user_agent"],
+                             s.protocol_version, fields["services"], s.height))
     return merge([good])
 
 

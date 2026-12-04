@@ -724,3 +724,28 @@ class TestSecondReview:
         from src.risk.classifier import assess
         a = assess(geo_country_code=None, tags_json=None, hostname=None, network="onion")
         assert "tor" in [f.name for f in a.flags]
+
+
+class TestThirdReview:
+    def test_older_banner_capture_keeps_stored_banner_and_identity(self, session):
+        from src.db.importer import import_dump
+        from src.db.models import Node
+        session.add(Node(ip="5.6.7.8", port=8333, network="ipv4", banner="new banner",
+                         user_agent="/Satoshi:28.0.0/", version="28.0.0",
+                         banner_seen_at=datetime(2026, 12, 4), first_seen=NOW, last_seen=NOW))
+        session.commit()
+        import_dump([{"ip": "5.6.7.8", "port": 8333, "banner": "old banner",
+                      "product": "/Satoshi:25.0.0/", "version": "25.0.0",
+                      "timestamp_shodan": "2026-12-01T00:00:00"}], session)
+        session.commit()
+        session.expire_all()
+        n = _node(session, "5.6.7.8")
+        assert (n.banner, n.user_agent, n.version) == ("new banner", "/Satoshi:28.0.0/", "28.0.0")
+        assert n.banner_seen_at == datetime(2026, 12, 4)
+
+    def test_hand_edited_file_with_oversized_fields(self, session):
+        long_src = Sighting("8.8.8.8", 8333, "ipv4", NOW, "s" * 41, "/Satoshi:28.0.0/")
+        long_ua = Sighting("9.9.9.9", 8333, "ipv4", NOW, "ok", "/" + "x" * 300 + "/")
+        out = _imp(session, [long_src, long_ua])
+        assert out["rejected"] == {"bad_source": 1}
+        assert len(_node(session, "9.9.9.9").user_agent) == 255
