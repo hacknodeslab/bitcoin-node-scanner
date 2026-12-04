@@ -179,6 +179,69 @@ def cmd_import(args):
     return result.returncode
 
 
+def cmd_snapshot(args):
+    """Daily aggregate snapshot (openspec add-aggregated-time-series, design D5).
+
+    No args: compute/upsert today's row. --date + --from-db: recompute a past
+    day from a SQLite backup (opened read-only). --backfill <dir>: insert the
+    rows for every backup in the dir whose date is still missing (additive
+    only — existing rows are never overwritten).
+    """
+    if not is_database_configured():
+        print("Error: DATABASE_URL not configured")
+        return 1
+    init_db()
+    from src.db.snapshot import compute_snapshot, compute_snapshot_values, upsert_snapshot
+    from src.db.models import DailySnapshot
+
+    with get_db_session() as session:
+        if session is None:
+            print("Error: Could not connect to database")
+            return 1
+
+        if args.backfill:
+            from src.db.snapshot_backfill import backfill_snapshots
+            report = backfill_snapshots(
+                session, args.backfill,
+                compute_fn=compute_snapshot_values, write_fn=upsert_snapshot)
+            print("=" * 50)
+            print("SNAPSHOT BACKFILL COMPLETE")
+            print("=" * 50)
+            print(f"  Inserted:            {report['inserted']}")
+            print(f"  Skipped (existing):  {report['skipped']}")
+            print(f"  Errors:              {report['errors']}")
+            for path, err in report["error_detail"]:
+                print(f"    {path}: {err}")
+            return 0
+
+        if args.date:
+            try:
+                day = datetime.strptime(args.date, "%Y-%m-%d").strftime("%Y-%m-%d")
+            except ValueError:
+                print(f"Error: --date must be YYYY-MM-DD, got {args.date!r}")
+                return 1
+            if not args.from_db:
+                print("Error: --date requires --from-db <backup.sqlite>")
+                return 1
+            if session.get(DailySnapshot, day) is not None:
+                print(f"Skipped: {day} already has a snapshot row (never overwritten)")
+                return 0
+            from src.db.snapshot_backfill import compute_from_backup
+            try:
+                values = compute_from_backup(args.from_db, compute_snapshot_values, day)
+            except (OSError, ValueError) as exc:
+                print(f"Error: cannot read backup: {exc}")
+                return 1
+            upsert_snapshot(session, values)
+            print(f"Inserted snapshot for {values['date']} from backup {args.from_db}")
+            return 0
+
+        values = compute_snapshot(session)
+        print(f"Snapshot upserted for {values['date']} "
+              f"(nodes_total={values['nodes_total']}, reachable_48h={values['reachable_48h']})")
+        return 0
+
+
 def cmd_import_sightings(args):
     """Load merged peer sightings (``python -m src.peers.fetch peers``) into the DB."""
     if not is_database_configured():
@@ -765,6 +828,18 @@ def main():
         help="Print the plan (candidates, quota stop point) without any network call or write",
     )
 
+    # db-snapshot command
+    snapshot_parser = subparsers.add_parser(
+        "db-snapshot",
+        help="Compute/upsert today's daily aggregate snapshot (aggregated time series)",
+    )
+    snapshot_parser.add_argument("--date", default=None,
+                                 help="Recompute this past day (YYYY-MM-DD); requires --from-db")
+    snapshot_parser.add_argument("--from-db", default=None,
+                                 help="SQLite backup to recompute --date from (read-only)")
+    snapshot_parser.add_argument("--backfill", default=None,
+                                 help="Dir of backups; inserts rows only for dates still missing")
+
     args = parser.parse_args()
 
     if args.command == "stats":
@@ -800,6 +875,8 @@ def main():
         return cmd_seed_examples(args)
     elif args.command == "db-enrich-ips":
         return cmd_enrich_ips(args)
+    elif args.command == "db-snapshot":
+        return cmd_snapshot(args)
     else:
         parser.print_help()
         return 1

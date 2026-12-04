@@ -281,6 +281,41 @@ class NodeVulnerability(Base):
         return f"<NodeVulnerability(node_id={self.node_id}, cve_id={self.cve_id})>"
 
 
+class DailySnapshot(Base):
+    """One aggregate row per UTC day (openspec add-aggregated-time-series).
+
+    Snapshot semantics: reflects the DB state at the end of that day's
+    ingestion run. Aggregates only — no addresses or per-node identifiers
+    (docs/data-policy.md). Recomputing the same day upserts the row.
+    """
+    __tablename__ = 'daily_snapshot'
+
+    date: Mapped[str] = mapped_column(String(10), primary_key=True)  # YYYY-MM-DD UTC
+    nodes_total: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    fresh_7d: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    reachable_48h: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    net_ipv4: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    net_ipv6: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    net_onion: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    net_i2p: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    net_cjdns: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    risk_critical: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    risk_high: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    risk_medium: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    risk_low: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    vulnerable_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    rpc_verified_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    dev_version_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    blocklisted_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    churn_new: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # JSON: {version_dist, asn_top10, country_top10, reachable_delta}
+    payload_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+
+    def __repr__(self) -> str:
+        return f"<DailySnapshot(date={self.date}, nodes_total={self.nodes_total})>"
+
+
 class NostrScan(Base):
     """A single Nostr relay CDN-recon scan session.
 

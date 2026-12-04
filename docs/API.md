@@ -42,6 +42,7 @@ Key endpoints:
 | `GET /api/v1/nodes` | Paginated node list; gated fields/params as above |
 | `GET /api/v1/nodes/{id}` | Node detail; `cves`, Shodan enrichment and `reputation` gated |
 | `GET /api/v1/stats` | Aggregates + `freshness` block (per-source data age) |
+| `GET /api/v1/stats/series` | **Public** daily aggregated time series: `?metric=<name>&days=<n>` (default 90, max 365). Points `{date, value}` ascending, days without a snapshot omitted. Unknown metric → 400 with the catalog. Aggregates only — no key needed |
 | `GET /api/v1/vulnerabilities` | CVE catalog (NVD + bitcoincore.org advisories) |
 | `GET /api/v1/trends` | Aggregate vulnerability trends |
 | `POST /api/v1/scans`, `GET /api/v1/scans/{job_id}` | Background scan jobs |

@@ -1,0 +1,136 @@
+"""Daily aggregate snapshot computation (openspec add-aggregated-time-series).
+
+Aggregates only — no addresses or per-node identifiers (docs/data-policy.md).
+Snapshot semantics: the row for day D reflects the DB state at compute time;
+recomputing the same day upserts it (design D2).
+"""
+import json
+import logging
+from collections import Counter
+from datetime import datetime, timedelta, timezone
+from typing import Dict, Optional
+
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from ..node_identity import core_version
+from ..peers.sightings import fresh_hours
+from .repositories import SnapshotRepository
+
+logger = logging.getLogger(__name__)
+
+_FRESH_DAYS = 7
+_TOP_N = 10
+_UNKNOWN_VERSION = "unknown"
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _scalar(session: Session, sql: str, params: Optional[Dict] = None) -> int:
+    return session.execute(text(sql), params or {}).scalar() or 0
+
+
+def compute_snapshot_values(session: Session, now: Optional[datetime] = None) -> Dict:
+    """Compute the aggregate row for the UTC day of `now` (no write).
+
+    Returns the row values (dict keyed like DailySnapshot columns).
+    """
+    now = now or _utcnow()
+    day = now.strftime("%Y-%m-%d")
+    day_start = f"{day} 00:00:00"
+    fresh_cutoff = (now - timedelta(days=_FRESH_DAYS)).strftime("%Y-%m-%d %H:%M:%S")
+    reach_cutoff = (now - timedelta(hours=fresh_hours())).strftime("%Y-%m-%d %H:%M:%S")
+
+    nodes_total = _scalar(session, "SELECT COUNT(*) FROM nodes")
+    fresh_7d = _scalar(session, "SELECT COUNT(*) FROM nodes WHERE last_seen >= :c",
+                       {"c": fresh_cutoff})
+    reachable_48h = _scalar(
+        session, "SELECT COUNT(*) FROM nodes WHERE last_reachable_at >= :c",
+        {"c": reach_cutoff})
+
+    by_network = dict(session.execute(text(
+        "SELECT COALESCE(network, 'unknown'), COUNT(*) FROM nodes GROUP BY 1"
+    )).fetchall())
+    by_risk = dict(session.execute(text(
+        "SELECT COALESCE(risk_level, 'unknown'), COUNT(*) FROM nodes GROUP BY 1"
+    )).fetchall())
+
+    vulnerable_count = _scalar(session, "SELECT COUNT(*) FROM nodes WHERE is_vulnerable")
+    rpc_verified_count = _scalar(session, "SELECT COUNT(*) FROM nodes WHERE has_exposed_rpc")
+    dev_version_count = _scalar(session, "SELECT COUNT(*) FROM nodes WHERE is_dev_version")
+    blocklisted_count = _scalar(session, (
+        "SELECT COUNT(*) FROM nodes n JOIN ip_reputation r ON r.ip = n.ip "
+        "WHERE r.blocklists_json IS NOT NULL AND r.blocklists_json NOT IN ('[]', 'null')"))
+    churn_new = _scalar(session, "SELECT COUNT(*) FROM nodes WHERE first_seen >= :d",
+                        {"d": day_start})
+
+    # Version distribution over reachable nodes, same evidence rules as the
+    # classifier/CVE linker (design D4); explicit 'unknown' bucket so the
+    # buckets always sum to reachable_48h.
+    version_dist: Counter = Counter()
+    rows = session.execute(text(
+        "SELECT user_agent, banner FROM nodes WHERE last_reachable_at >= :c"
+    ), {"c": reach_cutoff}).fetchall()
+    for user_agent, banner in rows:
+        version_dist[core_version(user_agent, banner) or _UNKNOWN_VERSION] += 1
+
+    asn_top10 = dict(Counter(dict(session.execute(text(
+        "SELECT COALESCE(asn_name, 'unknown'), COUNT(*) FROM nodes "
+        "WHERE asn_name IS NOT NULL GROUP BY 1"
+    )).fetchall())).most_common(_TOP_N))
+    country_top10 = dict(Counter(dict(session.execute(text(
+        "SELECT COALESCE(geo_country_code, country_code, 'unknown'), COUNT(*) "
+        "FROM nodes GROUP BY 1"
+    )).fetchall())).most_common(_TOP_N))
+
+    previous = session.execute(text(
+        "SELECT reachable_48h FROM daily_snapshot WHERE date < :day "
+        "ORDER BY date DESC LIMIT 1"
+    ), {"day": day}).scalar()
+    reachable_delta = (reachable_48h - previous) if previous is not None else None
+
+    payload = {
+        "version_dist": dict(version_dist.most_common()),
+        "asn_top10": asn_top10,
+        "country_top10": country_top10,
+        "reachable_delta": reachable_delta,
+        "fresh_hours": fresh_hours(),
+    }
+
+    values = {
+        "date": day,
+        "nodes_total": nodes_total,
+        "fresh_7d": fresh_7d,
+        "reachable_48h": reachable_48h,
+        "net_ipv4": by_network.get("ipv4", 0),
+        "net_ipv6": by_network.get("ipv6", 0),
+        "net_onion": by_network.get("onion", 0),
+        "net_i2p": by_network.get("i2p", 0),
+        "net_cjdns": by_network.get("cjdns", 0),
+        "risk_critical": by_risk.get("CRITICAL", 0),
+        "risk_high": by_risk.get("HIGH", 0),
+        "risk_medium": by_risk.get("MEDIUM", 0),
+        "risk_low": by_risk.get("LOW", 0),
+        "vulnerable_count": vulnerable_count,
+        "rpc_verified_count": rpc_verified_count,
+        "dev_version_count": dev_version_count,
+        "blocklisted_count": blocklisted_count,
+        "churn_new": churn_new,
+        "payload_json": json.dumps(payload, sort_keys=True),
+        "created_at": now,
+    }
+    return values
+
+
+def upsert_snapshot(session: Session, values: Dict) -> None:
+    """Insert or replace the row for values['date'] (idempotent per day)."""
+    SnapshotRepository(session).upsert(values)
+
+
+def compute_snapshot(session: Session, now: Optional[datetime] = None) -> Dict:
+    """Compute and upsert the aggregate row for the UTC day of `now`."""
+    values = compute_snapshot_values(session, now)
+    upsert_snapshot(session, values)
+    return values

@@ -153,6 +153,34 @@ class TestSequencing:
         summary = _summary(capsys)
         assert "db-import" in summary["skipped"]
 
+    def test_daily_snapshot_after_enrich_before_freshness(self, env, monkeypatch, capsys):
+        calls = []
+        monkeypatch.setattr(
+            run_ingestion.subprocess, "run",
+            make_fake(calls, raw_dir=env / "raw"),
+        )
+        assert run_ingestion.run() == 0
+        cmds = [" ".join(c) for c in calls]
+        idx_enrich = next(i for i, c in enumerate(cmds) if "db-enrich-ips" in c)
+        idx_snapshot = next(i for i, c in enumerate(cmds) if "db-snapshot" in c)
+        idx_freshness = next(
+            i for i, c in enumerate(cmds) if "freshness_report.py" in c)
+        assert idx_enrich < idx_snapshot < idx_freshness
+
+    def test_daily_snapshot_failure_isolated(self, env, monkeypatch, capsys):
+        calls = []
+        monkeypatch.setattr(
+            run_ingestion.subprocess, "run",
+            make_fake(calls, raw_dir=env / "raw", fail_markers=("db-snapshot",)),
+        )
+        assert run_ingestion.run() == 1
+        summary = _summary(capsys)
+        assert summary["failed"] == ["daily-snapshot"]
+        # The failure does not mask earlier stages and freshness still runs.
+        cmds = [" ".join(c) for c in calls]
+        assert any("db-enrich-ips" in c for c in cmds)
+        assert any("freshness_report.py" in c for c in cmds)
+
     def test_dry_run_runs_nothing(self, env, monkeypatch):
         calls = []
         monkeypatch.setattr(
