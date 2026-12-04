@@ -22,8 +22,13 @@ import os
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
+from dotenv import load_dotenv, find_dotenv
+
 # Add project root to path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+
+# Load environment variables from .env file (same as scanner.py / web.main)
+load_dotenv(find_dotenv(), override=True)
 
 from src.db.connection import is_database_configured, init_db, get_db_session
 from src.db.analysis import HistoricalAnalyzer
