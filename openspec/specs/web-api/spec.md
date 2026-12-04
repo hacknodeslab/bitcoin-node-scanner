@@ -3,7 +3,6 @@
 ## Purpose
 
 Defines the FastAPI backend at `/api/v1/*`: a key-authenticated (plus CSRF for mutations) JSON API that exposes the scanned-node list, aggregate stats, the CVE catalog, background scan jobs, and the Nostr relay CDN-recon endpoints consumed by the Next.js dashboard.
-
 ## Requirements
 ### Requirement: API server starts and serves requests
 The system SHALL provide a FastAPI HTTP server runnable via `uvicorn src.web.main:app` that listens on a configurable host and port.
@@ -111,7 +110,6 @@ A new endpoint `GET /api/v1/nodes/countries` SHALL return a JSON array of distin
 - **WHEN** `GET /api/v1/nodes?country=ZZ` is called and zero nodes match
 - **THEN** the response SHALL set `X-Total-Count: 0` and the JSON body SHALL be `[]`
 
-
 ### Requirement: Node detail endpoint exposes active CVEs
 
 The system SHALL expose `GET /api/v1/nodes/{id}` returning the full node record. The list of active CVEs linked to that node SHALL be included only when the request presents a token from `RISK_ACCESS_TOKENS`; without such a token the `cves` field SHALL be omitted entirely (unset) and `include_resolved` SHALL have no effect. Each CVE entry in the response SHALL include `cve_id`, `severity`, `cvss_score`, `detected_at`, and `detected_version`. By default only active links (`resolved_at IS NULL`) are returned; passing `?include_resolved=true` SHALL include resolved links with their `resolved_at` timestamp.
@@ -178,7 +176,6 @@ The system SHALL expose `GET /api/v1/vulnerabilities/{cve_id}/nodes` returning t
 #### Scenario: CVE not in catalog
 - **WHEN** `GET /api/v1/vulnerabilities/CVE-9999-99999/nodes` is called with a valid risk token for a CVE not present in `cve_entries`
 - **THEN** the server SHALL return HTTP 404 Not Found
-
 
 ### Requirement: Node payload exposes is_example
 The system SHALL include a boolean field `is_example` in the per-node objects returned by `GET /api/v1/nodes` and `GET /api/v1/nodes/{id}` (or equivalent detail endpoint). The value SHALL reflect the persisted `Node.is_example` column.
@@ -267,15 +264,15 @@ The API SHALL expose `GET /api/v1/nostr/stats` returning aggregates for the late
 - **THEN** the endpoint returns zeroed/empty aggregates rather than an error
 
 ### Requirement: Node detail exposes IP reputation
-`GET /api/v1/nodes/{node_id}` SHALL include a `reputation` field. When an `ip_reputation` row exists for the node's IP, it SHALL be an object with `abuse_confidence_score`, `abuse_total_reports`, `abuse_last_reported_at`, `blocklists`, `reputation_enriched_at`, `stale` (true when `reputation_enriched_at` is older than `REPUTATION_STALE_DAYS`), and `sources` (map of source name → `ok` | `error` | `skipped`). Raw source payloads SHALL NOT be exposed. When no row exists, `reputation` SHALL be `null`. `GET /api/v1/nodes` SHALL NOT change.
+`GET /api/v1/nodes/{node_id}` SHALL include a `reputation` field only when the request presents a token from `RISK_ACCESS_TOKENS`; without such a token the field SHALL be omitted entirely (unset). When present and an `ip_reputation` row exists for the node's IP, it SHALL be an object with `abuse_confidence_score`, `abuse_total_reports`, `abuse_last_reported_at`, `blocklists`, `reputation_enriched_at`, `stale` (true when `reputation_enriched_at` is older than `REPUTATION_STALE_DAYS`), and `sources` (map of source name → `ok` | `error` | `skipped`). Raw source payloads SHALL NOT be exposed. When no row exists, `reputation` SHALL be `null`.
 
-#### Scenario: Enriched node
-- **WHEN** the node's IP has a reputation row with `abuse_confidence_score=82` and `blocklists=["feodo"]`
+#### Scenario: Reputation shown with token
+- **WHEN** the request carries a valid risk token and the node's IP has a reputation row with `abuse_confidence_score=82` and `blocklists=["feodo"]`
 - **THEN** the response SHALL contain `reputation.abuse_confidence_score = 82` and `reputation.blocklists = ["feodo"]`
 
-#### Scenario: Never-enriched node
-- **WHEN** the node's IP has no reputation row
-- **THEN** the response SHALL contain `"reputation": null` and all previously existing fields unchanged
+#### Scenario: Reputation omitted without token
+- **WHEN** the request has no risk token
+- **THEN** the response SHALL NOT contain a `reputation` field
 
 ### Requirement: Trigger enrichment endpoint
 `POST /api/v1/enrichment/run` SHALL require the API key and CSRF token, accept an optional JSON body `{limit?: int, source?: string}` with `limit` between 1 and 1000 (default 100), create a background job with `job_type = "enrichment"`, and return HTTP 202 with the job id and status. Job status SHALL be readable via `GET /api/v1/scans/{job_id}`, whose payload SHALL include `job_type`. On completion, `result_summary` SHALL contain the number of IPs processed, per-source success/error counts, and AbuseIPDB quota remaining.
@@ -321,12 +318,17 @@ The web API SHALL expose `GET /api/v1/credits` (API key required) returning the 
 
 ### Requirement: Export endpoint
 
-The web API SHALL expose `GET /api/v1/export` (API key required) returning the same JSON dump shape as CLI `db-export`, as a downloadable attachment.
+The web API SHALL expose `GET /api/v1/export` returning the same JSON dump shape as CLI `db-export`, as a downloadable attachment. Because the dump contains per-IP exploitability data (`has_exposed_rpc`, `vulns_json`), the endpoint SHALL require a token from `RISK_ACCESS_TOKENS` and SHALL return HTTP 401 without one — `WEB_API_KEY` alone SHALL NOT suffice, since that key is embedded in the public dashboard bundle.
 
 #### Scenario: Export round-trip
 
-- **WHEN** a client downloads `GET /api/v1/export` and posts the body to `POST /api/v1/import`
+- **WHEN** a client with a valid risk token downloads `GET /api/v1/export` and posts the body to `POST /api/v1/import`
 - **THEN** the dump imports without data loss of the exported fields
+
+#### Scenario: Export without risk token
+
+- **WHEN** `GET /api/v1/export` is called with only `WEB_API_KEY` or no key
+- **THEN** the server SHALL return HTTP 401
 
 ### Requirement: Import endpoint
 
@@ -379,3 +381,15 @@ The web API SHALL expose `POST /api/v1/enrich-geo` (API key + CSRF required) tha
 #### Scenario: Bulk computation
 - **WHEN** a gated list request returns N nodes
 - **THEN** risk classification is computed without N additional per-node queries
+
+### Requirement: Shodan enrichment fields are gated behind risk tokens
+The Shodan-sourced per-IP fields `open_ports`, `vulns`, `cpe`, `banner`, `os_info`, `isp`, and `org` SHALL be included in `GET /api/v1/nodes` and `GET /api/v1/nodes/{id}` responses only when the request presents a token from `RISK_ACCESS_TOKENS`; without such a token the fields SHALL be omitted entirely (unset), using the same gate and exclusion mechanism as the exploitability fields. `tags` and `hostname` SHALL remain public because they carry the Tor signal, which is already exposed as a public aggregate (`tor` filter, `tor_count`).
+
+#### Scenario: Token request sees Shodan enrichment
+- **WHEN** `GET /api/v1/nodes` is called with a valid risk token
+- **THEN** every node entry includes `open_ports`, `vulns`, `cpe`, `banner`, `os_info`, `isp`, and `org` exactly as before
+
+#### Scenario: Public request omits Shodan enrichment
+- **WHEN** `GET /api/v1/nodes` is called without a risk token
+- **THEN** no node entry contains `open_ports`, `vulns`, `cpe`, `banner`, `os_info`, `isp`, or `org`, while `tags` and `hostname` are still present
+

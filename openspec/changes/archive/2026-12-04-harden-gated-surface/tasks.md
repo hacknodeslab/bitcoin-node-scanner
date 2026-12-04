@@ -25,5 +25,5 @@
 
 ## 6. Verification
 
-- [ ] 6.1 Full backend suite + frontend lint/build/tests pass
-- [ ] 6.2 After deploy (CT): anonymous `/nodes` lacks the Shodan fields and 401s the reputation filters; risk token returns everything; `/export` 401 without token and 200 with it
+- [x] 6.1 Full backend suite + frontend lint/build/tests pass
+- [x] 6.2 After deploy (CT): anonymous `/nodes` lacks the Shodan fields and 401s the reputation filters; risk token returns everything; `/export` 401 without token and 200 with it
