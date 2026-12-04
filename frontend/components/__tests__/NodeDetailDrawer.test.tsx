@@ -633,4 +633,48 @@ describe("NodeDetailDrawer", () => {
       expect(screen.getByTestId("reputation-row-enriched").textContent).not.toContain("stale");
     });
   });
+
+  describe("public mode (gated fields absent)", () => {
+    // Anonymous responses omit the Shodan/reputation fields entirely.
+    const PUBLIC_NODE: NodeDetailOut = {
+      ...NODE,
+      banner: undefined,
+      open_ports: undefined,
+      vulns: undefined,
+      cpe: undefined,
+      os_info: undefined,
+      isp: undefined,
+      org: undefined,
+      cves: undefined,
+      cve_count: undefined,
+      top_cve: undefined,
+      reputation: undefined,
+    };
+
+    it("ports tab shows the risk-token note instead of the ports grid", () => {
+      render(
+        <NodeDetailDrawer
+          ip={PUBLIC_NODE.ip}
+          onOpenChange={() => {}}
+          detailOverride={HOOK_LOADED(PUBLIC_NODE)}
+        />,
+      );
+      const card = screen.getByTestId("card-ports");
+      expect(card.textContent).toContain("require a risk token");
+      expect(card.textContent).not.toContain("bitcoin");
+    });
+
+    it("hides the banner and reputation cards", () => {
+      render(
+        <NodeDetailDrawer
+          ip={PUBLIC_NODE.ip}
+          onOpenChange={() => {}}
+          detailOverride={HOOK_LOADED(PUBLIC_NODE)}
+          initialTab="host"
+        />,
+      );
+      expect(screen.queryByTestId("card-banner")).toBeNull();
+      expect(screen.queryByTestId("card-reputation")).toBeNull();
+    });
+  });
 });
