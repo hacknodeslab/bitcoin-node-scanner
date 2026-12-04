@@ -29,10 +29,22 @@ export interface CVELink {
   resolved_at: string | null;
 }
 
+/** Address network of a node (peer sightings). */
+export type NodeNetwork = "ipv4" | "ipv6" | "onion" | "i2p" | "cjdns";
+
+/** One peer source's first/last P2P handshake with a node. */
+export interface SightingOut {
+  source: string;
+  first_seen: string;
+  last_seen: string;
+}
+
 export interface NodeOut {
   id: number;
+  /** IPv4, IPv6, or an onion v3 / I2P b32 address. */
   ip: string;
   port: number;
+  network?: NodeNetwork | null;
   version: string | null;
   user_agent: string | null;
   protocol_version: number | null;
@@ -53,6 +65,8 @@ export interface NodeOut {
   longitude: number | null;
   first_seen: string | null;
   last_seen: string | null;
+  /** Newest P2P handshake seen by a peer source; null if only Shodan saw it. */
+  last_reachable_at?: string | null;
   banner: string | null;
   hostname: string | null;
   os_info: string | null;
@@ -98,6 +112,8 @@ export interface NodeDetailOut extends NodeOut {
   cves?: CVELink[];
   /** null when the IP has never been enriched. */
   reputation?: ReputationOut | null;
+  /** Per-source P2P sightings, newest first. */
+  sightings?: SightingOut[];
 }
 
 export interface NodeGeoOut {
@@ -125,6 +141,11 @@ export interface StatsOut {
   tor_count: number;
   ok_count: number;
   stale_threshold_days: number;
+  /** Nodes per network (ipv4/ipv6/onion/i2p/cjdns). */
+  by_network?: Record<string, number>;
+  /** Nodes a peer source saw answer within `reachable_window_hours`. */
+  reachable_count?: number;
+  reachable_window_hours?: number;
   last_scan_at: string | null;
   commit: string | null;
 }
@@ -225,6 +246,10 @@ export interface NodeListParams {
   abuse_min?: number;
   /** Only nodes whose IP has at least one AbuseIPDB report (true only). */
   reported?: boolean;
+  /** Comma-separated networks: ipv4, ipv6, onion, i2p, cjdns. */
+  network?: string;
+  /** Only nodes a peer source saw answer within this many hours (1-720). */
+  reachable_within_hours?: number;
   /**
    * Gated: only nodes whose risk-classification score is >= this (0-100).
    * Returns 401 unless the request carries a risk token.

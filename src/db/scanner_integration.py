@@ -16,6 +16,7 @@ from sqlalchemy import select
 
 from ..analyzer import is_dev_core_version, node_has_exposed_rpc
 from ..example_ips import is_example_ip
+from ..peers.sightings import network_of
 from .connection import get_db_session, is_database_configured, init_db
 from .repositories import NodeRepository, ScanRepository, VulnerabilityRepository
 from .models import CVEEntry, Node, Scan
@@ -134,6 +135,7 @@ class DatabaseScannerMixin:
         return {
             "ip": ip,
             "ip_numeric": self._ip_to_int(ip) if ip else None,
+            "network": network_of(str(ip)) if ip else None,
             "port": node_data.get("port", 8333),
             "is_example": is_example_ip(ip),
             "country_code": node_data.get("country_code"),

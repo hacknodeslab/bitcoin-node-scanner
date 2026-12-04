@@ -78,6 +78,39 @@ def collect_freshness(session, now=None):
                     out[name] = mtime.isoformat()
         return out
 
+    data["peers"] = _peer_freshness(session, now)
+
     data["geoip_dbs"] = _dir_mtimes("GEOIP_DB_DIR", "geoip_dbs")
     data["blocklist_cache"] = _dir_mtimes("BLOCKLIST_CACHE_DIR", ".blocklist_cache")
     return data
+
+
+def _peer_freshness(session, now):
+    """Peer sightings: nodes per network, nodes reachable within the freshness
+    window, and per source the newest sighting and the fresh count
+    (openspec peer-observer-altbitnodes-merge)."""
+    from ..peers.sightings import fresh_hours
+
+    hours = fresh_hours()
+    cutoff = (now - timedelta(hours=hours)).strftime("%Y-%m-%d %H:%M:%S")
+    out = {"window_hours": hours, "by_network": {}, "reachable": 0, "sources": {}}
+    try:
+        for network, count in session.execute(text(
+            "SELECT COALESCE(network, 'unknown'), COUNT(*) FROM nodes GROUP BY 1"
+        )).fetchall():
+            out["by_network"][network] = count
+        out["reachable"] = session.execute(text(
+            "SELECT COUNT(*) FROM nodes WHERE last_reachable_at >= :cutoff"
+        ), {"cutoff": cutoff}).scalar() or 0
+        for source, newest, fresh in session.execute(text(
+            "SELECT source, MAX(last_seen), "
+            "SUM(CASE WHEN last_seen >= :cutoff THEN 1 ELSE 0 END) "
+            "FROM node_sightings GROUP BY source ORDER BY source"
+        ), {"cutoff": cutoff}).fetchall():
+            out["sources"][source] = {
+                "last_sighting": _to_naive(newest).isoformat() if newest else None,
+                "fresh": fresh or 0,
+            }
+    except Exception:  # pre-011 schema: no network column / sightings table
+        session.rollback()
+    return out

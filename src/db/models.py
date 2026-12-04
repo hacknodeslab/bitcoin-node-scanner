@@ -41,7 +41,11 @@ class Node(Base):
     __tablename__ = 'nodes'
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    ip: Mapped[str] = mapped_column(String(45), nullable=False)  # IPv6 max length
+    # IPv4, IPv6, onion v3 (62 chars) or I2P b32 (60 chars): any normalised peer address.
+    ip: Mapped[str] = mapped_column(String(100), nullable=False)
+    # ipv4 | ipv6 | onion | i2p | cjdns (src/peers/sightings.py). IP-only consumers
+    # (Shodan, geo, reputation) only ever take ipv4/ipv6.
+    network: Mapped[Optional[str]] = mapped_column(String(8), nullable=True)
     ip_numeric: Mapped[Optional[int]] = mapped_column(sa.BigInteger(), nullable=True)  # for numeric IP sort
     port: Mapped[int] = mapped_column(Integer, nullable=False, default=8333)
 
@@ -95,12 +99,23 @@ class Node(Base):
     # Timestamps
     first_seen: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
     last_seen: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, onupdate=_utcnow)
+    # Newest P2P handshake any peer source saw (node_sightings). Unlike last_seen,
+    # written only by the sightings import: it means "answered recently".
+    last_reachable_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    # Last Shodan host lookup for this address, hit or miss (drives --ips candidates).
+    shodan_checked_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 
     # Relationships
     scans: Mapped[List["Scan"]] = relationship(
         "Scan",
         secondary=ScanNode,
         back_populates="nodes"
+    )
+    sightings: Mapped[List["NodeSighting"]] = relationship(
+        "NodeSighting",
+        back_populates="node",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
     )
     vulnerabilities: Mapped[List["NodeVulnerability"]] = relationship(
         "NodeVulnerability",
@@ -116,10 +131,38 @@ class Node(Base):
         Index('idx_nodes_risk_level', 'risk_level'),
         Index('idx_nodes_is_vulnerable', 'is_vulnerable'),
         Index('idx_nodes_is_example', 'is_example'),
+        Index('idx_nodes_network', 'network'),
+        Index('idx_nodes_last_reachable_at', 'last_reachable_at'),
     )
 
     def __repr__(self) -> str:
         return f"<Node(ip={self.ip}, port={self.port}, version={self.version})>"
+
+
+class NodeSighting(Base):
+    """One row per (node, peer source): when that source first and last saw the
+    node answer a P2P handshake, and what it said. Updated in place — no
+    per-event history is kept (aggregated series only; see METHODOLOGY)."""
+    __tablename__ = 'node_sightings'
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    node_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey('nodes.id', ondelete='CASCADE'), nullable=False
+    )
+    source: Mapped[str] = mapped_column(String(40), nullable=False)
+    first_seen: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    last_seen: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    user_agent: Mapped[Optional[str]] = mapped_column(String(255))
+    protocol_version: Mapped[Optional[int]] = mapped_column(Integer)
+    services: Mapped[Optional[str]] = mapped_column(String(50))
+    height: Mapped[Optional[int]] = mapped_column(Integer)
+
+    node: Mapped["Node"] = relationship("Node", back_populates="sightings")
+
+    __table_args__ = (
+        Index('uq_node_sightings_node_source', 'node_id', 'source', unique=True),
+        Index('idx_node_sightings_source', 'source'),
+    )
 
 
 class Scan(Base):

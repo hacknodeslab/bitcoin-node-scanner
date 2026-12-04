@@ -62,15 +62,30 @@ function riskScoreToSeverity(score: number): CveSeverity {
   return "low";
 }
 
-function isStale(lastSeen: string | null): boolean {
-  if (!lastSeen) return false;
-  const t = new Date(lastSeen).getTime();
-  if (Number.isNaN(t)) return false;
-  const ageMs = Date.now() - t;
-  return ageMs > STALE_THRESHOLD_DAYS * 24 * 60 * 60 * 1000;
+function isOld(ts: string | null | undefined): boolean {
+  if (!ts) return true;
+  const t = new Date(ts).getTime();
+  if (Number.isNaN(t)) return true;
+  return Date.now() - t > STALE_THRESHOLD_DAYS * 24 * 60 * 60 * 1000;
+}
+
+/** Stale = neither a scan (`last_seen`) nor a peer handshake
+ * (`last_reachable_at`) within the threshold. */
+function isStale(node: NodeOut): boolean {
+  if (!node.last_seen && !node.last_reachable_at) return false;
+  return isOld(node.last_seen) && isOld(node.last_reachable_at);
+}
+
+/** Onion v3 / I2P addresses are 60+ chars: keep the head and the suffix. */
+export function shortAddress(ip: string): string {
+  if (ip.length <= 30) return ip;
+  const dot = ip.indexOf(".");
+  const suffix = dot > 0 ? ip.slice(dot) : "";
+  return `${ip.slice(0, 12)}…${suffix}`;
 }
 
 function isTorNode(node: NodeOut): boolean {
+  if (node.network === "onion") return true;
   if (node.hostname && node.hostname.endsWith(".onion")) return true;
   return Array.isArray(node.tags) && node.tags.some((t) => t.toLowerCase() === "tor");
 }
@@ -79,8 +94,10 @@ function pillsFor(node: NodeOut) {
   const out: React.ReactNode[] = [];
   if (node.is_example) out.push(<Pill key="example" kind="EXAMPLE" />);
   if (node.has_exposed_rpc) out.push(<Pill key="exposed" kind="EXPOSED" />);
-  if (isStale(node.last_seen)) out.push(<Pill key="stale" kind="STALE" />);
+  if (isStale(node)) out.push(<Pill key="stale" kind="STALE" />);
   if (isTorNode(node)) out.push(<Pill key="tor" kind="TOR" />);
+  if (node.network === "i2p") out.push(<Pill key="net" kind="TAG" label="I2P" />);
+  if (node.network === "cjdns") out.push(<Pill key="net" kind="TAG" label="CJDNS" />);
   if (node.is_vulnerable && node.risk_level) {
     out.push(
       <Pill key="cve" kind="CVE" severity={RISK_TO_CVE_SEVERITY[node.risk_level]} />,
@@ -175,7 +192,7 @@ function NodeRow({
     >
       <span className="flex items-center gap-[6px] text-body-sm">
         <Glyph name="chevron" className="text-dim" />
-        {node.ip}
+        <span className="truncate" title={node.ip}>{shortAddress(node.ip)}</span>
       </span>
       <span className={cn("text-body-sm", portClass)}>{node.port}</span>
       <span className="text-body-sm text-text-dim truncate">

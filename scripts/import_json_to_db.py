@@ -25,7 +25,9 @@ from src.db.connection import get_db_session, is_database_configured, init_db
 from src.safe_paths import UnsafePathError, safe_output_dir, safe_output_file
 from src.db.importer import (
     analyze_risk_level,
+    extract_lookups,
     import_node,
+    stamp_shodan_checks,
     is_vulnerable_version,
     merge_tag,
 )
@@ -125,7 +127,14 @@ class JSONImporter:
             self.log(f"Unexpected data format in {file_path}")
             return file_stats
 
+        lookups = extract_lookups(data)
         if not nodes:
+            if lookups:
+                with get_db_session() as session:
+                    if session is not None:
+                        n = stamp_shodan_checks(session, lookups)
+                        self.log(f"No nodes found in file; stamped {n} Shodan lookups")
+                        return file_stats
             self.log("No nodes found in file")
             return file_stats
 
@@ -172,6 +181,12 @@ class JSONImporter:
                 progress.update()
 
             progress.finish()
+
+            if lookups:
+                session.flush()
+                stamped = stamp_shodan_checks(session, lookups)
+                self.log(f"Stamped shodan_checked_at on {stamped} nodes "
+                         f"({len(lookups)} lookups)")
 
             # Record the import as a Scan row (provenance marker) in the
             # same transaction as the nodes, so a failed import leaves no

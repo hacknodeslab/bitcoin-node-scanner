@@ -96,7 +96,7 @@ The Shodan candidate list SHALL be ordered so that addresses with no `shodan_che
 - set `nodes.user_agent` from the newest sighting carrying one when it is newer than the node's Shodan data;
 - recompute `risk_level`, `is_vulnerable`, `has_exposed_rpc` and `is_dev_version` with the shared classification rule, without moving `nodes.last_seen`.
 
-It SHALL record a `Scan` row with query `sightings:<sources>`. `--dry-run` SHALL print new and updated node counts per network and write nothing.
+It SHALL record a `Scan` row whose `queries_executed` is `json-import:sightings:<sources>` (the import provenance prefix). `--dry-run` SHALL print new and updated node counts per network and write nothing.
 
 #### Scenario: Onion node created from bitnod.es
 - **WHEN** the JSONL holds a fresh onion address with user-agent `/Satoshi:0.21.0/` that is not in the DB

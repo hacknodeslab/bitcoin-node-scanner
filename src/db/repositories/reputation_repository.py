@@ -101,6 +101,9 @@ class ReputationRepository:
         per_ip = (
             select(Node.ip.label('ip'), func.min(_RISK_RANK).label('rank'))
             .where(Node.is_example.is_(False))
+            # Overlay networks (onion/i2p/cjdns) are never enriched; NULL is a
+            # legacy row written before nodes.network existed (always an IP).
+            .where(or_(Node.network.in_(("ipv4", "ipv6")), Node.network.is_(None)))
             .group_by(Node.ip)
             .subquery()
         )

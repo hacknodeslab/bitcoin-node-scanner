@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from ...db.analysis import compute_summary_statistics
 from ...db.freshness import collect_freshness
+from ...peers.sightings import fresh_hours
 from ...db.repositories import NodeRepository, ScanRepository
 from .nodes import get_db
 
@@ -112,6 +113,11 @@ class StatsOut(BaseModel):
     tor_count: int
     ok_count: int
     stale_threshold_days: int
+    # Peer sightings (openspec peer-observer-altbitnodes-merge): nodes per
+    # network and nodes a peer source saw answer within PEER_FRESH_HOURS.
+    by_network: Dict[str, int] = {}
+    reachable_count: int = 0
+    reachable_window_hours: int = 48
     last_scan_at: Optional[str]
     commit: Optional[str]
     # CLI db-stats parity: period-scoped metrics over the last `days` days.
@@ -153,6 +159,10 @@ def get_stats(
     stale_count = node_repo.count_stale(stale_before)
     tor_count = node_repo.count_tor()
     ok_count = node_repo.count_ok(stale_before)
+    window_hours = fresh_hours()
+    reachable_count = node_repo.count_reachable(
+        datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=window_hours)
+    )
 
     # Last completed scan timestamp
     last_scan_at = None
@@ -181,6 +191,9 @@ def get_stats(
         tor_count=tor_count,
         ok_count=ok_count,
         stale_threshold_days=threshold_days,
+        by_network=node_repo.count_by_network(),
+        reachable_count=reachable_count,
+        reachable_window_hours=window_hours,
         last_scan_at=last_scan_at,
         commit=_COMMIT,
         period_stats=_compute_period_stats(db, days),

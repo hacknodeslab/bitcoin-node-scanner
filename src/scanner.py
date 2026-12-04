@@ -9,7 +9,7 @@ import json
 import csv
 import math
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from collections import Counter
 import argparse
 import os
@@ -122,6 +122,10 @@ class BitcoinNodeScanner:
         self.api = shodan.Shodan(self.api_key)
         self.results = []
         self.unique_ips = set()
+        # --ips mode only: every address actually looked up (hit or miss), so
+        # db-import can stamp nodes.shodan_checked_at and misses are not looked
+        # up again every day. None for query scans (dump stays a bare list).
+        self.ip_lookups: Optional[List[Dict]] = None
         self.timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
 
         # Run-level Shodan query-credit accounting. `pages_fetched` counts
@@ -458,8 +462,12 @@ class BitcoinNodeScanner:
         """Save raw data"""
         filename = f"{Config.RAW_DATA_DIR}/nodes_{self.timestamp}.json"
 
+        # --ips runs write an envelope so the lookups (misses included) travel
+        # with the matches; db-import accepts both shapes.
+        payload = (self.results if self.ip_lookups is None
+                   else {"nodes": self.results, "lookups": self.ip_lookups})
         with open(filename, 'w') as f:
-            json.dump(self.results, f, indent=2)
+            json.dump(payload, f, indent=2)
 
         self.log(f"Raw data saved: {filename}")
 
@@ -681,6 +689,13 @@ class BitcoinNodeScanner:
 
         accept_default = set(Config.BITCOIN_PORTS)
         found = not_found = no_service = errors = lookups = 0
+        self.ip_lookups = []
+
+        def checked(ip_addr):
+            self.ip_lookups.append({
+                "ip": ip_addr,
+                "at": datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S'),
+            })
         start = time.time()
 
         for idx, (ip, expected_ports) in enumerate(entries):
@@ -699,6 +714,7 @@ class BitcoinNodeScanner:
                 msg = str(e).lower()
                 if 'no information' in msg or 'not found' in msg or 'invalid ip' in msg:
                     not_found += 1
+                    checked(ip)
                 else:
                     errors += 1
                     self.log(f"Lookup error for {ip}: {e}", 'WARNING')
@@ -707,6 +723,7 @@ class BitcoinNodeScanner:
                 continue
 
             lookups += 1
+            checked(ip)
             accept = accept_default | set(expected_ports)
             matched = 0
             for banner in host.get('data', []):

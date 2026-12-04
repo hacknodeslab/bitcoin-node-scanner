@@ -1,13 +1,16 @@
 """Run the full ingestion chain unattended (openspec automate-ingestion-pipeline).
 
-Stages, in order: fetch the alt-bitnodes snapshot union → Shodan --ips scan
-(source tag alt-bitnodes) → db-import → db-reclassify → db-link-cves →
-enrich-geo → db-enrich-ips → freshness report. Each stage logs its outcome;
+Stages, in order: fetch-peers (alt-bitnodes, bitnod.es, peer-observer; only
+sightings within PEER_FRESH_HOURS) → backup → import-sightings (nodes straight
+from P2P handshakes, overlay networks included, no Shodan) → Shodan --ips scan
+of the fresh clearnet candidates (source tag peer-sightings) → db-import →
+db-reclassify → db-link-cves → enrich-geo → db-enrich-ips → freshness report
+(openspec peer-observer-altbitnodes-merge). Each stage logs its outcome;
 dependents are skipped when their input stage failed, independent stages
 always run, and the process exits non-zero if any required stage failed. A
 flock on output/logs/.ingestion.lock makes overlapping timer fires skip
-instead of stack. Before db-import, the SQLite DB is copied to backups/ for
-rollback. db-reclassify recomputes risk_level / has_exposed_rpc with the
+instead of stack. Before import-sightings, the SQLite DB is copied to backups/
+for rollback. db-reclassify recomputes risk_level / has_exposed_rpc with the
 current rules so stored nodes stay coherent when the rules change (no-op
 when nothing changed).
 
@@ -78,6 +81,15 @@ def _new_scan_dump(started: datetime) -> Optional[Path]:
     return None
 
 
+def _has_entries(path: Path) -> bool:
+    """True when an --ips list holds at least one non-comment line."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return any(ln.strip() and not ln.startswith("#") for ln in fh)
+    except OSError:
+        return False
+
+
 def _backup_db(ts: str) -> Optional[Path]:
     """Copy the SQLite DB before import; skip when DATABASE_URL is not sqlite."""
     db_url = os.getenv("DATABASE_URL", "sqlite:///./bitcoin_scanner.db")
@@ -142,35 +154,45 @@ def run(dry_run: bool = False, full: bool = False, now=None) -> int:
             )
             return ok
 
-        # 1. fetch the snapshot union
-        fetch_ok = stage("fetch-alt-bitnodes", _py("-m", "src.peers.fetch", "alt-bitnodes"))
-        ips_file = None
-        if fetch_ok:
-            ips_file = REPO / os.getenv("INPUT_DIR", "data") / "peers" / "alt-bitnodes.txt"
+        # 1. fetch every peer source; keep only fresh sightings
+        fetch_ok = stage("fetch-peers", _py("-m", "src.peers.fetch", "peers"))
+        peers_dir = REPO / os.getenv("INPUT_DIR", "data") / "peers"
+        sightings_file = peers_dir / "sightings.jsonl"
+        ips_file = peers_dir / "shodan-candidates.txt"
 
-        # 2. Shodan host lookups (credit-free; rate-limited by the scanner)
-        scan_cmd = _py("-m", "src.scanner", "--ips", str(ips_file or "?"),
-                       "--source-tag", "alt-bitnodes")
+        # 2. backup, then nodes straight from the P2P handshakes (no Shodan)
+        if fetch_ok and not dry_run:
+            _backup_db(ts)
+        stage("import-sightings",
+              _py("-m", "src.db.cli", "db-import-sightings", str(sightings_file)),
+              None if fetch_ok else "fetch-peers failed")
+
+        # 3. Shodan host lookups of the fresh clearnet candidates (credit-free,
+        # rate-limited by the scanner); skipped when nothing is due.
+        scan_cmd = _py("-m", "src.scanner", "--ips", str(ips_file),
+                       "--source-tag", "peer-sightings")
         if max_ips:
             scan_cmd += ["--max-ips", str(max_ips)]
+        if not fetch_ok:
+            scan_skip = "fetch-peers failed"
+        elif not dry_run and not _has_entries(ips_file):
+            scan_skip = "no Shodan candidates due"
+        else:
+            scan_skip = None
         scan_started = _now()
-        scan_ok = stage("scan-ips", scan_cmd,
-                        None if fetch_ok else "fetch-alt-bitnodes failed")
+        scan_ok = stage("scan-ips", scan_cmd, scan_skip)
 
-        # 3. backup + db-import of the dump written by the scan
+        # 4. db-import of the dump written by the scan
         dump = _new_scan_dump(scan_started) if scan_ok else None
-        import_ok = False
         if scan_ok and dump:
-            if not dry_run:
-                _backup_db(ts)
-            import_ok = stage("db-import", _py("-m", "src.db.cli", "db-import", str(dump)))
+            stage("db-import", _py("-m", "src.db.cli", "db-import", str(dump)))
         elif scan_ok:
             logger.warning("scan ok but no new dump found; skipping db-import")
             results.append(StageResult("db-import", ok=False, skipped=True,
                                        detail="no new dump"))
         else:
             stage("db-import", _py("-m", "src.db.cli", "db-import", "?"),
-                  skip_reason="scan-ips failed")
+                  skip_reason="scan-ips did not run")
 
         # 4-7. independent DB-side stages: always safe to run on existing
         # data. db-reclassify runs before db-link-cves so links are built on

@@ -139,7 +139,11 @@ class TestIpListReviewFixes:
         dumps = [f for f in os.listdir(Config.RAW_DATA_DIR) if f.endswith(".json")]
         assert len(dumps) == 1
         with open(os.path.join(Config.RAW_DATA_DIR, dumps[0])) as f:
-            assert json.load(f) == []
+            dump = json.load(f)
+        # --ips dumps are an envelope: no matches, but both lookups (a miss and
+        # a host without a Bitcoin service) are listed for shodan_checked_at.
+        assert dump["nodes"] == []
+        assert sorted(x["ip"] for x in dump["lookups"]) == ["2.2.2.2", "3.3.3.3"]
 
 
 def test_quick_mode_honors_no_enrich(monkeypatch):

@@ -13,6 +13,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from ..analyzer import (
@@ -24,6 +25,7 @@ from ..analyzer import (
     _default_config,
 )
 from ..node_identity import core_version
+from ..peers.sightings import network_of
 from .repositories import NodeRepository, ScanRepository
 
 logger = logging.getLogger(__name__)
@@ -60,6 +62,46 @@ def is_vulnerable_node(node_data: Dict[str, Any]) -> bool:
     """Known-vulnerable Bitcoin Core version; False for any non-Core service."""
     cv = core_version(node_data.get("product") or node_data.get("user_agent"), node_data.get("banner"))
     return is_vulnerable_core_version(cv, _default_config()[0])
+
+
+def _parse_ts(value: Any) -> Optional[datetime]:
+    """ISO timestamp (Shodan's ``timestamp``, a lookup's ``at``) → naive UTC."""
+    if not value or not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
+    return parsed
+
+
+def extract_lookups(data: Any) -> List[Dict[str, Any]]:
+    """The ``lookups`` list of an ``--ips`` dump envelope (``[]`` otherwise)."""
+    if isinstance(data, dict) and isinstance(data.get("lookups"), list):
+        return [x for x in data["lookups"] if isinstance(x, dict) and x.get("ip")]
+    return []
+
+
+def stamp_shodan_checks(session: Session, lookups: List[Dict[str, Any]]) -> int:
+    """Set ``nodes.shodan_checked_at`` for every address the run looked up,
+    hit or miss, without moving ``last_seen``. Addresses with no node row are
+    skipped (a miss for an address nobody has sighted is not worth a row)."""
+    from .models import Node
+
+    stamped = 0
+    for item in lookups:
+        at = _parse_ts(item.get("at"))
+        if at is None:
+            continue
+        result = session.execute(
+            update(Node).where(Node.ip == str(item["ip"]))
+            .values(shodan_checked_at=at, last_seen=Node.last_seen)
+            .execution_options(synchronize_session=False)
+        )
+        stamped += result.rowcount or 0
+    return stamped
 
 
 def extract_nodes(data: Any) -> List[Dict[str, Any]]:
@@ -104,6 +146,7 @@ def import_node(
     db_data = {
         "ip": ip,
         "port": port,
+        "network": network_of(str(ip)),
         "country_code": node_data.get("country_code"),
         "country_name": node_data.get("country") or node_data.get("country_name"),
         "city": node_data.get("city"),
@@ -116,6 +159,15 @@ def import_node(
         "user_agent": node_data.get("product") or node_data.get("user_agent"),
         "banner": node_data.get("banner"),
     }
+
+    # A fresh P2P handshake beats a cached Shodan banner: keep the stored
+    # user-agent when a peer source saw the node answer after Shodan's banner
+    # was captured (openspec peer-observer-altbitnodes-merge, D6).
+    banner_at = _parse_ts(node_data.get("timestamp_shodan"))
+    if (existing is not None and existing.last_reachable_at is not None
+            and existing.user_agent and banner_at is not None
+            and existing.last_reachable_at > banner_at):
+        db_data["user_agent"] = existing.user_agent
 
     # Classify the evidence the row will hold after this write: on an update,
     # fields omitted from the dump (None) keep their stored values.
@@ -189,7 +241,10 @@ def import_dump(
     """
     stats = {"imported": 0, "updated": 0, "skipped": 0, "errors": 0}
     nodes = extract_nodes(data)
+    lookups = extract_lookups(data)
     if not nodes:
+        if lookups:
+            stamp_shodan_checks(session, lookups)
         return stats
 
     risk_counts = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0}
@@ -208,6 +263,10 @@ def import_dump(
                     vulnerable_count += 1
         except Exception:
             stats["errors"] += 1
+
+    if lookups:
+        session.flush()
+        stamp_shodan_checks(session, lookups)
 
     # Record the import as a Scan row (provenance marker) in the same
     # transaction as the nodes, so a failed import leaves no completed

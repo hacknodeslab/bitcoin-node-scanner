@@ -6,7 +6,7 @@ Three crawlers observe the network with a real P2P handshake:
 
 | Source | Access | Time field | Networks | Handshake fields |
 |---|---|---|---|---|
-| alt-bitnodes (ours) | `GET /api/v1/snapshots/`, about every 40 min | snapshot timestamp | clearnet today | none (address only) |
+| alt-bitnodes (ours) | `GET /api/v1/snapshots/`, about every 40 min | snapshot timestamp | clearnet today | `[protocol, user_agent, connected_since, services]` per key |
 | peer-observer (our instance; export added by `peer-observer-connectivity-export`) | `reachable.csv` in S3, one prefix per site | `last_success` of a non-cached successful handshake | IPv4/IPv6 only (upstream does not try overlay) | `version_useragent`, `version_version`, `version_services`, `version_start_height` |
 | bitnod.es | `https://bitnod.es/csv/bitcoin_nodes_YYYY-MM-DD.csv` daily, no index (`/csv/` is 403) | `export_date` (date only) | IPv4, IPv6, `.onion`, `.i2p` | `user_agent`, `protocol_version`, `services` (decimal), `block_height` |
 
@@ -75,7 +75,7 @@ The import:
 - sets `nodes.last_reachable_at = max(existing, newest sighting)`;
 - sets `nodes.user_agent` from the newest sighting that carries one, when that sighting is newer than the node's Shodan data;
 - recomputes the classification with `compute_risk_level` and writes it through `update_derived_fields`, so `last_seen` keeps its meaning;
-- records a `Scan` row (`query = "sightings:<sources>"`, import-scan-provenance).
+- records a `Scan` row (`queries_executed = "json-import:sightings:<sources>"`, import-scan-provenance).
 
 The Shodan `db-import` that runs later keeps the P2P user-agent if `last_reachable_at` is newer than the Shodan match `timestamp`. A fresh handshake beats a cached banner.
 *Alternative:* always prefer Shodan's `product`. Rejected: Shodan banners can be weeks old, and the P2P user-agent is the only identity signal we accept (`node-classification-evidence`).

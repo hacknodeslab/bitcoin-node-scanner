@@ -14,7 +14,10 @@ MaxMind geo, AbuseIPDB, public blocklists), and what was wired.
 
 ## peer-observer (0xB10C's P2P monitoring; we run a node)
 
-- **Status: inventoried, not wired (dropped for this phase).**
+- **Status (2026-12-04): wired as a node source, not as a risk signal.**
+  connectivity-check on our node01 exports `reachable.csv` to S3 and the
+  daily ingestion reads it as peer sightings (`docs/peer-sources.md`). The
+  notes below are about using it as a *risk* signal, which is still not done.
 - **What it can offer:** network-level addr gossip (addrman content:
   tried/new addresses with timestamps, IPv4/IPv6/onion split), connection
   events, tx-first-seen origin data. For this change its interesting signals
@@ -36,4 +39,4 @@ MaxMind geo, AbuseIPDB, public blocklists), and what was wired.
 | Source | Adds signal? | Action |
 | ------ | ------------ | ------ |
 | Crawler | yes (freshness) | already wired, no change |
-| peer-observer | yes (tor coverage, recency) but marginal for the demo | dropped for now, documented |
+| peer-observer | yes (tor coverage, recency) but marginal for the demo | node source via S3 export; not a risk signal |
