@@ -16,6 +16,12 @@ redistributed.**
 | **Blocklists** (Spamhaus DROP, FireHOL level1, abuse.ch Feodo/ThreatFox, Tor exit list) | Per-IP membership flags in `ip_reputation` | Aggregate counts | Per-IP membership | abuse.ch feeds are CC0; Spamhaus/FireHOL permit use but not bulk republishing — we store flags, not the lists |
 | **AbuseIPDB** | Per-IP confidence score, report count, last-reported date | Aggregate counts | Per-IP reputation fields | API terms allow caching for display; per-IP data stays gated |
 
+**Reachability is public.** Whether a node answered a P2P handshake recently
+(`network`, `last_reachable_at`, the `reachable_within_hours` filter) is
+public: it carries no exploitability signal and bitnodes-style crawlers
+publish it per node. Which of our sources saw each node and when (the
+per-node `sightings` list) is a per-node record and stays gated.
+
 ## What "gated" means
 
 Per-IP exploitability data (CVE links, RPC exposure, reputation) is served

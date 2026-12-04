@@ -101,13 +101,29 @@ def test_tor_filter_includes_onion_addresses(client, seeded):
     assert ONION in _ips(client.get("/api/v1/nodes?tor=true", headers=HEADERS))
 
 
-def test_payload_and_detail_sightings(client, seeded):
+def test_reachability_public_sightings_gated(client, seeded):
     detail = client.get(f"/api/v1/nodes/{seeded['onion']}", headers=HEADERS)
     assert detail.status_code == 200
     body = detail.json()
     assert body["network"] == "onion"
     assert body["last_reachable_at"]
-    assert [s["source"] for s in body["sightings"]] == ["bitnodes"]
+    assert "sightings" not in body
+
+
+def test_sightings_with_risk_token(client, seeded, monkeypatch):
+    monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
+    detail = client.get(f"/api/v1/nodes/{seeded['onion']}", headers={"X-API-Key": "risk-token"})
+    assert detail.status_code == 200
+    assert [s["source"] for s in detail.json()["sightings"]] == ["bitnodes"]
+
+
+def test_risk_flag_tor_matches_onion_address(client, seeded, monkeypatch):
+    monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
+    resp = client.get("/api/v1/nodes?risk_flag=tor", headers={"X-API-Key": "risk-token"})
+    assert resp.status_code == 200, resp.text
+    items = resp.json()["items"] if "items" in resp.json() else resp.json()
+    onion = next(n for n in items if n["ip"] == ONION)
+    assert "tor" in [f["name"] for f in onion["risk_flags"]]
 
 
 def test_overlay_under_same_gate(client, seeded):

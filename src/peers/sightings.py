@@ -15,6 +15,7 @@ import ipaddress
 import json
 import os
 import re
+import tempfile
 from collections import Counter
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -239,15 +240,30 @@ def merge(groups: Iterable[Iterable[Sighting]]) -> List[Sighting]:
     return sorted(best.values(), key=lambda s: (s.network, s.address, s.port, s.source))
 
 
+def atomic_write_text(path: Path, write) -> None:
+    """Write through a unique temp file in the same directory, then rename:
+    concurrent writers never share (or truncate) each other's temp file."""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            write(fh)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
 def write_jsonl(path: Path, sightings: Iterable[Sighting]) -> int:
-    tmp = path.with_name(f".{path.name}.tmp")
-    n = 0
-    with open(tmp, "w", encoding="utf-8") as fh:
+    count = [0]
+
+    def write(fh):
         for s in sightings:
             fh.write(s.to_json() + "\n")
-            n += 1
-    os.replace(tmp, path)
-    return n
+            count[0] += 1
+
+    atomic_write_text(path, write)
+    return count[0]
 
 
 def read_jsonl(path: Path) -> Iterator[Sighting]:

@@ -98,7 +98,8 @@ IPv6, 12,140 onion, 4,244 I2P). Consequences:
 - Addresses churn: `last_reachable_at` (newest handshake from any peer
   source) separates nodes answering now from nodes only seen in the past;
   `GET /api/v1/nodes?reachable_within_hours=48` and the `reachable_count` in
-  `/stats` use it. `last_seen` is the last Shodan/scan observation. Treat
+  `/stats` use it. `last_seen` is the last Shodan/scan observation (a node
+  first created from sightings starts with its newest sighting time). Treat
   figures as dated snapshots.
 
 ## 4. Evidence-based classification

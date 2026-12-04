@@ -13,7 +13,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import update
+from sqlalchemy import or_, update
 from sqlalchemy.orm import Session
 
 from ..analyzer import (
@@ -122,7 +122,9 @@ def stamp_shodan_checks(session: Session, lookups: List[Dict[str, Any]]) -> int:
         if at is None:
             continue
         result = session.execute(
-            update(Node).where(Node.ip == str(item["ip"]))
+            update(Node)
+            .where(Node.ip == str(item["ip"]))
+            .where(or_(Node.shodan_checked_at.is_(None), Node.shodan_checked_at < at))
             .values(shodan_checked_at=at, last_seen=Node.last_seen)
             .execution_options(synchronize_session=False)
         )
@@ -186,13 +188,16 @@ def import_node(
         "banner": node_data.get("banner"),
     }
 
-    db_data["banner_seen_at"] = (
-        _parse_ts(node_data.get("timestamp_shodan")) if db_data["banner"] else None
-    )
+    banner_at = _parse_ts(node_data.get("timestamp_shodan")) if db_data["banner"] else None
+    if (existing is not None and existing.banner_seen_at is not None
+            and banner_at is not None and banner_at < existing.banner_seen_at):
+        banner_at = None  # replaying an older dump never moves the banner time back
+    db_data["banner_seen_at"] = banner_at
     if _p2p_user_agent_is_fresher(existing, node_data):
-        # Keep the P2P identity whole: user-agent and the version stored with it.
+        # The P2P handshake is the newer identity evidence: keep its
+        # user-agent and the Core version it states.
         db_data["user_agent"] = existing.user_agent
-        db_data["version"] = existing.version
+        db_data["version"] = core_version(existing.user_agent, None) or existing.version
 
     # Classify the evidence the row will hold after this write: on an update,
     # fields omitted from the dump (None) keep their stored values.
@@ -287,6 +292,7 @@ def import_dump(
     if not nodes:
         if lookups:
             stamp_shodan_checks(session, lookups)
+            ScanRepository(session).record_import(file_name=source_name, timestamp=timestamp)
         return stats
 
     risk_counts, vulnerable_count = _import_nodes(

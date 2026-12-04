@@ -40,28 +40,46 @@ class SchemaMismatch(RuntimeError):
     pass
 
 
+LOCAL_SITE = "local"
+
+
+def _site_from_prefix(prefix: str) -> Tuple[str, str]:
+    """``s3://bucket/<site>/`` → ``(site, normalised prefix)``; ValueError if bad."""
+    parsed = urlparse(prefix)
+    if parsed.scheme != "s3" or not parsed.netloc:
+        raise ValueError(f"PEER_OBSERVER_S3_PREFIXES entry is not s3://bucket/site/: {prefix}")
+    site = parsed.path.strip("/").split("/")[-1] or parsed.netloc
+    if len(site) > MAX_SITE:
+        raise ValueError(f"peer-observer site name longer than {MAX_SITE} chars: {site[:60]}")
+    if site == LOCAL_SITE:
+        raise ValueError(f"peer-observer site name '{LOCAL_SITE}' is reserved for "
+                         "PEER_OBSERVER_CONNECTIVITY_FILE")
+    return site, prefix if prefix.endswith("/") else prefix + "/"
+
+
 def configured_sites() -> List[Tuple[str, str]]:
-    """``[(site, location)]`` from the env; location is ``s3://...`` or a path."""
-    sites = []
+    """``[(site, location)]`` from the env; location is ``s3://...`` or a path.
+
+    Site names become source names (``peer-observer:<site>``), so they must be
+    unique: two prefixes ending in the same segment would silently overwrite
+    each other's sightings."""
+    sites: List[Tuple[str, str]] = []
     for prefix in (os.getenv("PEER_OBSERVER_S3_PREFIXES") or "").split(","):
-        prefix = prefix.strip()
-        if not prefix:
+        if not prefix.strip():
             continue
-        parsed = urlparse(prefix)
-        if parsed.scheme != "s3" or not parsed.netloc:
-            raise ValueError(f"PEER_OBSERVER_S3_PREFIXES entry is not s3://bucket/site/: {prefix}")
-        site = parsed.path.strip("/").split("/")[-1] or parsed.netloc
-        if len(site) > MAX_SITE:
-            raise ValueError(f"peer-observer site name longer than {MAX_SITE} chars: {site[:60]}")
-        if any(existing == site for existing, _ in sites):
-            # Two prefixes ending in the same segment would share one source
-            # name and silently overwrite each other's sightings.
+        site, location = _site_from_prefix(prefix.strip())
+        if site in {name for name, _ in sites}:
             raise ValueError(f"duplicate peer-observer site name '{site}' in PEER_OBSERVER_S3_PREFIXES")
-        sites.append((site, prefix if prefix.endswith("/") else prefix + "/"))
+        sites.append((site, location))
     local = (os.getenv("PEER_OBSERVER_CONNECTIVITY_FILE") or "").strip()
     if local:
-        sites.append(("local", local))
+        sites.append((LOCAL_SITE, local))
     return sites
+
+
+def _s3_client():
+    import boto3  # lazy: only needed when S3 sites are configured
+    return boto3.client("s3")
 
 
 def _read_s3(location: str, s3: Any) -> Tuple[Optional[str], str]:
@@ -86,6 +104,17 @@ def _int(value) -> Optional[int]:
     try:
         return int(value)
     except (TypeError, ValueError):
+        return None
+
+
+def _utc_from_epoch(value) -> Optional[datetime]:
+    """UNIX seconds → naive UTC; None when missing or out of the platform range."""
+    ts = _int(value)
+    if ts is None:
+        return None
+    try:
+        return datetime.fromtimestamp(ts, tz=timezone.utc).replace(tzinfo=None)
+    except (OverflowError, OSError, ValueError):
         return None
 
 
@@ -120,11 +149,10 @@ def parse_site(meta_text: Optional[str], csv_text: str, now: datetime,
         raise SchemaMismatch(f"reachable.csv lacks {', '.join(missing)}")
     collector = SightingCollector(report.source, cutoff, report)
     for row in reader:
-        ts = _int(row.get("last_success"))
-        if ts is None:
+        seen_at = _utc_from_epoch(row.get("last_success"))
+        if seen_at is None:
             report.rejected["bad_time"] += 1
             continue
-        seen_at = datetime.fromtimestamp(ts, tz=timezone.utc).replace(tzinfo=None)
         collector.add(
             row.get("address") or "", row.get("port"), seen_at,
             user_agent=(row.get("user_agent") or "").strip() or None,
@@ -141,13 +169,13 @@ def collect_sightings(now: Optional[datetime] = None, hours: Optional[int] = Non
     now = now or utcnow()
     results = []
     sites = configured_sites()
-    if any(loc.startswith("s3://") for _, loc in sites) and s3 is None:
-        import boto3  # lazy: only needed when S3 sites are configured
-        s3 = boto3.client("s3")
     for site, location in sites:
         report = SourceReport(f"{SOURCE_PREFIX}:{site}")
         try:
             if location.startswith("s3://"):
+                # Created inside the per-site guard: a boto3 problem fails the
+                # S3 sites only, never the local file.
+                s3 = s3 or _s3_client()
                 meta, text = _read_s3(location, s3)
             else:
                 meta, text = _read_local(location)

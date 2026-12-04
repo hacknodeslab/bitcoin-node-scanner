@@ -133,9 +133,14 @@ class JSONImporter:
                 with get_db_session() as session:
                     if session is not None:
                         n = stamp_shodan_checks(session, lookups)
+                        # The file changed the DB: record it like any import.
+                        ScanRepository(session).record_import(
+                            file_name=os.path.basename(file_path),
+                            timestamp=self._extract_timestamp(os.path.basename(file_path)),
+                        )
                         self.log(f"No nodes found in file; stamped {n} Shodan lookups")
-                        self.stats["files_processed"] += 1
-                        return file_stats
+                    self.stats["files_processed"] += 1
+                    return file_stats
             self.log("No nodes found in file")
             return file_stats
 

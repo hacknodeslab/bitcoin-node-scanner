@@ -70,7 +70,8 @@ The meta is read first. A `format` other than 1 fails that site with `schema-mis
 A new command `python -m src.db.cli db-import-sightings <merged.jsonl>` and an `import-sightings` stage. The fetch step writes the merged sightings as JSONL under `INPUT_DIR`, with one line per `(address, port, source)` and only the newest sighting per key.
 
 The import:
-- upserts the node by `(address, port)`, creating it with `network`, `first_seen=now` and the `peer-sightings` tag when it is new;
+- re-validates the file (addresses normalised and network recomputed, rows outside the window dropped, repeats collapsed to the newest per address, port and source);
+- upserts the node by `(address, port)`, creating it with `network`, `first_seen`/`last_seen` from its sightings, the Core `version` from its user-agent and the `peer-sightings` tag when it is new;
 - upserts `node_sightings`, raising `last_seen` only (never lowering it) and setting `first_seen` only on insert;
 - sets `nodes.last_reachable_at = max(existing, newest sighting)`;
 - sets `nodes.user_agent` from the newest sighting that carries one, when that sighting is newer than the node's Shodan data;
@@ -108,12 +109,14 @@ Shodan lookups, `enrich-geo`, `db-enrich-ips` candidate selection and the `ip_nu
 ## Migration Plan
 
 1. Deploy code with migration 011 (deploy.sh runs alembic). The columns are nullable. The `network` backfill is a single UPDATE derived from `ip`.
-2. On the CT: `python -m src.peers.fetch peers --dry-run` prints per-source fresh counts. Then `db-import-sightings --dry-run` prints new and updated nodes per network.
+2. On the CT: `python -m src.peers.fetch peers --dry-run` prints per-source fresh counts. Then a real `python -m src.peers.fetch peers` writes `sightings.jsonl` (it imports nothing), and `db-import-sightings --dry-run` prints new and updated nodes per network.
 3. Backup, then the real import, then `db-reclassify` and `db-link-cves`. Check `/stats` `by_network`.
 4. Switch the chain (`run_ingestion.py`) to fetch-peers → import-sightings. Enable the timer as already planned.
 
 Rollback: restore the pre-import backup and revert. Migration 011 downgrade drops the new table and columns and cannot shrink `ip` while overlay rows exist, so a restore is the rollback.
 
 ## Open Questions
+
+- Resolved 2026-12-04: `network`, `last_reachable_at` and `reachable_within_hours` are public (reachability is not exploitability); the per-node `sightings` list is gated with the other per-node records. `docs/data-policy.md` says so.
 
 - bitnod.es publication time, to schedule the timer after it rather than relying on the yesterday fallback.

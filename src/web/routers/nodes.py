@@ -139,7 +139,8 @@ class NodeDetailOut(NodeOut):
     # Passive IP reputation; null when the IP was never enriched.
     reputation: Optional[ReputationOut] = None
     # Per-source P2P sightings (first/last only; no per-event history).
-    sightings: List[SightingOut] = []
+    # Gated: unset unless X-API-Key ∈ RISK_ACCESS_TOKENS.
+    sightings: Optional[List[SightingOut]] = None
 
 
 class NodeGeoOut(BaseModel):
@@ -324,6 +325,7 @@ def _risk_kwargs_for_nodes(db: Session, nodes: List[Node]) -> Dict[int, Dict[str
             geo_country_code=n.geo_country_code,
             tags_json=n.tags_json,
             hostname=n.hostname,
+            network=n.network,
             abuse_confidence_score=rep.abuse_confidence_score if rep else None,
             blocklists=ReputationRepository.blocklists_of(rep) if rep else None,
             jurisdictions=jurisdictions,
@@ -523,6 +525,7 @@ def list_nodes(
             # func.lower keeps it portable (PostgreSQL LIKE is case-sensitive;
             # assess() lowercases tags before comparing).
             conds.append(or_(
+                Node.network == "onion",
                 func.lower(Node.tags_json).like('%"tor"%'),
                 Node.hostname.like("%.onion"),
             ))
@@ -633,6 +636,7 @@ def get_node_detail(
             geo_country_code=node.geo_country_code,
             tags_json=node.tags_json,
             hostname=node.hostname,
+            network=node.network,
             abuse_confidence_score=rep_row.abuse_confidence_score if rep_row else None,
             blocklists=ReputationRepository.blocklists_of(rep_row) if rep_row else None,
         )
@@ -657,16 +661,17 @@ def get_node_detail(
             # exploitability fields (unset without a risk token).
             reputation=_reputation_out(rep_row),
         )
-    # Per-source P2P sightings (first/last only): reachability, not
-    # exploitability, so public like user_agent and version.
-    kwargs["sightings"] = [
-        SightingOut(source=s.source, first_seen=s.first_seen.isoformat(),
-                    last_seen=s.last_seen.isoformat())
-        for s in db.scalars(
-            select(NodeSighting).where(NodeSighting.node_id == node.id)
-            .order_by(NodeSighting.last_seen.desc())
-        ).all()
-    ]
+    if unlocked:
+        # Per-source coverage of one node is a per-node record (data-policy):
+        # gated. Its reachability summary (last_reachable_at) stays public.
+        kwargs["sightings"] = [
+            SightingOut(source=s.source, first_seen=s.first_seen.isoformat(),
+                        last_seen=s.last_seen.isoformat())
+            for s in db.scalars(
+                select(NodeSighting).where(NodeSighting.node_id == node.id)
+                .order_by(NodeSighting.last_seen.desc())
+            ).all()
+        ]
     return NodeDetailOut(**kwargs, **(risk or {}))
 
 

@@ -93,7 +93,11 @@ def weights_from_env() -> Dict[str, int]:
     return weights
 
 
-def _is_tor(tags: Optional[List[str]], hostname: Optional[str]) -> bool:
+def _is_tor(tags: Optional[List[str]], hostname: Optional[str],
+            network: Optional[str] = None) -> bool:
+    # An onion address is Tor by definition (peer sightings).
+    if network == "onion":
+        return True
     # Lowercase the hostname: the API filter matches case-insensitively
     # (SQLite LIKE), so the classifier must agree on e.g. "X.ONION".
     if hostname and hostname.lower().endswith(".onion"):
@@ -116,6 +120,7 @@ def assess(
     geo_country_code: Optional[str],
     tags_json: Optional[str],
     hostname: Optional[str],
+    network: Optional[str] = None,
     abuse_confidence_score: Optional[int] = None,
     blocklists: Optional[List[str]] = None,
     jurisdictions: Optional[List[str]] = None,
@@ -165,7 +170,7 @@ def assess(
         score += round(weights["abuse_reported"] * abuse_confidence_score / 100)
 
     tags = _parse_tags(tags_json)
-    if _is_tor(tags, hostname):
+    if _is_tor(tags, hostname, network):
         flags.append(RiskFlag(
             name="tor",
             confidence=CONFIDENCE_HIGH,

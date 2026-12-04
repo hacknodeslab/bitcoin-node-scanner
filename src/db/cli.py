@@ -219,6 +219,8 @@ def cmd_import_sightings(args):
     if not args.dry_run:
         print(f"  Sightings new/upd.:  {result['sightings_new']} / {result['sightings_updated']}")
     print(f"  Risk (touched):      {fmt(result['risk'])}; vulnerable {result['vulnerable']}")
+    if result["rejected"]:
+        print(f"  Rejected rows:       {fmt(result['rejected'])}")
     return 0
 
 

@@ -13,3 +13,15 @@ describe("shortAddress", () => {
     expect(shortAddress("8.8.8.8")).toBe("8.8.8.8");
   });
 });
+
+import { parseUtc } from "../explorer/NodeTable";
+
+describe("parseUtc", () => {
+  it("reads naive API timestamps as UTC", () => {
+    expect(parseUtc("2026-12-04T10:00:00")).toBe(Date.UTC(2026, 11, 4, 10, 0, 0));
+  });
+  it("respects an explicit offset", () => {
+    expect(parseUtc("2026-12-04T12:00:00+02:00")).toBe(Date.UTC(2026, 11, 4, 10, 0, 0));
+    expect(parseUtc("2026-12-04T10:00:00Z")).toBe(Date.UTC(2026, 11, 4, 10, 0, 0));
+  });
+});

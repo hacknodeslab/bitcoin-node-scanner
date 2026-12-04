@@ -62,9 +62,16 @@ function riskScoreToSeverity(score: number): CveSeverity {
   return "low";
 }
 
+/** The API sends naive UTC (`2026-12-04T10:00:00`); without an offset
+ * `new Date()` would read it as local time. */
+export function parseUtc(ts: string): number {
+  const hasOffset = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(ts);
+  return new Date(hasOffset ? ts : `${ts}Z`).getTime();
+}
+
 function isOld(ts: string | null | undefined): boolean {
   if (!ts) return true;
-  const t = new Date(ts).getTime();
+  const t = parseUtc(ts);
   if (Number.isNaN(t)) return true;
   return Date.now() - t > STALE_THRESHOLD_DAYS * 24 * 60 * 60 * 1000;
 }

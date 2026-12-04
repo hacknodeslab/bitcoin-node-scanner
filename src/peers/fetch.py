@@ -123,6 +123,8 @@ def _peers(args) -> int:
     nets = ", ".join(f"{k} {v}" for k, v in sorted(summary["by_network"].items())) or "-"
     print(f"  Unique addresses:      {summary['addresses']}  [{nets}]")
     print(f"  Shodan candidates:     {summary['shodan_candidates']}")
+    if "warning" in summary:
+        print(f"WARNING: {summary['warning']}")
     if "error" in summary:
         print(f"ERROR: {summary['error']}")
     elif not summary["dry_run"]:

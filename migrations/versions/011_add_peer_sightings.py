@@ -27,7 +27,7 @@ NETWORK_BACKFILL = (
     "UPDATE nodes SET network = CASE "
     "WHEN lower(ip) LIKE '%.onion' THEN 'onion' "
     "WHEN lower(ip) LIKE '%.i2p' THEN 'i2p' "
-    "WHEN ip LIKE '%:%' AND lower(ip) LIKE 'fc%' THEN 'cjdns' "
+    "WHEN lower(ip) LIKE 'fc__:%' THEN 'cjdns' "
     "WHEN ip LIKE '%:%' THEN 'ipv6' "
     "ELSE 'ipv4' END "
     "WHERE network IS NULL"

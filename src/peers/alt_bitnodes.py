@@ -418,6 +418,10 @@ def collect_sightings(
     cdir.mkdir(parents=True, exist_ok=True)
 
     listed = client.list_snapshots(since)
+    if not listed:
+        # API up but crawler stalled: fail loudly instead of reporting "ok"
+        # with zero sightings (the --ips union treats this as a failure too).
+        raise FetchError(f"no alt-bitnodes snapshot since {cutoff:%Y-%m-%d %H:%M} UTC")
     collector = SightingCollector(SOURCE_NAME, cutoff, report)
     failed = 0
     for ts, url in sorted(listed):

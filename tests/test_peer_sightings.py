@@ -324,8 +324,8 @@ class TestCombined:
 
     def test_candidate_order_and_recheck(self):
         s = [Sighting(ip, 8333, "ipv4", NOW, "x") for ip in ("8.8.8.8", "9.9.9.9", "1.1.1.1")]
-        checks = {("9.9.9.9", 8333): NOW - timedelta(days=30),
-                  ("1.1.1.1", 8333): NOW - timedelta(days=2)}
+        checks = {"9.9.9.9": NOW - timedelta(days=30),
+                  "1.1.1.1": NOW - timedelta(days=2)}
         out = combined.select_candidates(s, NOW, checks=checks, recheck=7)
         assert out == ["8.8.8.8:8333", "9.9.9.9:8333"]  # never checked first; 1.1.1.1 too recent
 
@@ -586,7 +586,7 @@ class TestReviewFixes:
         assert n.first_seen == t1
         assert n.last_seen == t2
 
-    def test_import_records_banner_time_and_keeps_p2p_version(self, session):
+    def test_import_records_banner_time_and_derives_p2p_version(self, session):
         from src.db.importer import import_dump
         from src.db.models import Node
         session.add(Node(ip="8.8.8.8", port=8333, network="ipv4", user_agent="/Satoshi:28.1.0/",
@@ -600,7 +600,7 @@ class TestReviewFixes:
         session.expire_all()
         n = _node(session, "8.8.8.8")
         assert n.user_agent == "/Satoshi:28.1.0/"
-        assert n.version == "70016"
+        assert n.version == "28.1.0"  # from the winning user-agent, not Shodan's 0.21.0
         assert n.banner_seen_at == datetime(2026, 11, 10, 8, 0, 0)
 
     def test_negative_hours_rejected(self, monkeypatch):
@@ -608,3 +608,119 @@ class TestReviewFixes:
         with pytest.raises(ValueError):
             combined.run(now=NOW, hours=-5)
         assert not combined.sightings_path().exists()
+
+
+# ---------------------------------------------------------------------------
+# CodeRabbit + Kimi review fixes on PR 41
+# ---------------------------------------------------------------------------
+
+class TestSecondReview:
+    def test_duplicate_rows_collapse(self, session):
+        s = Sighting("8.8.8.8", 8333, "ipv4", NOW - timedelta(hours=2), "bitnodes", "/Satoshi:27.0.0/")
+        s2 = Sighting("8.8.8.8", 8333, "ipv4", NOW - timedelta(hours=1), "bitnodes", "/Satoshi:28.0.0/")
+        out = _imp(session, [s, s2, s])
+        n = _node(session, "8.8.8.8")
+        assert out["sightings_new"] == 1
+        assert n.sightings[0].last_seen == s2.seen_at
+
+    def test_network_recomputed_and_stale_rows_dropped(self, session):
+        bad = Sighting(ONION, 8333, "ipv4", NOW - timedelta(hours=1), "x")
+        old = Sighting("9.9.9.9", 8333, "ipv4", NOW - timedelta(days=7), "x")
+        out = _imp(session, [bad, old])
+        assert _node(session, ONION).network == "onion"
+        assert out["rejected"] == {"stale": 1}
+
+    def test_older_user_agent_never_replaces_newer_handshake(self, session):
+        _imp(session, [Sighting("8.8.8.8", 8333, "ipv4", NOW - timedelta(hours=1), "a", "/Satoshi:28.0.0/")])
+        _imp(session, [Sighting("8.8.8.8", 8333, "ipv4", NOW - timedelta(hours=3), "b", "/Satoshi:25.0.0/")])
+        n = _node(session, "8.8.8.8")
+        assert n.user_agent == "/Satoshi:28.0.0/"
+        assert n.version == "28.0.0"
+
+    def test_created_node_gets_version_from_user_agent(self, session):
+        _imp(session, [Sighting(ONION, 8333, "onion", NOW, "bitnodes", "/Satoshi:28.1.0/")])
+        assert _node(session, ONION).version == "28.1.0"
+
+    def test_shodan_checked_at_and_banner_time_never_move_back(self, session):
+        from src.db.importer import import_dump
+        from src.db.models import Node
+        session.add(Node(ip="5.6.7.8", port=8333, network="ipv4", banner="x",
+                         shodan_checked_at=datetime(2026, 12, 4), banner_seen_at=datetime(2026, 11, 30),
+                         first_seen=NOW, last_seen=NOW))
+        session.commit()
+        import_dump({"nodes": [{"ip": "5.6.7.8", "port": 8333, "banner": "y",
+                                "timestamp_shodan": "2026-10-01T00:00:00"}],
+                     "lookups": [{"ip": "5.6.7.8", "at": "2026-12-01T00:00:00"}]}, session)
+        session.commit()
+        session.expire_all()
+        n = _node(session, "5.6.7.8")
+        assert n.shodan_checked_at == datetime(2026, 12, 4)
+        assert n.banner_seen_at == datetime(2026, 11, 30)
+
+    def test_lookups_only_dump_records_scan(self, session):
+        from src.db.importer import import_dump
+        from src.db.models import Scan
+        import_dump({"nodes": [], "lookups": [{"ip": "5.6.7.8", "at": "2026-12-04T10:00:00"}]},
+                    session, source_name="nodes_x.json")
+        session.commit()
+        assert session.scalars(select(Scan)).one().queries_executed == "json-import:nodes_x.json"
+
+    def test_candidates_per_ip_and_db_failure(self, monkeypatch):
+        s = [Sighting("8.8.8.8", 8333, "ipv4", NOW, "x"), Sighting("8.8.8.8", 18333, "ipv4", NOW, "x")]
+        # a recent check of the IP covers its new port too
+        assert combined.select_candidates(s, NOW, checks={"8.8.8.8": NOW - timedelta(days=1)}, recheck=7) == []
+        monkeypatch.setattr(combined, "shodan_checks", lambda addrs: None)
+        assert combined.select_candidates(s, NOW) is None
+
+    def test_no_fresh_sightings_keeps_previous_outputs(self, monkeypatch):
+        path = combined.sightings_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("previous")
+        _stub_sources(monkeypatch, alt=[], bitnodes=[])
+        code, summary = combined.run(now=NOW)
+        assert code == 1
+        assert path.read_text() == "previous"
+        status = json.loads(combined.fetch_status_path().read_text())
+        assert status["alt-bitnodes"]["last_success"] == "2026-12-04T12:00:00"
+
+    def test_alt_bitnodes_empty_window_is_failure(self):
+        client = FakeAltClient({})
+        with pytest.raises(alt_bitnodes.FetchError):
+            alt_bitnodes.collect_sightings(SourceReport("a"), client=client, now=NOW)
+
+    def test_local_site_name_reserved_and_s3_failure_isolated(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("PEER_OBSERVER_S3_PREFIXES", "s3://a/local/")
+        with pytest.raises(ValueError, match="reserved"):
+            peer_observer.configured_sites()
+        po = tmp_path / "po"
+        po.mkdir()
+        row = f"8.8.8.8,8333,ipv4,1,{_ts(NOW - timedelta(hours=1))},/Satoshi:28.0.0/,70016,1033,1\n"
+        (po / "reachable.csv").write_text(EXPORT_HEADER + row)
+        monkeypatch.setenv("PEER_OBSERVER_S3_PREFIXES", "s3://a/node01/")
+        monkeypatch.setenv("PEER_OBSERVER_CONNECTIVITY_FILE", str(po / "reachable.csv"))
+
+        def broken():
+            raise RuntimeError("no boto3")
+
+        monkeypatch.setattr(peer_observer, "_s3_client", broken)
+        by_source = {r.source: (r, s) for r, s in peer_observer.collect_sightings(now=NOW)}
+        assert by_source["peer-observer:node01"][0].status == "failed"
+        assert by_source["peer-observer:local"][0].status == "ok"
+        assert len(by_source["peer-observer:local"][1]) == 1
+
+    def test_out_of_range_timestamp_is_a_bad_row(self, monkeypatch, tmp_path):
+        po = tmp_path / "po"
+        po.mkdir()
+        good = f"8.8.8.8,8333,ipv4,1,{_ts(NOW - timedelta(hours=1))},,70016,1033,1\n"
+        (po / "reachable.csv").write_text(EXPORT_HEADER + good + "9.9.9.9,8333,ipv4,1,99999999999999999,,1,1,1\n")
+        monkeypatch.delenv("PEER_OBSERVER_S3_PREFIXES", raising=False)
+        monkeypatch.setenv("PEER_OBSERVER_CONNECTIVITY_FILE", str(po / "reachable.csv"))
+        [(report, sightings)] = peer_observer.collect_sightings(now=NOW)
+        assert report.status == "ok"
+        assert len(sightings) == 1
+        assert report.rejected["bad_time"] == 1
+
+    def test_tor_classifier_knows_onion_network(self):
+        from src.risk.classifier import assess
+        a = assess(geo_country_code=None, tags_json=None, hostname=None, network="onion")
+        assert "tor" in [f.name for f in a.flags]

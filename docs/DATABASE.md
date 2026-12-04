@@ -83,7 +83,7 @@ Stores information about scanned Bitcoin nodes.
 | has_exposed_rpc | Boolean | RPC port exposed |
 | is_dev_version | Boolean | Running dev version |
 | first_seen | DateTime | First detection timestamp |
-| last_seen | DateTime | Last Shodan/scan observation (derived-field writes never move it) |
+| last_seen | DateTime | Last Shodan/scan observation (derived-field writes and later sightings never move it); a node created from peer sightings starts with its newest sighting time |
 | last_reachable_at | DateTime | Newest P2P handshake seen by any peer source (`node_sightings`); null if only Shodan saw it |
 | shodan_checked_at | DateTime | Last Shodan host lookup of the address, hit or miss |
 | banner_seen_at | DateTime | When Shodan captured the stored banner (its own timestamp); compared with peer sightings to pick the fresher user-agent |

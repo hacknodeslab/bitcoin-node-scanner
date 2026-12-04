@@ -32,7 +32,7 @@ some fresh nodes drop out, no stale node gets in.
 
 `nodes.last_reachable_at` is the newest sighting from any source;
 `/api/v1/nodes?reachable_within_hours=N` and `/api/v1/stats` (`reachable_count`)
-use it. `nodes.last_seen` keeps its meaning: the last Shodan/scan observation.
+use it. `last_seen` is the last Shodan/scan observation; a node first created from sightings starts with its newest sighting time, and later sightings never move it.
 
 ## What a node gets without Shodan
 
@@ -46,6 +46,14 @@ are remembered (`shodan_checked_at`) so they are not looked up again every day.
 
 When a peer source saw a node answer after Shodan captured its banner, the
 P2P user-agent wins: a fresh handshake beats a cached banner.
+
+## Who sees what
+
+`network`, `last_reachable_at` and the `reachable_within_hours` filter are
+public: a node answering a handshake carries no exploitability signal, and the
+address is already public. The per-source `sightings` list of a node (which
+source saw it and when) is a per-node record and needs a risk token, like the
+rest of the gated fields (`docs/data-policy.md`).
 
 ## Provenance and history
 
