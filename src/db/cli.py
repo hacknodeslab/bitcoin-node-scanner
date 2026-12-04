@@ -850,44 +850,35 @@ def main():
 
     args = parser.parse_args()
 
-    if args.command == "stats":
-        return cmd_stats(args)
-    elif args.command == "db-stats":
+    handlers = {
+        "stats": cmd_stats,
+        "db-trends": cmd_trends,
+        "db-export": cmd_export,
+        "db-import": cmd_import,
+        "db-import-sightings": cmd_import_sightings,
+        "db-import-nostr": cmd_import_nostr,
+        "db-node": cmd_node,
+        "enrich-geo": cmd_enrich_geo,
+        "db-link-cves": cmd_link_cves,
+        "db-reclassify": cmd_reclassify,
+        "db-mark-examples": cmd_mark_examples,
+        "db-seed-examples": cmd_seed_examples,
+        "db-enrich-ips": cmd_enrich_ips,
+        "db-snapshot": cmd_snapshot,
+    }
+
+    if args.command == "db-stats":
         print(
             "warning: `db-stats` is deprecated, use `stats` — "
             "the alias will be removed in the next release",
             file=sys.stderr,
         )
         return cmd_stats(args)
-    elif args.command == "db-trends":
-        return cmd_trends(args)
-    elif args.command == "db-export":
-        return cmd_export(args)
-    elif args.command == "db-import":
-        return cmd_import(args)
-    elif args.command == "db-import-sightings":
-        return cmd_import_sightings(args)
-    elif args.command == "db-import-nostr":
-        return cmd_import_nostr(args)
-    elif args.command == "db-node":
-        return cmd_node(args)
-    elif args.command == "enrich-geo":
-        return cmd_enrich_geo(args)
-    elif args.command == "db-link-cves":
-        return cmd_link_cves(args)
-    elif args.command == "db-reclassify":
-        return cmd_reclassify(args)
-    elif args.command == "db-mark-examples":
-        return cmd_mark_examples(args)
-    elif args.command == "db-seed-examples":
-        return cmd_seed_examples(args)
-    elif args.command == "db-enrich-ips":
-        return cmd_enrich_ips(args)
-    elif args.command == "db-snapshot":
-        return cmd_snapshot(args)
-    else:
+    handler = handlers.get(args.command)
+    if handler is None:
         parser.print_help()
         return 1
+    return handler(args)
 
 
 if __name__ == "__main__":
