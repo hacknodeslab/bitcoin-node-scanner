@@ -96,4 +96,5 @@ class TestBackfillSnapshots:
         assert report["errors"] == 1
         assert report["error_detail"][0][0].endswith("20261204T010203.db")
         row = db_session.get(DailySnapshot, "2026-12-03")
-        assert row is not None and row.nodes_total == 1
+        assert row is not None
+        assert row.nodes_total == 1

@@ -192,7 +192,6 @@ def cmd_snapshot(args):
         return 1
     init_db()
     from src.db.snapshot import compute_snapshot, compute_snapshot_values, upsert_snapshot
-    from src.db.models import DailySnapshot
 
     with get_db_session() as session:
         if session is None:
@@ -215,31 +214,40 @@ def cmd_snapshot(args):
             return 0
 
         if args.date:
-            try:
-                day = datetime.strptime(args.date, "%Y-%m-%d").strftime("%Y-%m-%d")
-            except ValueError:
-                print(f"Error: --date must be YYYY-MM-DD, got {args.date!r}")
-                return 1
-            if not args.from_db:
-                print("Error: --date requires --from-db <backup.sqlite>")
-                return 1
-            if session.get(DailySnapshot, day) is not None:
-                print(f"Skipped: {day} already has a snapshot row (never overwritten)")
-                return 0
-            from src.db.snapshot_backfill import compute_from_backup
-            try:
-                values = compute_from_backup(args.from_db, compute_snapshot_values, day)
-            except (OSError, ValueError) as exc:
-                print(f"Error: cannot read backup: {exc}")
-                return 1
-            upsert_snapshot(session, values)
-            print(f"Inserted snapshot for {values['date']} from backup {args.from_db}")
-            return 0
+            return _snapshot_from_backup(session, args, compute_snapshot_values,
+                                         upsert_snapshot)
 
         values = compute_snapshot(session)
         print(f"Snapshot upserted for {values['date']} "
               f"(nodes_total={values['nodes_total']}, reachable_48h={values['reachable_48h']})")
         return 0
+
+
+def _snapshot_from_backup(session, args, compute_fn, write_fn) -> int:
+    """`db-snapshot --date D --from-db <backup>`: recompute a past day from a
+    backup and insert it only if that date has no row yet (additive)."""
+    from src.db.models import DailySnapshot
+    from src.db.snapshot_backfill import compute_from_backup
+
+    try:
+        day = datetime.strptime(args.date, "%Y-%m-%d").strftime("%Y-%m-%d")
+    except ValueError:
+        print(f"Error: --date must be YYYY-MM-DD, got {args.date!r}")
+        return 1
+    if not args.from_db:
+        print("Error: --date requires --from-db <backup.sqlite>")
+        return 1
+    if session.get(DailySnapshot, day) is not None:
+        print(f"Skipped: {day} already has a snapshot row (never overwritten)")
+        return 0
+    try:
+        values = compute_from_backup(args.from_db, compute_fn, day)
+    except (OSError, ValueError) as exc:
+        print(f"Error: cannot read backup: {exc}")
+        return 1
+    write_fn(session, values)
+    print(f"Inserted snapshot for {values['date']} from backup {args.from_db}")
+    return 0
 
 
 def cmd_import_sightings(args):

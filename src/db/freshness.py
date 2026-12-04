@@ -88,10 +88,12 @@ def collect_freshness(session, now=None):
         row = session.execute(text(
             "SELECT date, created_at FROM daily_snapshot ORDER BY date DESC LIMIT 1"
         )).fetchone()
-        data["snapshot"] = (
-            {"date": row[0], "created_at": _to_naive(row[1]).isoformat() if row[1] else None}
-            if row else None
-        )
+        snapshot = None
+        if row:
+            created = _to_naive(row[1])
+            snapshot = {"date": row[0],
+                        "created_at": created.isoformat() if created else None}
+        data["snapshot"] = snapshot
     except (OperationalError, ProgrammingError):
         session.rollback()
         data["snapshot"] = None

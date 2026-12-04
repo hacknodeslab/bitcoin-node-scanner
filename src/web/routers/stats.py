@@ -219,7 +219,8 @@ class SeriesOut(BaseModel):
     points: List[SeriesPoint]
 
 
-@router.get("/stats/series", response_model=SeriesOut)
+@router.get("/stats/series", response_model=SeriesOut,
+            responses={400: {"description": "Unknown metric (response lists available metrics)"}})
 def get_series(
     db: Annotated[Session, Depends(get_db)],
     metric: Annotated[str, Query(description="One of the snapshot metrics")],

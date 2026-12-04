@@ -17,7 +17,7 @@ from src.web.routers.nodes import get_db
 NOW = datetime(2026, 12, 5, 12, 0, 0)
 
 
-@pytest.fixture(scope="function")
+@pytest.fixture
 def db_engine():
     engine = create_engine(
         "sqlite://",
@@ -30,7 +30,7 @@ def db_engine():
     engine.dispose()
 
 
-@pytest.fixture(scope="function")
+@pytest.fixture
 def db_session(db_engine):
     factory = sessionmaker(bind=db_engine)
     session = factory()
@@ -38,7 +38,7 @@ def db_session(db_engine):
     session.close()
 
 
-@pytest.fixture(scope="function")
+@pytest.fixture
 def client(db_session):
     from src.web.main import app
 
