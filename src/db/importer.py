@@ -189,10 +189,13 @@ def import_node(
     }
 
     banner_at = _parse_ts(node_data.get("timestamp_shodan")) if db_data["banner"] else None
+    db_data["banner_seen_at"] = banner_at
     if (existing is not None and existing.banner_seen_at is not None
             and banner_at is not None and banner_at < existing.banner_seen_at):
-        banner_at = None  # replaying an older dump never moves the banner time back
-    db_data["banner_seen_at"] = banner_at
+        # Replaying an older capture: keep the stored banner and the identity
+        # read from it together with their timestamp (None = keep stored).
+        for key in ("banner", "banner_seen_at", "user_agent", "version"):
+            db_data[key] = None
     if _p2p_user_agent_is_fresher(existing, node_data):
         # The P2P handshake is the newer identity evidence: keep its
         # user-agent and the Core version it states.
