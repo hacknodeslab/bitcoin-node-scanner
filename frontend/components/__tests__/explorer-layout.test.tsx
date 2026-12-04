@@ -60,6 +60,16 @@ describe("ExplorerFooter", () => {
     expect(sources.textContent).toContain("MaxMind GeoIP");
   });
 
+  it("renders the AbuseIPDB contributor badge with a referer-friendly link", () => {
+    render(<ExplorerFooter />);
+    const badge = screen.getByTestId("abuseipdb-badge");
+    expect(badge.getAttribute("href")).toBe("https://www.abuseipdb.com/user/356087");
+    // noreferrer would strip the Referer AbuseIPDB uses to grant the supporter role.
+    expect(badge.getAttribute("rel") ?? "").not.toContain("noreferrer");
+    const img = badge.querySelector("img");
+    expect(img?.getAttribute("src")).toContain("abuseipdb.com/contributor/356087.svg");
+  });
+
   it("renders a research-only disclaimer", () => {
     render(<ExplorerFooter />);
     const d = screen.getByTestId("footer-disclaimer");
