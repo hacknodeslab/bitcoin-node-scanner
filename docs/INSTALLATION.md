@@ -61,6 +61,10 @@ venv/bin/python -m pytest tests/ -q              # test suite
 ## Dashboard (optional)
 
 ```bash
+# terminal 1 — backend
+venv/bin/python -m src.web.main
+
+# terminal 2 — frontend
 cd frontend
 pnpm install
 pnpm dev

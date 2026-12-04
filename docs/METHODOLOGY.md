@@ -70,10 +70,14 @@ peer-observer imports. Consequences:
   measurable per node via the `tags` column:
 
   ```sql
-  SELECT CASE WHEN tags_json LIKE '%peer-observer%' THEN 'peer-observer'
-              WHEN tags_json LIKE '%alt-bitnodes%' THEN 'alt-bitnodes'
-              ELSE 'shodan-only' END AS src, COUNT(*)
-  FROM nodes GROUP BY src;
+  -- counts dual-tagged nodes under each source they belong to
+  SELECT tag, COUNT(*) FROM (
+    SELECT 'peer-observer' AS tag FROM nodes WHERE tags_json LIKE '%peer-observer%'
+    UNION ALL SELECT 'alt-bitnodes' FROM nodes WHERE tags_json LIKE '%alt-bitnodes%'
+    UNION ALL SELECT 'shodan-only' FROM nodes
+      WHERE tags_json NOT LIKE '%peer-observer%'
+        AND tags_json NOT LIKE '%alt-bitnodes%'
+  ) GROUP BY tag;
   ```
 
 - Addresses churn: `last_seen` and the `/stats` freshness block expose how

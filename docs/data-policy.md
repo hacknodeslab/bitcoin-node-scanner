@@ -11,7 +11,7 @@ redistributed.**
 | **Shodan** | Host records per node IP: banner, open ports, geo hints, vulns list | Aggregate counts (exposure, versions) | Per-IP banner/ports/vulns fields | Shodan ToS restrict redistribution of per-host data; derived metrics are fine |
 | **NVD** | CVE entries: id, severity, CVSS, description, affected versions | Full catalog | — | US government work, public domain |
 | **bitcoincore.org advisories** | Advisory-derived CVE entries (`source = bitcoincore` / `both`), advisory URLs | Full catalog | — | Public security disclosures; we store summaries and link back, not full text |
-| **MaxMind GeoLite2** | Per-IP country/subdivision/ASN on node records | Aggregate country/ASN distributions | Per-IP geo fields | CC BY-SA 4.0 — attribution required; the `.mmdb` databases themselves are never redistributed |
+| **MaxMind GeoLite2** | Per-IP country/subdivision/ASN on node records | Aggregate country/ASN distributions | Per-IP geo fields | GeoLite2 EULA (incorporates CC BY-SA 4.0) — attribution required; the `.mmdb` databases themselves are never redistributed |
 | **Blocklists** (Spamhaus DROP, FireHOL level1, abuse.ch Feodo/ThreatFox, Tor exit list) | Per-IP membership flags in `ip_reputation` | Aggregate counts | Per-IP membership | abuse.ch feeds are CC0; Spamhaus/FireHOL permit use but not bulk republishing — we store flags, not the lists |
 | **AbuseIPDB** | Per-IP confidence score, report count, last-reported date | Aggregate counts | Per-IP reputation fields | API terms allow caching for display; per-IP data stays gated |
 
@@ -29,8 +29,8 @@ enforced in the API, not just by convention.
 - **Not redistributed:** per-IP raw records that are themselves licensed
   third-party data (Shodan host data, GeoLite2 DBs) or that constitute a
   target list (per-IP exploitability).
-- **Attribution:** MaxMind GeoLite2 (CC BY-SA 4.0) is credited wherever
-  geo-derived aggregates are published.
+- **Attribution:** MaxMind GeoLite2 (GeoLite2 EULA, incorporating CC BY-SA
+  4.0) is credited wherever geo-derived aggregates are published.
 
 ## Retention
 

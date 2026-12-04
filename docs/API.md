@@ -2,9 +2,18 @@
 
 ## REST API (`/api/v1`)
 
-The primary interface is the FastAPI REST API. Auth: `X-API-Key` header on
-all endpoints except `/csrf-token` and `/l402/example`; mutating verbs also
-require `X-CSRF-Token`. Swagger UI (`/docs`) is available when
+The primary interface is the FastAPI REST API.
+
+**Auth model.** Anonymous read endpoints: `GET /api/v1/nodes`,
+`/api/v1/nodes/{id}`, `/api/v1/nodes/countries`, `/api/v1/nodes/{id}/geo`,
+`GET /api/v1/vulnerabilities`, plus `/api/v1/csrf-token` and
+`/api/v1/l402/example`. All other endpoints (`/stats`, `/trends`, `/credits`,
+`/scans`, `/enrichment`, `/enrich-geo`, `/export`, `/import`, `/nostr/*`)
+require the `X-API-Key` header (`WEB_API_KEY`); mutating verbs also require
+`X-CSRF-Token`. Note: in the dashboard deployment `WEB_API_KEY` is embedded
+in the public frontend bundle, so "key-required" is an operator-convenience
+boundary, not a security boundary — the security boundary for sensitive data
+is the risk token below. Swagger UI (`/docs`) is available when
 `ENABLE_API_DOCS=1`.
 
 Endpoint table with filters and auth notes: [docs/bitcoin-scanner.md](bitcoin-scanner.md#api).
@@ -15,7 +24,9 @@ and the affected-nodes endpoint (`GET /api/v1/vulnerabilities/{cve_id}/nodes`)
 require a risk token (`X-API-Key` listed in `RISK_ACCESS_TOKENS`). Without
 one, the fields are omitted from responses and the gated query params
 (`exposed`, `risk_flag`, `risk_min`, `sort_by=cve_count`) return 401.
-Aggregates (`/api/v1/stats`, `affected_node_count`) stay public.
+Aggregates stay outside the risk-token gate: `affected_node_count` in the
+catalog is anonymous, and `/api/v1/stats` is available to any dashboard
+(`WEB_API_KEY`) request.
 
 Key endpoints:
 
