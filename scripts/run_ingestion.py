@@ -43,6 +43,8 @@ LOCK_FILE = LOG_DIR / ".ingestion.lock"
 
 logger = logging.getLogger("run_ingestion")
 
+DB_CLI = "src.db.cli"
+
 
 @dataclass
 class StageResult:
@@ -164,7 +166,7 @@ def run(dry_run: bool = False, full: bool = False, now=None) -> int:
         if fetch_ok and not dry_run:
             _backup_db(ts)
         stage("import-sightings",
-              _py("-m", "src.db.cli", "db-import-sightings", str(sightings_file)),
+              _py("-m", DB_CLI, "db-import-sightings", str(sightings_file)),
               None if fetch_ok else "fetch-peers failed")
 
         # 3. Shodan host lookups of the fresh clearnet candidates (credit-free,
@@ -185,23 +187,23 @@ def run(dry_run: bool = False, full: bool = False, now=None) -> int:
         # 4. db-import of the dump written by the scan
         dump = _new_scan_dump(scan_started) if scan_ok else None
         if scan_ok and dump:
-            stage("db-import", _py("-m", "src.db.cli", "db-import", str(dump)))
+            stage("db-import", _py("-m", DB_CLI, "db-import", str(dump)))
         elif scan_ok:
             logger.warning("scan ok but no new dump found; skipping db-import")
             results.append(StageResult("db-import", ok=False, skipped=True,
                                        detail="no new dump"))
         else:
-            stage("db-import", _py("-m", "src.db.cli", "db-import", "?"),
+            stage("db-import", _py("-m", DB_CLI, "db-import", "?"),
                   skip_reason="scan-ips did not run")
 
         # 4-7. independent DB-side stages: always safe to run on existing
         # data. db-reclassify runs before db-link-cves so links are built on
         # the freshly recomputed classification (no-op when rules are
         # unchanged and no old nodes need repair).
-        stage("db-reclassify", _py("-m", "src.db.cli", "db-reclassify"))
-        stage("db-link-cves", _py("-m", "src.db.cli", "db-link-cves"))
-        stage("enrich-geo", _py("-m", "src.db.cli", "enrich-geo"))
-        stage("db-enrich-ips", _py("-m", "src.db.cli", "db-enrich-ips"))
+        stage("db-reclassify", _py("-m", DB_CLI, "db-reclassify"))
+        stage("db-link-cves", _py("-m", DB_CLI, "db-link-cves"))
+        stage("enrich-geo", _py("-m", DB_CLI, "enrich-geo"))
+        stage("db-enrich-ips", _py("-m", DB_CLI, "db-enrich-ips"))
 
         # 8. freshness report: the verification surface of the run
         freshness_path = LOG_DIR / f"ingestion-{ts}-freshness.json"

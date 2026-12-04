@@ -373,17 +373,41 @@ def _read_json_cache(path: Path) -> Optional[Dict[str, list]]:
     return data if isinstance(data, dict) and data else None
 
 
+def _slim_for(client: AltBitnodesClient, cdir: Path, ts: int, url: str) -> Optional[Dict[str, list]]:
+    """The slimmed snapshot from cache, else downloaded and cached; None if it fails."""
+    path = cdir / f"{ts}.json"
+    slim = _read_json_cache(path)
+    if slim is not None:
+        return slim
+    try:
+        slim = _slim_snapshot(client.fetch_snapshot(url))
+    except (FetchError, requests.RequestException) as exc:
+        logger.warning("alt-bitnodes snapshot %s skipped: %s", ts, exc)
+        return None
+    _atomic_write(path, json.dumps(slim))
+    return slim
+
+
+def _prune_json_cache(cdir: Path, since: float) -> None:
+    for f in cdir.glob("*.json"):
+        try:
+            if int(f.stem) < since:
+                f.unlink(missing_ok=True)
+        except ValueError:
+            continue
+
+
 def collect_sightings(
     report,
     client: Optional[AltBitnodesClient] = None,
     now: Optional[datetime] = None,
     hours: Optional[int] = None,
 ):
-    """Fresh alt-bitnodes sightings. Raises ``FetchError`` if the listing fails."""
+    """Fresh alt-bitnodes sightings. Raises ``FetchError`` if the listing fails
+    or every in-window snapshot fails."""
     from .sightings import SightingCollector, fresh_cutoff, utcnow
 
-    now_dt = now or utcnow()
-    cutoff = fresh_cutoff(now_dt, hours)
+    cutoff = fresh_cutoff(now or utcnow(), hours)
     since = cutoff.replace(tzinfo=timezone.utc).timestamp()
     client = client or AltBitnodesClient(
         base_url=os.getenv("ALT_BITNODES_URL", DEFAULT_URL),
@@ -397,27 +421,16 @@ def collect_sightings(
     collector = SightingCollector(SOURCE_NAME, cutoff, report)
     failed = 0
     for ts, url in sorted(listed):
-        path = cdir / f"{ts}.json"
-        slim = _read_json_cache(path)
+        slim = _slim_for(client, cdir, ts, url)
         if slim is None:
-            try:
-                slim = _slim_snapshot(client.fetch_snapshot(url))
-            except (FetchError, requests.RequestException) as exc:
-                logger.warning("alt-bitnodes snapshot %s skipped: %s", ts, exc)
-                failed += 1
-                continue
-            _atomic_write(path, json.dumps(slim))
+            failed += 1
+            continue
         seen_at = datetime.fromtimestamp(ts, tz=timezone.utc).replace(tzinfo=None)
         for key, (proto, ua, services) in slim.items():
-            host, port = key.rpartition(":")[0], key.rpartition(":")[2]
+            host, _, port = key.rpartition(":")
             collector.add(host, port, seen_at, user_agent=ua,
                           protocol_version=proto, services=services)
-    for f in cdir.glob("*.json"):
-        try:
-            if int(f.stem) < since:
-                f.unlink(missing_ok=True)
-        except ValueError:
-            continue
+    _prune_json_cache(cdir, since)
     if listed and failed == len(listed):
         raise FetchError("every alt-bitnodes snapshot in the window failed")
     report.detail = f"{len(listed)} snapshots, {failed} failed"

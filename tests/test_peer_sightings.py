@@ -240,10 +240,12 @@ class TestPeerObserver:
         results = peer_observer.collect_sightings(now=NOW, s3=s3)
         by_source = {r.source: (r, s) for r, s in results}
         rep1, s1 = by_source["peer-observer:node01"]
-        assert rep1.status == "ok" and s1[0].seen_at == NOW - timedelta(hours=1)
+        assert rep1.status == "ok"
+        assert s1[0].seen_at == NOW - timedelta(hours=1)
         assert s1[0].user_agent == "/Satoshi:28.0.0/"
         rep2, s2 = by_source["peer-observer:node02"]
-        assert rep2.status == "schema-mismatch" and s2 == []
+        assert rep2.status == "schema-mismatch"
+        assert s2 == []
 
     def test_stale_export_yields_nothing(self, monkeypatch, tmp_path):
         peers = tmp_path / "po"
@@ -252,7 +254,8 @@ class TestPeerObserver:
         (peers / "reachable.meta.json").write_text(_meta(NOW - timedelta(days=3)))
         monkeypatch.setenv("PEER_OBSERVER_CONNECTIVITY_FILE", str(peers / "reachable.csv"))
         [(report, sightings)] = peer_observer.collect_sightings(now=NOW)
-        assert report.status == "stale" and sightings == []
+        assert report.status == "stale"
+        assert sightings == []
 
     def test_unconfigured(self, monkeypatch):
         monkeypatch.delenv("PEER_OBSERVER_S3_PREFIXES", raising=False)
@@ -301,7 +304,8 @@ class TestCombined:
         path.write_text("previous")
         _stub_sources(monkeypatch, alt_exc=RuntimeError("x"), bitnodes_exc=RuntimeError("y"))
         code, summary = combined.run(now=NOW)
-        assert code == 1 and "error" in summary
+        assert code == 1
+        assert "error" in summary
         assert path.read_text() == "previous"
 
     def test_dedup_across_sources(self, monkeypatch):
@@ -309,7 +313,8 @@ class TestCombined:
         b = Sighting("8.8.8.8", 8333, "ipv4", NOW - timedelta(hours=3), "bitnodes")
         _stub_sources(monkeypatch, alt=[a], bitnodes=[b])
         code, summary = combined.run(now=NOW)
-        assert summary["addresses"] == 1 and summary["sightings"] == 2
+        assert summary["addresses"] == 1
+        assert summary["sightings"] == 2
         assert summary["shodan_candidates"] == 1
 
     def test_dry_run_writes_nothing(self, monkeypatch):
@@ -354,9 +359,11 @@ class TestSightingsImport:
         n = _node(session, ONION)
         assert out["created"] == {"onion": 1}
         assert (n.network, n.user_agent, n.ip_numeric) == ("onion", "/Satoshi:0.20.1/", None)
-        assert n.is_vulnerable is True and n.risk_level in ("HIGH", "MEDIUM", "LOW")
+        assert n.is_vulnerable is True
+        assert n.risk_level in ("HIGH", "MEDIUM", "LOW")
         assert n.last_reachable_at == s.seen_at
-        assert n.banner is None and n.country_code is None
+        assert n.banner is None
+        assert n.country_code is None
         assert "peer-sightings" in n.tags_json
         assert [x.source for x in n.sightings] == ["bitnodes"]
 
@@ -399,8 +406,10 @@ class TestSightingsImport:
              Sighting("8.8.8.8", 8333, "ipv4", NOW, "bitnodes", "/Satoshi:28.0.0/")]
         _imp(session, s)
         again = _imp(session, s)
-        assert again["created"] == {} and again["updated"] == {}
-        assert again["sightings_new"] == again["sightings_updated"] == 0
+        assert again["created"] == {}
+        assert again["updated"] == {}
+        assert again["sightings_new"] == 0
+        assert again["sightings_updated"] == 0
 
     def test_dry_run_writes_nothing(self, session):
         from src.db.models import Node

@@ -348,7 +348,12 @@ def list_countries(db: Annotated[Session, Depends(get_db)]):
     return list(db.scalars(stmt).all())
 
 
-@router.get("/nodes", response_model=List[NodeOut], response_model_exclude_unset=True)
+@router.get(
+    "/nodes",
+    response_model=List[NodeOut],
+    response_model_exclude_unset=True,
+    responses={422: {"description": "Unknown `blocklist` id or `network` value, or a parameter out of range"}},
+)
 def list_nodes(
     response: Response,
     db: Annotated[Session, Depends(get_db)],

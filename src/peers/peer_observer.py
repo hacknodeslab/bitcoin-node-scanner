@@ -81,20 +81,31 @@ def _int(value) -> Optional[int]:
         return None
 
 
-def parse_site(site: str, meta_text: Optional[str], csv_text: str, now: datetime,
+def _export_is_stale(meta_text: Optional[str], cutoff: datetime,
+                     report: SourceReport) -> bool:
+    """Check the meta: unknown format raises, an export older than the window
+    marks the site stale. A missing meta (local file) is accepted."""
+    if meta_text is None:
+        return False
+    meta = json.loads(meta_text)
+    if meta.get("format") != FORMAT_VERSION:
+        raise SchemaMismatch(f"export format {meta.get('format')!r}, expected {FORMAT_VERSION}")
+    generated = _int(meta.get("generated_at"))
+    if generated is None:
+        return False
+    gen_dt = datetime.fromtimestamp(generated, tz=timezone.utc).replace(tzinfo=None)
+    if gen_dt >= cutoff:
+        return False
+    report.status = "stale"
+    report.detail = f"export generated {gen_dt:%Y-%m-%d %H:%M} UTC"
+    return True
+
+
+def parse_site(meta_text: Optional[str], csv_text: str, now: datetime,
                hours: Optional[int], report: SourceReport) -> List[Sighting]:
     cutoff = fresh_cutoff(now, hours)
-    if meta_text is not None:
-        meta = json.loads(meta_text)
-        if meta.get("format") != FORMAT_VERSION:
-            raise SchemaMismatch(f"export format {meta.get('format')!r}, expected {FORMAT_VERSION}")
-        generated = _int(meta.get("generated_at"))
-        if generated is not None:
-            gen_dt = datetime.fromtimestamp(generated, tz=timezone.utc).replace(tzinfo=None)
-            if gen_dt < cutoff:
-                report.status = "stale"
-                report.detail = f"export generated {gen_dt:%Y-%m-%d %H:%M} UTC"
-                return []
+    if _export_is_stale(meta_text, cutoff, report):
+        return []
     reader = csv.DictReader(io.StringIO(csv_text))
     missing = [c for c in REQUIRED if c not in (reader.fieldnames or [])]
     if missing:
@@ -132,7 +143,7 @@ def collect_sightings(now: Optional[datetime] = None, hours: Optional[int] = Non
                 meta, text = _read_s3(location, s3)
             else:
                 meta, text = _read_local(location)
-            sightings = parse_site(site, meta, text, now, hours, report)
+            sightings = parse_site(meta, text, now, hours, report)
         except SchemaMismatch as exc:
             report.status, report.detail, sightings = "schema-mismatch", str(exc), []
         except Exception as exc:  # network, auth, missing object: this site only

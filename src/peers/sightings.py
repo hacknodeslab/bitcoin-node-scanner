@@ -99,6 +99,38 @@ def network_of(address: str) -> Optional[str]:
     return "cjdns" if ip in _CJDNS else "ipv6"
 
 
+def _normalise_overlay(text: str) -> Tuple[Optional[Tuple[str, str]], Optional[str]]:
+    """``.onion`` / ``.i2p`` name → ``(address, network)`` or a reject reason."""
+    if text.endswith(".onion"):
+        if _ONION_V3.match(text):
+            return (text, "onion"), None
+        return None, "onion_v2" if re.match(r"^[a-z2-7]{16}\.onion$", text) else "invalid"
+    if _I2P_B32.match(text):
+        return (text, "i2p"), None
+    return None, "invalid"
+
+
+def _normalise_ip(text: str) -> Tuple[Optional[Tuple[str, str]], Optional[str]]:
+    """IP literal → ``(canonical address, network)`` or a reject reason."""
+    try:
+        ip = ipaddress.ip_address(text)
+    except ValueError:
+        return None, "invalid"
+    if ip.version == 6 and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    if ip.version == 6 and ip in _CJDNS:
+        return (str(ip), "cjdns"), None
+    if not ip.is_global:
+        return None, "non_global"
+    return (str(ip), "ipv4" if ip.version == 4 else "ipv6"), None
+
+
+def _port_ok(port: int, network: str) -> bool:
+    # Bitcoin Core announces I2P peers with port 0.
+    low = 0 if network == "i2p" else 1
+    return low <= port <= 65535
+
+
 def normalise(host: str, port) -> Tuple[Optional[Tuple[str, int, str]], Optional[str]]:
     """``(address, port, network), None`` or ``None, reason``.
 
@@ -107,41 +139,19 @@ def normalise(host: str, port) -> Tuple[Optional[Tuple[str, int, str]], Optional
     network needs 1–65535."""
     if not isinstance(host, str):
         return None, "invalid"
-    text = host.strip().strip("[]").lower()
     try:
-        port = int(port)
+        port_n = int(port)
     except (TypeError, ValueError):
         return None, "bad_port"
-    if text.endswith(".onion"):
-        if not _ONION_V3.match(text):
-            return None, "onion_v2" if re.match(r"^[a-z2-7]{16}\.onion$", text) else "invalid"
-        network = "onion"
-        address = text
-    elif text.endswith(".i2p"):
-        if not _I2P_B32.match(text):
-            return None, "invalid"
-        network = "i2p"
-        address = text
-    else:
-        try:
-            ip = ipaddress.ip_address(text)
-        except ValueError:
-            return None, "invalid"
-        if ip.version == 6 and ip.ipv4_mapped:
-            ip = ip.ipv4_mapped
-        if ip.version == 6 and ip in _CJDNS:
-            network = "cjdns"
-        elif not ip.is_global:
-            return None, "non_global"
-        else:
-            network = "ipv4" if ip.version == 4 else "ipv6"
-        address = str(ip)
-    if network == "i2p":
-        if not 0 <= port <= 65535:
-            return None, "bad_port"
-    elif not 1 <= port <= 65535:
+    text = host.strip().strip("[]").lower()
+    overlay = text.endswith(".onion") or text.endswith(".i2p")
+    parsed, reason = _normalise_overlay(text) if overlay else _normalise_ip(text)
+    if parsed is None:
+        return None, reason
+    address, network = parsed
+    if not _port_ok(port_n, network):
         return None, "bad_port"
-    return (address, port, network), None
+    return (address, port_n, network), None
 
 
 def split_host_port(key: str) -> Tuple[str, str]:

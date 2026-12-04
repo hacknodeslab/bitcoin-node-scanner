@@ -77,6 +77,16 @@ def _parse_ts(value: Any) -> Optional[datetime]:
     return parsed
 
 
+def _p2p_user_agent_is_fresher(existing: Any, node_data: Dict[str, Any]) -> bool:
+    """A fresh P2P handshake beats a cached Shodan banner: keep the stored
+    user-agent when a peer source saw the node answer after Shodan's banner
+    was captured (openspec peer-observer-altbitnodes-merge, D6)."""
+    if existing is None or existing.last_reachable_at is None or not existing.user_agent:
+        return False
+    banner_at = _parse_ts(node_data.get("timestamp_shodan"))
+    return banner_at is not None and existing.last_reachable_at > banner_at
+
+
 def extract_lookups(data: Any) -> List[Dict[str, Any]]:
     """The ``lookups`` list of an ``--ips`` dump envelope (``[]`` otherwise)."""
     if isinstance(data, dict) and isinstance(data.get("lookups"), list):
@@ -160,13 +170,7 @@ def import_node(
         "banner": node_data.get("banner"),
     }
 
-    # A fresh P2P handshake beats a cached Shodan banner: keep the stored
-    # user-agent when a peer source saw the node answer after Shodan's banner
-    # was captured (openspec peer-observer-altbitnodes-merge, D6).
-    banner_at = _parse_ts(node_data.get("timestamp_shodan"))
-    if (existing is not None and existing.last_reachable_at is not None
-            and existing.user_agent and banner_at is not None
-            and existing.last_reachable_at > banner_at):
+    if _p2p_user_agent_is_fresher(existing, node_data):
         db_data["user_agent"] = existing.user_agent
 
     # Classify the evidence the row will hold after this write: on an update,

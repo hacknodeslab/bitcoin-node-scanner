@@ -120,7 +120,8 @@ def test_overlay_under_same_gate(client, seeded):
     onion, v4 = by_ip[ONION], by_ip["8.8.8.8"]
     assert onion["network"] == "onion"
     for field in ("has_exposed_rpc", "cve_count", "top_cve", "risk_score", "risk_flags"):
-        assert onion.get(field) is None and v4.get(field) is None
+        assert onion.get(field) is None
+        assert v4.get(field) is None
 
 
 def test_stats_by_network_and_reachable(client, seeded, monkeypatch):

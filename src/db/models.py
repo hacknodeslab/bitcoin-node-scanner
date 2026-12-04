@@ -22,6 +22,11 @@ from sqlalchemy.sql import expression
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
+# Shared by every table that hangs off nodes.
+NODES_ID = 'nodes.id'
+CASCADE_ALL_ORPHAN = "all, delete-orphan"
+
+
 class Base(DeclarativeBase):
     """Base class for all models."""
     pass
@@ -32,7 +37,7 @@ ScanNode = Table(
     'scan_nodes',
     Base.metadata,
     Column('scan_id', Integer, ForeignKey('scans.id', ondelete='CASCADE'), primary_key=True),
-    Column('node_id', Integer, ForeignKey('nodes.id', ondelete='CASCADE'), primary_key=True),
+    Column('node_id', Integer, ForeignKey(NODES_ID, ondelete='CASCADE'), primary_key=True),
 )
 
 
@@ -114,13 +119,13 @@ class Node(Base):
     sightings: Mapped[List["NodeSighting"]] = relationship(
         "NodeSighting",
         back_populates="node",
-        cascade="all, delete-orphan",
+        cascade=CASCADE_ALL_ORPHAN,
         passive_deletes=True,
     )
     vulnerabilities: Mapped[List["NodeVulnerability"]] = relationship(
         "NodeVulnerability",
         back_populates="node",
-        cascade="all, delete-orphan"
+        cascade=CASCADE_ALL_ORPHAN
     )
 
     __table_args__ = (
@@ -147,7 +152,7 @@ class NodeSighting(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     node_id: Mapped[int] = mapped_column(
-        Integer, ForeignKey('nodes.id', ondelete='CASCADE'), nullable=False
+        Integer, ForeignKey(NODES_ID, ondelete='CASCADE'), nullable=False
     )
     source: Mapped[str] = mapped_column(String(40), nullable=False)
     first_seen: Mapped[datetime] = mapped_column(DateTime, nullable=False)
@@ -225,7 +230,7 @@ class CVEEntry(Base):
     affected_nodes: Mapped[List["NodeVulnerability"]] = relationship(
         "NodeVulnerability",
         back_populates="cve_entry",
-        cascade="all, delete-orphan",
+        cascade=CASCADE_ALL_ORPHAN,
     )
 
     __table_args__ = (
@@ -242,7 +247,7 @@ class NodeVulnerability(Base):
     __tablename__ = 'node_vulnerabilities'
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    node_id: Mapped[int] = mapped_column(Integer, ForeignKey('nodes.id', ondelete='CASCADE'), nullable=False)
+    node_id: Mapped[int] = mapped_column(Integer, ForeignKey(NODES_ID, ondelete='CASCADE'), nullable=False)
     cve_id: Mapped[str] = mapped_column(String(20), ForeignKey('cve_entries.cve_id', ondelete='CASCADE'), nullable=False)
 
     detected_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)

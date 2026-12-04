@@ -76,8 +76,10 @@ class TestSequencing:
         # link-cves → geo → enrich → freshness order
         cmds = [" ".join(c) for c in calls]
         assert cmds[0].endswith("src.peers.fetch peers")
-        assert "db-import-sightings" in cmds[1] and cmds[1].endswith("sightings.jsonl")
-        assert "src.scanner --ips" in cmds[2] and "shodan-candidates.txt" in cmds[2]
+        assert "db-import-sightings" in cmds[1]
+        assert cmds[1].endswith("sightings.jsonl")
+        assert "src.scanner --ips" in cmds[2]
+        assert "shodan-candidates.txt" in cmds[2]
         assert "--source-tag peer-sightings" in cmds[2]
         assert any(c.endswith("db-import " + str(raw_dir / "nodes_fake.json")) for c in cmds)
         assert any("db-reclassify" in c for c in cmds)

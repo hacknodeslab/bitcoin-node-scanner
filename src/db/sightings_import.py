@@ -82,132 +82,177 @@ def _batches(items: List, size: int):
         yield items[i:i + size]
 
 
-def import_sightings(session: Session, sightings: Iterable[Sighting],
-                     now: Optional[datetime] = None, dry_run: bool = False) -> dict:
-    """Apply the sightings. The caller commits (or rolls back for a dry run)."""
-    now = now or datetime.now(timezone.utc).replace(tzinfo=None)
-    grouped = _group(sightings)
-    stats = {"created": Counter(), "updated": Counter(), "ua_changed": 0,
-             "sightings_new": 0, "sightings_updated": 0}
-    sources = sorted({s.source for group in grouped.values() for s in group})
-    risk = Counter()
-    vulnerable = 0
+def _newest_with_user_agent(group: List[Sighting]) -> Optional[Sighting]:
+    with_ua = [s for s in group if s.user_agent]
+    return max(with_ua, key=lambda s: s.seen_at) if with_ua else None
 
-    for batch in _batches(sorted(grouped), BATCH):
-        ips = list({a for a, _ in batch})
-        existing = {
-            (n.ip, n.port): n for n in session.scalars(select(Node).where(Node.ip.in_(ips))).all()
-        }
-        node_ids: Dict[Tuple[str, int], int] = {}
-        for key in batch:
-            group = grouped[key]
-            address, port = key
-            network = group[0].network
-            newest = max(s.seen_at for s in group)
-            with_ua = [s for s in group if s.user_agent]
-            ua_s = max(with_ua, key=lambda s: s.seen_at) if with_ua else None
-            node = existing.get(key)
-            if node is None:
-                cls = classify(port, ua_s.user_agent if ua_s else None)
-                risk[cls["risk_level"]] += 1
-                vulnerable += cls["is_vulnerable"]
-                stats["created"][network] += 1
-                if dry_run:
-                    continue
-                node = Node(
-                    ip=address, port=port, network=network,
-                    ip_numeric=_ip_numeric(address, network),
-                    user_agent=ua_s.user_agent if ua_s else None,
-                    protocol_version=ua_s.protocol_version if ua_s else None,
-                    services=ua_s.services if ua_s else None,
-                    tags_json=json.dumps([TAG]),
-                    is_example=is_example_ip(address),
-                    first_seen=now, last_seen=now, last_reachable_at=newest,
-                    **cls,
+
+def _shodan_time(node: Node) -> Optional[datetime]:
+    """When Shodan last described the node: the last lookup; for rows imported
+    before that column existed, last_seen if they carry a banner. A node with
+    no Shodan data at all always follows its newest handshake."""
+    return node.shodan_checked_at or (node.last_seen if node.banner else None)
+
+
+def _takes_user_agent(node: Node, ua_s: Optional[Sighting]) -> bool:
+    if ua_s is None or ua_s.user_agent == node.user_agent:
+        return False
+    shodan_time = _shodan_time(node)
+    return shodan_time is None or ua_s.seen_at > shodan_time
+
+
+class _SightingsImport:
+    """One import run: per batch of addresses, create or update the nodes,
+    then upsert their per-source sightings."""
+
+    def __init__(self, session: Session, now: datetime, dry_run: bool):
+        self.session = session
+        self.now = now
+        self.dry_run = dry_run
+        self.created: Counter = Counter()
+        self.updated: Counter = Counter()
+        self.risk: Counter = Counter()
+        self.vulnerable = 0
+        self.ua_changed = 0
+        self.sightings_new = 0
+        self.sightings_updated = 0
+
+    def _count(self, cls: dict) -> None:
+        self.risk[cls["risk_level"]] += 1
+        self.vulnerable += cls["is_vulnerable"]
+
+    def _create(self, key: Tuple[str, int], group: List[Sighting]) -> Optional[int]:
+        address, port = key
+        network = group[0].network
+        ua_s = _newest_with_user_agent(group)
+        cls = classify(port, ua_s.user_agent if ua_s else None)
+        self._count(cls)
+        self.created[network] += 1
+        if self.dry_run:
+            return None
+        node = Node(
+            ip=address, port=port, network=network,
+            ip_numeric=_ip_numeric(address, network),
+            user_agent=ua_s.user_agent if ua_s else None,
+            protocol_version=ua_s.protocol_version if ua_s else None,
+            services=ua_s.services if ua_s else None,
+            tags_json=json.dumps([TAG]),
+            is_example=is_example_ip(address),
+            first_seen=self.now, last_seen=self.now,
+            last_reachable_at=max(s.seen_at for s in group),
+            **cls,
+        )
+        self.session.add(node)
+        self.session.flush()
+        return node.id
+
+    def _changes(self, node: Node, group: List[Sighting]) -> dict:
+        values = {}
+        if node.network is None:
+            values["network"] = group[0].network
+        newest = max(s.seen_at for s in group)
+        if node.last_reachable_at is None or newest > node.last_reachable_at:
+            values["last_reachable_at"] = newest
+        user_agent = node.user_agent
+        ua_s = _newest_with_user_agent(group)
+        if _takes_user_agent(node, ua_s):
+            user_agent = ua_s.user_agent
+            values.update(user_agent=user_agent,
+                          protocol_version=ua_s.protocol_version or node.protocol_version,
+                          services=ua_s.services or node.services)
+            self.ua_changed += 1
+        cls = classify(node.port, user_agent, node.banner, node.version, node.open_ports_json)
+        self._count(cls)
+        values.update({k: v for k, v in cls.items() if getattr(node, k) != v})
+        if TAG not in (node.tags_json or ""):
+            values["tags_json"] = merge_tag(node.tags_json, TAG)
+        return values
+
+    def _update(self, node: Node, group: List[Sighting]) -> int:
+        values = self._changes(node, group)
+        if values:
+            self.updated[node.network or group[0].network] += 1
+            if not self.dry_run:
+                # Pin last_seen: a sighting is not a scan observation.
+                self.session.execute(
+                    update(Node).where(Node.id == node.id)
+                    .values(**values, last_seen=Node.last_seen)
+                    .execution_options(synchronize_session=False)
                 )
-                session.add(node)
-                session.flush()
-                node_ids[key] = node.id
-                continue
+        return node.id
 
-            values = {}
-            if node.network is None:
-                values["network"] = network
-            if node.last_reachable_at is None or newest > node.last_reachable_at:
-                values["last_reachable_at"] = newest
-            user_agent = node.user_agent
-            # Shodan data time: the last lookup; for rows imported before that
-            # column existed, last_seen if they carry a banner. A node with no
-            # Shodan data at all always follows its newest handshake.
-            shodan_time = node.shodan_checked_at or (node.last_seen if node.banner else None)
-            if ua_s and ua_s.user_agent != node.user_agent and (
-                    shodan_time is None or ua_s.seen_at > shodan_time):
-                user_agent = ua_s.user_agent
-                values.update(user_agent=user_agent,
-                              protocol_version=ua_s.protocol_version or node.protocol_version,
-                              services=ua_s.services or node.services)
-                stats["ua_changed"] += 1
-            cls = classify(port, user_agent, node.banner, node.version, node.open_ports_json)
-            risk[cls["risk_level"]] += 1
-            vulnerable += cls["is_vulnerable"]
-            for k, v in cls.items():
-                if getattr(node, k) != v:
-                    values[k] = v
-            if TAG not in (node.tags_json or ""):
-                values["tags_json"] = merge_tag(node.tags_json, TAG)
-            if values:
-                stats["updated"][node.network or network] += 1
-                if not dry_run:
-                    session.execute(
-                        update(Node).where(Node.id == node.id)
-                        .values(**values, last_seen=Node.last_seen)
-                        .execution_options(synchronize_session=False)
-                    )
-            node_ids[key] = node.id
-
-        if dry_run or not node_ids:
-            continue
+    def _upsert_sightings(self, node_ids: Dict[Tuple[str, int], int],
+                          grouped: Dict[Tuple[str, int], List[Sighting]]) -> None:
         rows = {
-            (r.node_id, r.source): r for r in session.scalars(
+            (r.node_id, r.source): r for r in self.session.scalars(
                 select(NodeSighting).where(NodeSighting.node_id.in_(list(node_ids.values())))
             ).all()
         }
         for key, node_id in node_ids.items():
             for s in grouped[key]:
-                row = rows.get((node_id, s.source))
-                if row is None:
-                    session.add(NodeSighting(
-                        node_id=node_id, source=s.source, first_seen=s.seen_at,
-                        last_seen=s.seen_at, user_agent=s.user_agent,
-                        protocol_version=s.protocol_version, services=s.services,
-                        height=s.height,
-                    ))
-                    stats["sightings_new"] += 1
-                elif s.seen_at > row.last_seen:
-                    row.last_seen = s.seen_at
-                    row.user_agent = s.user_agent or row.user_agent
-                    row.protocol_version = s.protocol_version or row.protocol_version
-                    row.services = s.services or row.services
-                    row.height = s.height or row.height
-                    stats["sightings_updated"] += 1
-        session.flush()
+                self._upsert_one(rows.get((node_id, s.source)), node_id, s)
+        self.session.flush()
+
+    def _upsert_one(self, row: Optional[NodeSighting], node_id: int, s: Sighting) -> None:
+        if row is None:
+            self.session.add(NodeSighting(
+                node_id=node_id, source=s.source, first_seen=s.seen_at,
+                last_seen=s.seen_at, user_agent=s.user_agent,
+                protocol_version=s.protocol_version, services=s.services, height=s.height,
+            ))
+            self.sightings_new += 1
+        elif s.seen_at > row.last_seen:  # never move back
+            row.last_seen = s.seen_at
+            row.user_agent = s.user_agent or row.user_agent
+            row.protocol_version = s.protocol_version or row.protocol_version
+            row.services = s.services or row.services
+            row.height = s.height or row.height
+            self.sightings_updated += 1
+
+    def batch(self, keys: List[Tuple[str, int]],
+              grouped: Dict[Tuple[str, int], List[Sighting]]) -> None:
+        ips = list({a for a, _ in keys})
+        existing = {
+            (n.ip, n.port): n
+            for n in self.session.scalars(select(Node).where(Node.ip.in_(ips))).all()
+        }
+        node_ids: Dict[Tuple[str, int], int] = {}
+        for key in keys:
+            node = existing.get(key)
+            node_id = (self._create(key, grouped[key]) if node is None
+                       else self._update(node, grouped[key]))
+            if node_id is not None:
+                node_ids[key] = node_id
+        if node_ids and not self.dry_run:
+            self._upsert_sightings(node_ids, grouped)
+
+
+def import_sightings(session: Session, sightings: Iterable[Sighting],
+                     now: Optional[datetime] = None, dry_run: bool = False) -> dict:
+    """Apply the sightings. The caller commits (or rolls back for a dry run)."""
+    now = now or datetime.now(timezone.utc).replace(tzinfo=None)
+    grouped = _group(sightings)
+    sources = sorted({s.source for group in grouped.values() for s in group})
+    run = _SightingsImport(session, now, dry_run)
+    for keys in _batches(sorted(grouped), BATCH):
+        run.batch(keys, grouped)
 
     if not dry_run:
         ScanRepository(session).record_import(
             file_name=f"sightings:{','.join(sources)}",
-            total_nodes=sum(stats["created"].values()) + sum(stats["updated"].values()),
-            critical_nodes=risk["CRITICAL"], high_risk_nodes=risk["HIGH"],
-            vulnerable_nodes=vulnerable, timestamp=now,
+            total_nodes=sum(run.created.values()) + sum(run.updated.values()),
+            critical_nodes=run.risk["CRITICAL"], high_risk_nodes=run.risk["HIGH"],
+            vulnerable_nodes=run.vulnerable, timestamp=now,
         )
     return {
         "addresses": len(grouped),
         "sources": sources,
-        "created": dict(stats["created"]),
-        "updated": dict(stats["updated"]),
-        "user_agent_changed": stats["ua_changed"],
-        "sightings_new": stats["sightings_new"],
-        "sightings_updated": stats["sightings_updated"],
-        "risk": dict(risk),
-        "vulnerable": vulnerable,
+        "created": dict(run.created),
+        "updated": dict(run.updated),
+        "user_agent_changed": run.ua_changed,
+        "sightings_new": run.sightings_new,
+        "sightings_updated": run.sightings_updated,
+        "risk": dict(run.risk),
+        "vulnerable": run.vulnerable,
         "dry_run": dry_run,
     }

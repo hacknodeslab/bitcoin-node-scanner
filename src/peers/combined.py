@@ -85,21 +85,24 @@ def collect_all(now: datetime, hours: int) -> Tuple[List[SourceReport], List[Lis
 
 
 def shodan_checks(addresses: List[Tuple[str, int]]) -> Dict[Tuple[str, int], Optional[datetime]]:
-    """``shodan_checked_at`` for the addresses already in the DB."""
-    from ..db.connection import get_db_session
-    from ..db.models import Node
-    from sqlalchemy import select
-
+    """``shodan_checked_at`` for the addresses already in the DB. On any DB
+    error (down, pre-011 schema) every address is treated as due."""
     out: Dict[Tuple[str, int], Optional[datetime]] = {}
     try:
-        _fill_checks(get_db_session, Node, select, addresses, out)
-    except Exception as exc:  # DB down or pre-011 schema: every address is due
+        _fill_checks(addresses, out)
+    except Exception as exc:
         logger.warning("shodan_checked_at unavailable (%s); treating all candidates as due", exc)
         return {}
     return out
 
 
-def _fill_checks(get_db_session, Node, select, addresses, out) -> None:
+def _fill_checks(addresses: List[Tuple[str, int]],
+                 out: Dict[Tuple[str, int], Optional[datetime]]) -> None:
+    from sqlalchemy import select
+
+    from ..db.connection import get_db_session
+    from ..db.models import Node
+
     with get_db_session() as session:
         if session is None:
             return
@@ -110,9 +113,7 @@ def _fill_checks(get_db_session, Node, select, addresses, out) -> None:
                 select(Node.ip, Node.port, Node.shodan_checked_at).where(Node.ip.in_(ips))
             ).all()
             wanted = set(chunk)
-            for ip, port, checked in rows:
-                if (ip, port) in wanted:
-                    out[(ip, port)] = checked
+            out.update({(ip, port): checked for ip, port, checked in rows if (ip, port) in wanted})
 
 
 def select_candidates(sightings: List[Sighting], now: datetime,
