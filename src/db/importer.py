@@ -232,6 +232,32 @@ def import_node(
         return "imported", db_data["risk_level"], db_data["is_vulnerable"]
 
 
+def _import_nodes(
+    node_repo: NodeRepository,
+    nodes: List[Dict[str, Any]],
+    timestamp: Optional[datetime],
+    stats: Dict[str, int],
+) -> Tuple[Dict[str, int], int]:
+    """Import each node, counting results into ``stats``; returns the risk
+    counts and the number of vulnerable nodes among imported/updated ones."""
+    risk_counts = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0}
+    vulnerable_count = 0
+    for node_data in nodes:
+        try:
+            result, risk_level, is_vulnerable = import_node(node_repo, node_data, timestamp)
+        except Exception:
+            stats["errors"] += 1
+            continue
+        if result in stats:
+            stats[result] += 1
+        if result not in ("imported", "updated"):
+            continue
+        if risk_level in risk_counts:
+            risk_counts[risk_level] += 1
+        vulnerable_count += bool(is_vulnerable)
+    return risk_counts, vulnerable_count
+
+
 def import_dump(
     data: Any,
     session: Session,
@@ -258,22 +284,9 @@ def import_dump(
             stamp_shodan_checks(session, lookups)
         return stats
 
-    risk_counts = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0}
-    vulnerable_count = 0
-
-    node_repo = NodeRepository(session)
-    for node_data in nodes:
-        try:
-            result, risk_level, is_vulnerable = import_node(node_repo, node_data, timestamp)
-            if result in stats:
-                stats[result] += 1
-            if result in ("imported", "updated"):
-                if risk_level in risk_counts:
-                    risk_counts[risk_level] += 1
-                if is_vulnerable:
-                    vulnerable_count += 1
-        except Exception:
-            stats["errors"] += 1
+    risk_counts, vulnerable_count = _import_nodes(
+        NodeRepository(session), nodes, timestamp, stats
+    )
 
     if lookups:
         session.flush()
