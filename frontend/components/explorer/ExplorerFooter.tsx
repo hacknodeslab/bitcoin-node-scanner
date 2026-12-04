@@ -164,6 +164,26 @@ export function ExplorerFooter(props: ExplorerFooterProps = {}) {
           >
             MaxMind GeoIP
           </a>
+          {/* AbuseIPDB contributor badge: grants the "supporter" role (5k
+              checks/day) when loaded from our domain. Do not add a
+              referrer-stripping policy — AbuseIPDB grants via Referer. */}
+          <a
+            href="https://www.abuseipdb.com/user/356087"
+            target="_blank"
+            rel="noopener"
+            title="AbuseIPDB Contributor"
+            className="flex items-center"
+            data-testid="abuseipdb-badge"
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element -- external contributor badge SVG, must not be optimized/proxied */}
+            <img
+              src="https://www.abuseipdb.com/contributor/356087.svg?theme=dark"
+              alt="AbuseIPDB Contributor Badge"
+              width={80}
+              height={20}
+              className="h-[20px] w-auto"
+            />
+          </a>
         </span>
         <span
           data-testid="footer-disclaimer"
