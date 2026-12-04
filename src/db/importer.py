@@ -77,6 +77,22 @@ def _parse_ts(value: Any) -> Optional[datetime]:
     return parsed
 
 
+def _provenance_tag(node_data: Dict[str, Any]) -> Optional[str]:
+    """Tag for records from the --ips host-lookup mode (``query`` of
+    ``ip-list:<file>``): the operator-supplied ``source_tag``, or ``ip-list``."""
+    if not str(node_data.get("query", "")).startswith("ip-list:"):
+        return None
+    tag = str(node_data.get("source_tag") or "ip-list")
+    if _SOURCE_TAG_RE.match(tag):
+        return tag
+    # A crafted tag (e.g. `not"tor`) would smuggle substrings into tags_json
+    # that the tor risk filter matches but the classifier does not —
+    # normalize to the neutral fallback instead. Do not log the raw tag: it is
+    # operator/dump-controlled input (log injection).
+    logger.warning("invalid source_tag in dump record; using 'ip-list'")
+    return "ip-list"
+
+
 def _p2p_user_agent_is_fresher(existing: Any, node_data: Dict[str, Any]) -> bool:
     """A fresh P2P handshake beats a cached Shodan banner: keep the stored
     user-agent when a peer source saw the node answer after Shodan's banner
@@ -197,16 +213,7 @@ def import_node(
     # distinguishable from query-discovered ones (the Node table has no
     # dedicated source column). Dumps written before `source_tag` existed
     # fall back to the neutral "ip-list". Tags are merged, never clobbered.
-    prov_tag = None
-    if str(node_data.get("query", "")).startswith("ip-list:"):
-        prov_tag = str(node_data.get("source_tag") or "ip-list")
-        if not _SOURCE_TAG_RE.match(prov_tag):
-            # A crafted tag (e.g. `not"tor`) would smuggle substrings into
-            # tags_json that the tor risk filter matches but the classifier
-            # does not — normalize to the neutral fallback instead. Do not log
-            # the raw tag: it is operator/dump-controlled input (log injection).
-            logger.warning("invalid source_tag in dump record; using 'ip-list'")
-            prov_tag = "ip-list"
+    prov_tag = _provenance_tag(node_data)
 
     if existing:
         # Update existing node, preserve first_seen

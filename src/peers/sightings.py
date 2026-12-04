@@ -144,7 +144,7 @@ def normalise(host: str, port) -> Tuple[Optional[Tuple[str, int, str]], Optional
     except (TypeError, ValueError):
         return None, "bad_port"
     text = host.strip().strip("[]").lower()
-    overlay = text.endswith(".onion") or text.endswith(".i2p")
+    overlay = text.endswith((".onion", ".i2p"))
     parsed, reason = _normalise_overlay(text) if overlay else _normalise_ip(text)
     if parsed is None:
         return None, reason
