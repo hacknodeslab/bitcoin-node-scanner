@@ -67,15 +67,20 @@ export interface NodeOut {
   last_seen: string | null;
   /** Newest P2P handshake seen by a peer source; null if only Shodan saw it. */
   last_reachable_at?: string | null;
-  banner: string | null;
   hostname: string | null;
-  os_info: string | null;
-  isp: string | null;
-  org: string | null;
-  open_ports: unknown[] | null;
-  vulns: string[] | null;
   tags: string[] | null;
-  cpe: string[] | null;
+  /**
+   * Gated Shodan enrichment — present only when the request's `X-API-Key`
+   * belongs to the backend `RISK_ACCESS_TOKENS`. Absent on the public
+   * dashboard; do not assume they exist.
+   */
+  banner?: string | null;
+  os_info?: string | null;
+  isp?: string | null;
+  org?: string | null;
+  open_ports?: unknown[] | null;
+  vulns?: string[] | null;
+  cpe?: string[] | null;
   /**
    * Gated exploitability fields — present only when the request's
    * `X-API-Key` belongs to the backend `RISK_ACCESS_TOKENS`. Absent on the
@@ -238,13 +243,13 @@ export interface NodeListParams {
   offset?: number;
   port?: number;
   ip?: string;
-  /** Only nodes whose IP is on at least one public blocklist (true only). */
+  /** Only nodes whose IP is on at least one public blocklist (true only). Gated: 401 without a risk token. */
   blocklisted?: boolean;
-  /** Only nodes whose IP is on this blocklist id. */
+  /** Only nodes whose IP is on this blocklist id. Gated: 401 without a risk token. */
   blocklist?: string;
-  /** Only nodes whose IP has an AbuseIPDB confidence score >= this (0-100). */
+  /** Only nodes whose IP has an AbuseIPDB confidence score >= this (0-100). Gated: 401 without a risk token. */
   abuse_min?: number;
-  /** Only nodes whose IP has at least one AbuseIPDB report (true only). */
+  /** Only nodes whose IP has at least one AbuseIPDB report (true only). Gated: 401 without a risk token. */
   reported?: boolean;
   /** Comma-separated networks: ipv4, ipv6, onion, i2p, cjdns. */
   network?: string;

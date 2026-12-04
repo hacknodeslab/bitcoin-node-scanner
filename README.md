@@ -20,7 +20,7 @@ API, and UI.
 
 | Domain | What it measures | Data source | Docs |
 |--------|------------------|-------------|------|
-| **Bitcoin node scanner** | Vulnerable / misconfigured Bitcoin nodes exposed on the clearnet (bad versions, exposed RPC, risk level, geo) | Shodan API — search queries or a provided IP list (`--ips`, e.g. a peer-observer export) | [docs/bitcoin-scanner.md](docs/bitcoin-scanner.md) |
+| **Bitcoin node scanner** | Security posture of reachable Bitcoin nodes: evidence-based RPC exposure, Core version (from user-agent), CVE/advisory exposure, geo/ASN, IP reputation | Own alt-bitnodes crawler snapshots + Shodan per-IP lookups (`--ips`) + peer-observer imports; NVD + bitcoincore.org advisories; MaxMind GeoLite2; public blocklists | [docs/bitcoin-scanner.md](docs/bitcoin-scanner.md) |
 | **Nostr relay CDN-recon** | Centralization — what % of Nostr relays sit behind a CDN (Cloudflare / CloudFront / Fastly) vs. exposing their origin | DNS + CDN CIDR ranges (no Shodan credits) | [docs/nostr-cdn-recon.md](docs/nostr-cdn-recon.md) |
 
 Both domains feed the same dashboard and REST API; the Bitcoin engine adds NVD/CVE
@@ -31,10 +31,15 @@ correlation and MaxMind GeoIP enrichment.
 ## Architecture
 
 ```
-   Bitcoin: Shodan ─► src/scanner.py ─┐
-                                       ├─► SQLAlchemy ORM (src/db/) ─► repositories ─► FastAPI (/api/v1) ─► Next.js dashboard
-   Nostr:   DNS    ─► src/nostr/ ──────┘
+   Bitcoin: crawler snapshot ─► Shodan --ips ─► import ─► reclassify ─► link-CVEs ─► enrich ─► freshness
+                                                       │
+   Nostr:   DNS  ─► src/nostr/ ────────────────────────┤
+                                                       ▼
+                              SQLAlchemy ORM (src/db/) ─► repositories ─► FastAPI (/api/v1) ─► Next.js dashboard
 ```
+
+The Bitcoin chain runs unattended on the production host (daily + weekly
+systemd timers) — see [docs/ingestion.md](docs/ingestion.md).
 
 Full diagrams — system map, data lifecycle, data model (ER) and the
 dashboard ↔ API ↔ tables mapping — in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -109,11 +114,18 @@ Open `http://localhost:3000/` for the dashboard.
 Per-domain endpoints are documented in their respective docs; the full reference is
 [docs/API.md](docs/API.md).
 
+**Gated surfaces.** Per-IP exploitability data (`has_exposed_rpc`, `cve_count`,
+`top_cve`, the per-node CVE list, and CVE→node linkage) is served only to
+requests whose `X-API-Key` is listed in `RISK_ACCESS_TOKENS`; without it the
+fields are omitted and gated filters/sorts return 401. Aggregates stay public.
+See [SECURITY.md](SECURITY.md) and [docs/data-policy.md](docs/data-policy.md).
+
 ### Core environment variables
 
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
 | `WEB_API_KEY` | Yes | — | Secret key sent in `X-API-Key` header |
+| `RISK_ACCESS_TOKENS` | No | — | Comma-separated tokens that unlock the gated per-IP exploitability surface |
 | `DATABASE_URL` | Yes | — | SQLAlchemy database URL (SQLite or PostgreSQL) |
 | `WEB_HOST` | No | `127.0.0.1` | Host the server binds to |
 | `WEB_PORT` | No | `8000` | Port the server listens on |
@@ -134,12 +146,15 @@ Domain-specific variables (`SHODAN_API_KEY`, `MAXMIND_LICENSE_KEY`,
 
 ## Documentation
 
+- [Security & Responsible Disclosure Policy](SECURITY.md)
+- [Data Policy (per-source licenses)](docs/data-policy.md)
 - [Architecture Diagrams by Kimi](docs/ARCHITECTURE-DIAGRAMS.md) — data-flow and data-model diagrams
 - [Architecture (diagrams) by Claude](docs/ARCHITECTURE.md)
 - [Installation Guide](docs/INSTALLATION.md)
 - [Usage Guide](docs/USAGE.md)
 - [API Reference](docs/API.md)
 - [Methodology](docs/METHODOLOGY.md)
+- [Scheduled Ingestion](docs/ingestion.md)
 - [Database Support](docs/DATABASE.md)
 - [Deploying to frodo (HackNodes Proxmox)](docs/deploy-frodo.md)
 - **Bitcoin node scanner** → [docs/bitcoin-scanner.md](docs/bitcoin-scanner.md)
@@ -185,13 +200,20 @@ This project is licensed under the MIT License — see the [LICENSE](LICENSE) fi
 
 ## Ethical Use
 
-- **Responsible Disclosure**: report 0-day vulnerabilities responsibly to the relevant security team
-- **No Active Exploitation**: this tool is for passive reconnaissance only
-- **Respect Privacy**: do not publish IP addresses of vulnerable nodes
-- **Third-party lookups**: IP-reputation enrichment via AbuseIPDB sends node IPs to
-  AbuseIPDB (opt-in via `ABUSEIPDB_API_KEY`); public blocklists are downloaded and
-  matched locally, so they disclose nothing
-- **GDPR Compliance**: handle European data in accordance with regulations
+See [SECURITY.md](SECURITY.md) for the full policy. In short:
+
+- **Measurement, not exploitation**: standard P2P handshakes plus passive
+  third-party sources (Shodan, NVD, advisories, MaxMind, blocklists). No
+  exploitation, no RPC interaction.
+- **Responsible disclosure**: report 0-day vulnerabilities to the relevant
+  security team (for Bitcoin Core: bitcoincore.org security contact).
+- **Aggregates public, per-IP exploitability gated**: the public API exposes
+  node IPs and coarse classification, but never per-IP CVE/RPC exploitability
+  without a risk token.
+- **Third-party lookups**: IP-reputation enrichment via AbuseIPDB sends node
+  IPs to AbuseIPDB (opt-in via `ABUSEIPDB_API_KEY`); public blocklists are
+  downloaded and matched locally, so they disclose nothing.
+- **GDPR compliance**: handle European data in accordance with regulations.
 
 ## Credits
 

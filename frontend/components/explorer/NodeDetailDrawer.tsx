@@ -467,7 +467,11 @@ export function NodeDetailDrawer({
               <TabsContent value="ports">
                 <Card data-testid="card-ports">
                   <CardLabel>open ports</CardLabel>
-                  {openPorts.length === 0 ? (
+                  {node && node.open_ports === undefined ? (
+                    <CardRow className="text-meta text-muted">
+                      · open ports require a risk token
+                    </CardRow>
+                  ) : openPorts.length === 0 ? (
                     <CardRow className="text-meta text-muted">· no open ports recorded</CardRow>
                   ) : (
                     <div className="grid grid-cols-3 gap-[1px] bg-border-dim">

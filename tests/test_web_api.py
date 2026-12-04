@@ -762,14 +762,35 @@ class TestVulnerabilitiesCatalog:
 
 
 class TestNodeDetailReputation:
+    """Per-IP reputation is gated: present only with a risk token."""
+
+    @pytest.fixture(autouse=True)
+    def _risk_tokens(self, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
+
     def test_reputation_null_when_never_enriched(self, client, db_session):
         node = _make_node(ip="10.1.1.1")
         db_session.add(node)
         db_session.commit()
-        r = client.get(f"/api/v1/nodes/{node.id}", headers=HEADERS)
+        r = client.get(f"/api/v1/nodes/{node.id}", headers=RISK_HEADERS)
         assert r.status_code == 200
         assert r.json()["reputation"] is None
         assert r.json()["ip"] == "10.1.1.1"
+
+    def test_reputation_omitted_without_risk_token(self, client, db_session, monkeypatch):
+        from src.db.models import IpReputation
+        monkeypatch.delenv("RISK_ACCESS_TOKENS", raising=False)
+        node = _make_node(ip="10.1.1.4")
+        db_session.add(node)
+        db_session.add(IpReputation(
+            ip="10.1.1.4",
+            abuse_confidence_score=82,
+            blocklists_json=json.dumps(["feodo"]),
+        ))
+        db_session.commit()
+        r = client.get(f"/api/v1/nodes/{node.id}", headers=HEADERS)
+        assert r.status_code == 200
+        assert "reputation" not in r.json()
 
     def test_reputation_populated_and_shared_across_ports(self, client, db_session):
         from src.db.models import IpReputation
@@ -789,7 +810,7 @@ class TestNodeDetailReputation:
         ))
         db_session.commit()
         for node in (a, b):
-            rep = client.get(f"/api/v1/nodes/{node.id}", headers=HEADERS).json()["reputation"]
+            rep = client.get(f"/api/v1/nodes/{node.id}", headers=RISK_HEADERS).json()["reputation"]
             assert rep["abuse_confidence_score"] == 82
             assert rep["blocklists"] == ["feodo"]
             assert rep["stale"] is True
@@ -799,7 +820,7 @@ class TestNodeDetailReputation:
     def test_list_endpoint_has_no_reputation(self, client, db_session):
         db_session.add(_make_node(ip="10.1.1.3"))
         db_session.commit()
-        rows = client.get("/api/v1/nodes", headers=HEADERS).json()
+        rows = client.get("/api/v1/nodes", headers=RISK_HEADERS).json()
         assert "reputation" not in rows[0]
 
 
@@ -859,6 +880,12 @@ class TestEnrichmentEndpoint:
 
 
 class TestNodeBlocklistFilters:
+    """Reputation filters are gated: they require a risk token (401 without)."""
+
+    @pytest.fixture(autouse=True)
+    def _risk_tokens(self, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
+
     def _seed(self, db_session):
         from src.db.models import IpReputation
         db_session.add_all([
@@ -878,37 +905,47 @@ class TestNodeBlocklistFilters:
     def _ips(self, r):
         return sorted({n["ip"] for n in r.json()})
 
+    def test_filters_401_without_risk_token(self, client, monkeypatch):
+        monkeypatch.delenv("RISK_ACCESS_TOKENS", raising=False)
+        for query in ("blocklisted=true", "blocklist=spamhaus_drop", "abuse_min=75", "reported=true"):
+            assert client.get(f"/api/v1/nodes?{query}", headers=HEADERS).status_code == 401
+            assert client.get(f"/api/v1/nodes?{query}").status_code == 401
+
     def test_blocklisted_true(self, client, db_session):
         self._seed(db_session)
-        r = client.get("/api/v1/nodes?blocklisted=true", headers=HEADERS)
+        r = client.get("/api/v1/nodes?blocklisted=true", headers=RISK_HEADERS)
         assert r.status_code == 200
         assert self._ips(r) == ["10.2.0.1", "10.2.0.2"]
         assert r.headers["X-Total-Count"] == "3"  # both ports of 10.2.0.1
 
     def test_blocklist_by_id(self, client, db_session):
         self._seed(db_session)
-        r = client.get("/api/v1/nodes?blocklist=spamhaus_drop", headers=HEADERS)
+        r = client.get("/api/v1/nodes?blocklist=spamhaus_drop", headers=RISK_HEADERS)
         assert self._ips(r) == ["10.2.0.1"]
-        r = client.get("/api/v1/nodes?blocklist=tor_exit", headers=HEADERS)
+        r = client.get("/api/v1/nodes?blocklist=tor_exit", headers=RISK_HEADERS)
         assert self._ips(r) == ["10.2.0.2"]
-        r = client.get("/api/v1/nodes?blocklist=feodo", headers=HEADERS)
+        r = client.get("/api/v1/nodes?blocklist=feodo", headers=RISK_HEADERS)
         assert r.json() == []
 
     def test_unknown_blocklist_422(self, client, db_session):
-        r = client.get("/api/v1/nodes?blocklist=%25", headers=HEADERS)
+        r = client.get("/api/v1/nodes?blocklist=%25", headers=RISK_HEADERS)
         assert r.status_code == 422
 
     def test_blocklisted_false_400(self, client):
-        r = client.get("/api/v1/nodes?blocklisted=false", headers=HEADERS)
+        r = client.get("/api/v1/nodes?blocklisted=false", headers=RISK_HEADERS)
         assert r.status_code == 400
 
     def test_combines_with_other_filters(self, client, db_session):
         self._seed(db_session)
-        r = client.get("/api/v1/nodes?blocklisted=true&port=8332", headers=HEADERS)
+        r = client.get("/api/v1/nodes?blocklisted=true&port=8332", headers=RISK_HEADERS)
         assert [(n["ip"], n["port"]) for n in r.json()] == [("10.2.0.1", 8332)]
 
 
 class TestNodeAbuseFilters:
+    @pytest.fixture(autouse=True)
+    def _risk_tokens(self, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
+
     def _seed(self, db_session):
         from src.db.models import IpReputation
         db_session.add_all([
@@ -929,22 +966,22 @@ class TestNodeAbuseFilters:
 
     def test_abuse_min(self, client, db_session):
         self._seed(db_session)
-        assert self._ips(client.get("/api/v1/nodes?abuse_min=75", headers=HEADERS)) == ["10.3.0.1"]
-        assert self._ips(client.get("/api/v1/nodes?abuse_min=25", headers=HEADERS)) == ["10.3.0.1", "10.3.0.2"]
-        r = client.get("/api/v1/nodes?abuse_min=0", headers=HEADERS)
+        assert self._ips(client.get("/api/v1/nodes?abuse_min=75", headers=RISK_HEADERS)) == ["10.3.0.1"]
+        assert self._ips(client.get("/api/v1/nodes?abuse_min=25", headers=RISK_HEADERS)) == ["10.3.0.1", "10.3.0.2"]
+        r = client.get("/api/v1/nodes?abuse_min=0", headers=RISK_HEADERS)
         assert self._ips(r) == ["10.3.0.1", "10.3.0.2", "10.3.0.3"]  # unchecked IP excluded
 
     def test_abuse_min_out_of_range(self, client):
-        assert client.get("/api/v1/nodes?abuse_min=101", headers=HEADERS).status_code == 422
+        assert client.get("/api/v1/nodes?abuse_min=101", headers=RISK_HEADERS).status_code == 422
 
     def test_reported(self, client, db_session):
         self._seed(db_session)
-        r = client.get("/api/v1/nodes?reported=true", headers=HEADERS)
+        r = client.get("/api/v1/nodes?reported=true", headers=RISK_HEADERS)
         assert self._ips(r) == ["10.3.0.1", "10.3.0.2"]
         assert r.headers["X-Total-Count"] == "2"
 
     def test_reported_false_400(self, client):
-        assert client.get("/api/v1/nodes?reported=false", headers=HEADERS).status_code == 400
+        assert client.get("/api/v1/nodes?reported=false", headers=RISK_HEADERS).status_code == 400
 
     def test_ip_exact_match_returns_all_ports(self, client, db_session):
         db_session.add_all([_make_node(ip="10.3.1.1", port=8333), _make_node(ip="10.3.1.1", port=8332),
@@ -1078,11 +1115,17 @@ class TestCreditsEndpoint:
 
 
 class TestExportEndpoint:
+    """Export dumps per-IP exploitability data, so it requires a risk token."""
+
+    @pytest.fixture(autouse=True)
+    def _risk_tokens(self, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
+
     def test_export_shape_matches_cli(self, client, db_session):
         db_session.add(_make_node("9.9.9.9", risk_level="LOW"))
         db_session.commit()
 
-        r = client.get("/api/v1/export", headers=HEADERS)
+        r = client.get("/api/v1/export", headers=RISK_HEADERS)
         assert r.status_code == 200
         assert "attachment" in r.headers.get("content-disposition", "")
         d = r.json()
@@ -1101,11 +1144,17 @@ class TestExportEndpoint:
         old = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=60)
         db_session.add(_make_node("9.9.9.9", last_seen=old))
         db_session.commit()
-        r = client.get("/api/v1/export?days=30", headers=HEADERS)
+        r = client.get("/api/v1/export?days=30", headers=RISK_HEADERS)
         assert r.json()["summary"]["total_nodes"] == 0
 
-    def test_requires_api_key(self, client):
+    def test_401_without_any_key(self, client):
         r = client.get("/api/v1/export")
+        assert r.status_code == 401
+
+    def test_401_with_web_api_key_only(self, client):
+        # WEB_API_KEY is embedded in the public dashboard bundle; it must not
+        # be enough to dump the DB.
+        r = client.get("/api/v1/export", headers=HEADERS)
         assert r.status_code == 401
 
 
@@ -1815,3 +1864,72 @@ class TestExploitabilityGating:
         assert body["has_exposed_rpc"] is True
         assert body["cve_count"] == 1
         assert [c["cve_id"] for c in body["cves"]] == ["CVE-G1"]
+
+
+class TestShodanFieldGating:
+    """Shodan per-IP enrichment (open_ports, vulns, cpe, banner, os_info, isp,
+    org) is omitted without a RISK_ACCESS_TOKENS key; tags/hostname stay public
+    (they carry the Tor signal)."""
+
+    GATED_FIELDS = ("open_ports", "vulns", "cpe", "banner", "os_info", "isp", "org")
+
+    def _seed(self, db_session):
+        node = _make_node("10.6.0.1", tags_json='["tor"]', hostname="example.onion")
+        node.banner = "Bitcoin ABC"
+        node.os_info = "Linux"
+        node.isp = "Example ISP"
+        node.org = "Example Org"
+        node.open_ports_json = json.dumps([{"port": 8333}])
+        node.vulns_json = json.dumps(["CVE-2023-0001"])
+        node.cpe_json = json.dumps(["cpe:/a:bitcoin:bitcoin_core"])
+        db_session.add(node)
+        db_session.commit()
+        return node
+
+    def test_public_list_omits_shodan_fields(self, client, db_session, monkeypatch):
+        monkeypatch.delenv("RISK_ACCESS_TOKENS", raising=False)
+        self._seed(db_session)
+        r = client.get("/api/v1/nodes", headers=HEADERS)
+        assert r.status_code == 200
+        node = r.json()[0]
+        for field in self.GATED_FIELDS:
+            assert field not in node
+        assert node["tags"] == ["tor"]
+        assert node["hostname"] == "example.onion"
+
+    def test_token_list_includes_shodan_fields(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
+        self._seed(db_session)
+        r = client.get("/api/v1/nodes", headers=RISK_HEADERS)
+        assert r.status_code == 200
+        node = r.json()[0]
+        assert node["open_ports"] == [{"port": 8333}]
+        assert node["vulns"] == ["CVE-2023-0001"]
+        assert node["cpe"] == ["cpe:/a:bitcoin:bitcoin_core"]
+        assert node["banner"] == "Bitcoin ABC"
+        assert node["os_info"] == "Linux"
+        assert node["isp"] == "Example ISP"
+        assert node["org"] == "Example Org"
+        assert node["tags"] == ["tor"]
+        assert node["hostname"] == "example.onion"
+
+    def test_public_detail_omits_shodan_fields(self, client, db_session, monkeypatch):
+        monkeypatch.delenv("RISK_ACCESS_TOKENS", raising=False)
+        node = self._seed(db_session)
+        r = client.get(f"/api/v1/nodes/{node.id}", headers=HEADERS)
+        assert r.status_code == 200
+        body = r.json()
+        for field in self.GATED_FIELDS:
+            assert field not in body
+        assert body["tags"] == ["tor"]
+        assert body["hostname"] == "example.onion"
+
+    def test_token_detail_includes_shodan_fields(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
+        node = self._seed(db_session)
+        r = client.get(f"/api/v1/nodes/{node.id}", headers=RISK_HEADERS)
+        assert r.status_code == 200
+        body = r.json()
+        assert body["open_ports"] == [{"port": 8333}]
+        assert body["vulns"] == ["CVE-2023-0001"]
+        assert body["banner"] == "Bitcoin ABC"

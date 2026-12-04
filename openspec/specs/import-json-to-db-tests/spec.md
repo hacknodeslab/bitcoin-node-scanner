@@ -82,11 +82,17 @@ The test suite SHALL verify deduplication and skip logic.
 - **WHEN** `_import_node` is called with a dict that has no `"ip"` key
 - **THEN** the return value is `"skipped"`
 
-#### Scenario: RPC port triggers CRITICAL risk level
-- **WHEN** a node dict has `"port": 8332`
+#### Scenario: JSON-RPC signature triggers CRITICAL risk level
+- **WHEN** a node dict has `"port": 8332` and a banner containing `realm="jsonrpc"`
 - **THEN** `_analyze_risk_level` returns `"CRITICAL"` and `has_exposed_rpc` is `True`
 
----
+#### Scenario: Unverified RPC port is MEDIUM
+- **WHEN** a node dict has `"port": 8332`, no `product` and an empty banner
+- **THEN** `_analyze_risk_level` returns `"MEDIUM"` and `has_exposed_rpc` is `False`
+
+#### Scenario: Non-Bitcoin service on RPC port is not escalated
+- **WHEN** a node dict has `"port": 8332`, `"product": "OpenSSH"` and banner `SSH-2.0-OpenSSH_7.4`
+- **THEN** `_analyze_risk_level` returns `"LOW"` and `has_exposed_rpc` is `False`
 
 ### Requirement: _analyze_risk_level maps factors correctly
 The test suite SHALL verify risk classification logic.
