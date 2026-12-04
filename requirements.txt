@@ -11,6 +11,9 @@ sqlalchemy>=2.0.0
 psycopg2-binary>=2.9.0
 alembic>=1.13.0
 fastapi>=0.111.0
+# fastapi>=0.162's telemetry calls get_logger positionally; opentelemetry-api
+# 1.46.0 made the args keyword-only (upstream breakage). Cap until fastapi fixes it.
+opentelemetry-api>=1.44.0,<1.46.0
 uvicorn[standard]>=0.29.0
 python-multipart>=0.0.9
 geoip2>=4.8.0
