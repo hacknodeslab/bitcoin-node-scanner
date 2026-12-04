@@ -7,7 +7,7 @@ Create Date: 2026-12-04
 openspec peer-observer-altbitnodes-merge:
 - nodes.ip widened to 100 chars (onion v3 is 62, I2P b32 is 60);
 - nodes.network (ipv4|ipv6|onion|i2p|cjdns), backfilled from ip;
-- nodes.last_reachable_at, nodes.shodan_checked_at;
+- nodes.last_reachable_at, nodes.shodan_checked_at, nodes.banner_seen_at;
 - node_sightings: one row per (node, source).
 
 Guarded by inspector checks because `init_db()` (`_migrate_schema`) may already
@@ -55,6 +55,8 @@ def upgrade() -> None:
             batch.add_column(sa.Column('last_reachable_at', sa.DateTime(), nullable=True))
         if 'shodan_checked_at' not in cols:
             batch.add_column(sa.Column('shodan_checked_at', sa.DateTime(), nullable=True))
+        if 'banner_seen_at' not in cols:
+            batch.add_column(sa.Column('banner_seen_at', sa.DateTime(), nullable=True))
     op.execute(NETWORK_BACKFILL)
     if 'idx_nodes_network' not in indexes:
         op.create_index('idx_nodes_network', 'nodes', ['network'])
@@ -90,6 +92,6 @@ def downgrade() -> None:
         if name in indexes:
             op.drop_index(name, table_name='nodes')
     with op.batch_alter_table('nodes') as batch:
-        for name in ('network', 'last_reachable_at', 'shodan_checked_at'):
+        for name in ('network', 'last_reachable_at', 'shodan_checked_at', 'banner_seen_at'):
             if name in cols:
                 batch.drop_column(name)

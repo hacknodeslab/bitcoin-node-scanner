@@ -88,10 +88,13 @@ def _newest_with_user_agent(group: List[Sighting]) -> Optional[Sighting]:
 
 
 def _shodan_time(node: Node) -> Optional[datetime]:
-    """When Shodan last described the node: the last lookup; for rows imported
-    before that column existed, last_seen if they carry a banner. A node with
-    no Shodan data at all always follows its newest handshake."""
-    return node.shodan_checked_at or (node.last_seen if node.banner else None)
+    """When Shodan captured the stored banner (``banner_seen_at``, its own
+    timestamp — not when we looked it up). Rows imported before that column
+    existed fall back to last_seen if they carry a banner. A node with no
+    Shodan data at all always follows its newest handshake."""
+    if not node.banner:
+        return None
+    return node.banner_seen_at or node.last_seen
 
 
 def _takes_user_agent(node: Node, ua_s: Optional[Sighting]) -> bool:
@@ -138,7 +141,10 @@ class _SightingsImport:
             services=ua_s.services if ua_s else None,
             tags_json=json.dumps([TAG]),
             is_example=is_example_ip(address),
-            first_seen=self.now, last_seen=self.now,
+            # No scan observed this node: first/last_seen come from the
+            # sightings so period stats don't count it as scanned "now".
+            first_seen=min(s.seen_at for s in group),
+            last_seen=max(s.seen_at for s in group),
             last_reachable_at=max(s.seen_at for s in group),
             **cls,
         )

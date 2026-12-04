@@ -76,12 +76,13 @@ function isStale(node: NodeOut): boolean {
   return isOld(node.last_seen) && isOld(node.last_reachable_at);
 }
 
-/** Onion v3 / I2P addresses are 60+ chars: keep the head and the suffix. */
+/** Onion v3 / I2P addresses are 60+ chars: keep the head and the suffix.
+ * IPs (including long IPv6) are shown whole. */
 export function shortAddress(ip: string): string {
-  if (ip.length <= 30) return ip;
+  const lower = ip.toLowerCase();
+  if (!lower.endsWith(".onion") && !lower.endsWith(".i2p")) return ip;
   const dot = ip.indexOf(".");
-  const suffix = dot > 0 ? ip.slice(dot) : "";
-  return `${ip.slice(0, 12)}…${suffix}`;
+  return `${ip.slice(0, 12)}…${ip.slice(dot)}`;
 }
 
 function isTorNode(node: NodeOut): boolean {

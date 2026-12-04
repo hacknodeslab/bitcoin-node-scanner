@@ -137,6 +137,8 @@ def select_candidates(sightings: List[Sighting], now: datetime,
 def run(dry_run: bool = False, now: Optional[datetime] = None,
         hours: Optional[int] = None) -> Tuple[int, dict]:
     now = now or utcnow()
+    if hours is not None and hours < 1:
+        raise ValueError("hours must be >= 1")
     hours = hours or fresh_hours()
     s_path = safe_input_write(str(sightings_path()))
     c_path = safe_input_write(str(candidates_path()))

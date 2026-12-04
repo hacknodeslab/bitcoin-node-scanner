@@ -181,7 +181,9 @@ def cmd_import_sightings(args):
         return 1
     from src.safe_paths import UnsafePathError, safe_input_file
     try:
-        path = safe_input_file(args.file)
+        # One ~250-byte line per (address, port, source): with several sources
+        # this outgrows the 50 MB default for --ips lists.
+        path = safe_input_file(args.file, max_bytes=1024 * 1024 * 1024)
     except (UnsafePathError, FileNotFoundError) as exc:
         print(f"Error: {exc}")
         return 1

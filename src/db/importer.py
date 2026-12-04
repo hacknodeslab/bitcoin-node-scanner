@@ -186,8 +186,13 @@ def import_node(
         "banner": node_data.get("banner"),
     }
 
+    db_data["banner_seen_at"] = (
+        _parse_ts(node_data.get("timestamp_shodan")) if db_data["banner"] else None
+    )
     if _p2p_user_agent_is_fresher(existing, node_data):
+        # Keep the P2P identity whole: user-agent and the version stored with it.
         db_data["user_agent"] = existing.user_agent
+        db_data["version"] = existing.version
 
     # Classify the evidence the row will hold after this write: on an update,
     # fields omitted from the dump (None) keep their stored values.

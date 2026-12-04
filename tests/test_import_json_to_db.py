@@ -139,6 +139,13 @@ class TestImportFile:
         assert stats["imported"] == 3
         assert stats["errors"] == 0
 
+    def test_lookups_only_dump_counts_as_processed(self, db_setup, tmp_path):
+        f = tmp_path / "nodes_misses.json"
+        f.write_text(json.dumps({"nodes": [], "lookups": [{"ip": "9.9.9.9", "at": "2026-12-04T10:00:00"}]}))
+        importer = JSONImporter(verbose=False)
+        importer.import_file(str(f))
+        assert importer.stats["files_processed"] == 1
+
     def test_second_import_updates_not_re_inserts(self, db_setup, tmp_path):
         nodes = [make_node_dict(f"1.2.3.{i}") for i in range(3)]
         f = tmp_path / "nodes.json"

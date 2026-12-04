@@ -86,6 +86,7 @@ Stores information about scanned Bitcoin nodes.
 | last_seen | DateTime | Last Shodan/scan observation (derived-field writes never move it) |
 | last_reachable_at | DateTime | Newest P2P handshake seen by any peer source (`node_sightings`); null if only Shodan saw it |
 | shodan_checked_at | DateTime | Last Shodan host lookup of the address, hit or miss |
+| banner_seen_at | DateTime | When Shodan captured the stored banner (its own timestamp); compared with peer sightings to pick the fresher user-agent |
 
 **Indexes:** ip, ip+port (unique), last_seen, country_code, risk_level, is_vulnerable, network, last_reachable_at
 

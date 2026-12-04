@@ -285,6 +285,7 @@ def _migrate_schema(conn) -> None:
         ("network", "VARCHAR(8)"),
         ("last_reachable_at", "TIMESTAMP"),
         ("shodan_checked_at", "TIMESTAMP"),
+        ("banner_seen_at", "TIMESTAMP"),
     ):
         if name not in existing_cols:
             conn.execute(text(f"ALTER TABLE nodes ADD COLUMN {name} {ddl}"))

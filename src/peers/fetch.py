@@ -57,7 +57,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--output", default=None,
                         help="Output file under INPUT_DIR (default: <INPUT_DIR>/peers/alt-bitnodes.txt)")
     parser.add_argument("--dry-run", action="store_true",
-                        help="peers: print per-source counts, write nothing")
+                        help="peers: print per-source counts and write no outputs "
+                             "(the per-source download caches are still refreshed)")
     parser.add_argument("--hours", type=int, default=None,
                         help="peers: freshness window (default PEER_FRESH_HOURS, 48)")
     args = parser.parse_args(argv)
@@ -99,6 +100,9 @@ def main(argv: Optional[List[str]] = None) -> int:
 
 
 def _peers(args) -> int:
+    if args.hours is not None and args.hours < 1:
+        print("ERROR: --hours must be >= 1")
+        return 1
     try:
         code, summary = combined.run(dry_run=args.dry_run, hours=args.hours)
     except UnsafePathError as exc:

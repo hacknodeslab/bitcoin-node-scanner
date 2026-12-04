@@ -28,20 +28,35 @@ All collection runs unattended on the production host via systemd timers
 
 | Cadence | Chain |
 |---------|-------|
-| Daily 04:17 UTC | alt-bitnodes snapshot fetch → Shodan `--ips` host lookups → db-import → db-reclassify → db-link-cves → enrich-geo → db-enrich-ips → freshness report |
+| Daily 04:17 UTC | peer sightings fetch (alt-bitnodes, bitnod.es, peer-observer; last 48 h only) → import-sightings → Shodan `--ips` host lookups of fresh clearnet addresses not checked in 7 days → db-import → db-reclassify → db-link-cves → enrich-geo → db-enrich-ips → freshness report |
 | Weekly (Sun 05:23 UTC) | GeoLite2 download + re-enrich + guaranteed NVD/advisories refresh |
 
 Sources:
 
+Peer sources — each one reports addresses that answered a P2P `version`
+handshake, with the user-agent they sent. Only sightings from the last
+`PEER_FRESH_HOURS` (48) are used; details in `docs/peer-sources.md`:
+
 - **alt-bitnodes crawler** (ours): periodic P2P crawls producing a snapshot
   of reachable clearnet peers (standard version/verack handshakes only).
-- **Shodan**: per-IP host lookups (`--ips`) against the crawler's snapshot
-  union — banners, open ports, geo hints, Shodan-flagged vulns. Host lookups
+- **bitnod.es** daily CSV (third party, credits the ayeowch/bitnodes
+  crawler): IPv4, IPv6, onion and I2P addresses with user-agent. Rows are
+  dated, not timed, so a row counts from 00:00 UTC of its date. No licence
+  is stated: the raw file stays private and is never redistributed.
+- **peer-observer** (ours, node01 in AWS): its connectivity-check tries a
+  handshake with every address gossiped to the node (IPv4/IPv6 only) and
+  exports the successful ones to a private S3 bucket. This is the one
+  active probe we run — the same kind of contact a crawler makes.
+
+Every fresh address with a P2P user-agent becomes a node, overlay networks
+included, without Shodan; classification and CVE links come from that
+user-agent. Per-IP enrichment then applies to clearnet addresses only:
+
+- **Shodan**: per-IP host lookups (`--ips`) of fresh clearnet addresses —
+  banners, open ports, geo hints, Shodan-flagged vulns. Host lookups
   do not consume query credits on our plan (measured 2026-12-03: 0 query and
   0 scan credits for a 6,426-IP backfill — `openspec/changes/archive/
   2026-12-03-automate-ingestion-pipeline/design.md`).
-- **peer-observer** imports (manual, periodic): addr-observed node lists from
-  a peer-observer instance.
 - **NVD** CVE catalog, merged with **bitcoincore.org security advisories**
   (primary source for Core; advisories without CVEs get stable `BCADV-*`
   ids).
@@ -56,32 +71,35 @@ latest/`): **21,844 reachable nodes — 49.6% onion, 22.4% I2P, 27.9%
 clearnet** (method: classify each address by suffix; CJDNS counted
 separately, 8 nodes).
 
-Our ingestion currently covers the **clearnet** portion via Shodan plus the
-alt-bitnodes clearnet snapshot union; onion and I2P nodes enter only through
-peer-observer imports. Consequences:
+Since 2026-12-04 onion and I2P nodes enter through the bitnod.es source
+(a first run on 2026-12-04 saw 25,856 fresh addresses: 7,490 IPv4, 1,982
+IPv6, 12,140 onion, 4,244 I2P). Consequences:
 
-- The dataset is **clearnet-biased**: as of the measurement above, clearnet
-  is ~28% of the reachable network, so our figures describe the reachable
-  *clearnet* infrastructure, not the whole network.
+- Overlay coverage depends on **one third-party vantage** (bitnod.es) until
+  our own Tor/I2P crawling exists; clearnet is cross-checked by alt-bitnodes
+  and peer-observer. Compare figures with and without a source by filtering
+  `node_sightings.source`.
+- Overlay nodes carry only P2P data (user-agent, services): no banner,
+  ports, geo or IP reputation.
 - Shodan coverage inside clearnet is partial: the first automated run
   (2026-12-03) fetched 6,426 unique crawler IPs and stored 10,593 nodes;
   the crawler union and Shodan disagree both ways (crawler sees peers Shodan
   does not index; Shodan indexes hosts the crawl misses). Source overlap is
-  measurable per node via the `tags` column:
+  measurable per node via `node_sightings` (one row per node and peer
+  source; nodes with no row are Shodan-only):
 
   ```sql
-  -- counts dual-tagged nodes under each source they belong to
-  SELECT tag, COUNT(*) FROM (
-    SELECT 'peer-observer' AS tag FROM nodes WHERE tags_json LIKE '%peer-observer%'
-    UNION ALL SELECT 'alt-bitnodes' FROM nodes WHERE tags_json LIKE '%alt-bitnodes%'
-    UNION ALL SELECT 'shodan-only' FROM nodes
-      WHERE tags_json NOT LIKE '%peer-observer%'
-        AND tags_json NOT LIKE '%alt-bitnodes%'
-  ) GROUP BY tag;
+  SELECT source, COUNT(*) FROM node_sightings GROUP BY source
+  UNION ALL
+  SELECT 'shodan-only', COUNT(*) FROM nodes
+    WHERE id NOT IN (SELECT node_id FROM node_sightings);
   ```
 
-- Addresses churn: `last_seen` and the `/stats` freshness block expose how
-  stale the current view is; treat figures as dated snapshots.
+- Addresses churn: `last_reachable_at` (newest handshake from any peer
+  source) separates nodes answering now from nodes only seen in the past;
+  `GET /api/v1/nodes?reachable_within_hours=48` and the `reachable_count` in
+  `/stats` use it. `last_seen` is the last Shodan/scan observation. Treat
+  figures as dated snapshots.
 
 ## 4. Evidence-based classification
 
@@ -114,7 +132,10 @@ relink excluded **1,189 non-Core nodes** and resolved 3,606 wrong links.
 ## 5. Ethical considerations
 
 - Measurement is limited to standard P2P handshakes plus passive third-party
-  sources; no exploitation, no RPC interaction (see SECURITY.md).
+  sources; no exploitation, no RPC interaction (see SECURITY.md). The
+  handshakes come from our crawler and from peer-observer's connectivity-check
+  (from an AWS address, at most one successful contact per address per hour);
+  Pesquisa itself never connects to the nodes.
 - Public surfaces carry aggregates only; per-IP exploitability is gated
   (enforced in the API) and granted for research/operator use.
 - Retention: nodes keep their latest observed state plus per-scan
@@ -126,7 +147,11 @@ relink excluded **1,189 non-Core nodes** and resolved 3,606 wrong links.
 
 ## 6. Limitations
 
-- Clearnet bias (§3): onion/I2P infrastructure is underrepresented.
+- Overlay vantage (§3): onion/I2P figures rest on a single third-party
+  crawler; peer-observer's connectivity-check does not try overlay networks.
+- A bitnod.es row is dated, not timed: a node seen at 23:59 counts from
+  00:00 that day, so the 48 h window drops some live nodes rather than
+  admitting stale ones.
 - Snapshot lag: figures describe the last successful run; the freshness
   block in `GET /api/v1/stats` reports the age of each source.
 - Banner evidence depends on what Shodan last saw for a host; an unverified

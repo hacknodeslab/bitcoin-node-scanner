@@ -134,6 +134,7 @@ class JSONImporter:
                     if session is not None:
                         n = stamp_shodan_checks(session, lookups)
                         self.log(f"No nodes found in file; stamped {n} Shodan lookups")
+                        self.stats["files_processed"] += 1
                         return file_stats
             self.log("No nodes found in file")
             return file_stats

@@ -22,6 +22,11 @@ from pathlib import Path
 from typing import Dict, Iterable, Iterator, List, Optional, Tuple
 
 DEFAULT_FRESH_HOURS = 48
+# Column widths (nodes / node_sightings). Peer data is third-party text: a
+# user-agent may legitimately be 256 chars (Core's MAX_SUBVERSION_LENGTH).
+MAX_USER_AGENT = 255
+MAX_SERVICES = 50
+MAX_SOURCE = 40
 NETWORKS = ("ipv4", "ipv6", "onion", "i2p", "cjdns")
 IP_NETWORKS = ("ipv4", "ipv6")
 OVERLAY_NETWORKS = ("onion", "i2p", "cjdns")
@@ -180,11 +185,22 @@ class SourceReport:
         }
 
 
+def clip_fields(fields: dict) -> dict:
+    """Truncate free-text sighting fields to their column widths."""
+    if isinstance(fields.get("user_agent"), str):
+        fields["user_agent"] = fields["user_agent"][:MAX_USER_AGENT]
+    if isinstance(fields.get("services"), str):
+        fields["services"] = fields["services"][:MAX_SERVICES]
+    return fields
+
+
 class SightingCollector:
     """Applies normalisation + the freshness window for one source and keeps
     the newest sighting per (address, port)."""
 
     def __init__(self, source: str, cutoff: datetime, report: Optional[SourceReport] = None):
+        if len(source) > MAX_SOURCE:
+            raise ValueError(f"source name longer than {MAX_SOURCE} chars: {source[:60]}")
         self.source = source
         self.cutoff = cutoff
         self.report = report or SourceReport(source)
@@ -199,7 +215,7 @@ class SightingCollector:
             self.report.rejected[reason] += 1
             return
         address, port_n, network = norm
-        clean = {k: v for k, v in fields.items() if v not in ("", None)}
+        clean = clip_fields({k: v for k, v in fields.items() if v not in ("", None)})
         sighting = Sighting(address, port_n, network, seen_at, self.source, **clean)
         current = self._best.get((address, port_n))
         if current is None or sighting.seen_at > current.seen_at:

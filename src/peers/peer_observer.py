@@ -30,6 +30,8 @@ from .sightings import Sighting, SightingCollector, SourceReport, fresh_cutoff, 
 logger = logging.getLogger(__name__)
 
 SOURCE_PREFIX = "peer-observer"
+# node_sightings.source is 40 chars: "peer-observer:" + site.
+MAX_SITE = 40 - len(SOURCE_PREFIX) - 1
 FORMAT_VERSION = 1
 REQUIRED = ("address", "port", "last_success")
 
@@ -49,6 +51,12 @@ def configured_sites() -> List[Tuple[str, str]]:
         if parsed.scheme != "s3" or not parsed.netloc:
             raise ValueError(f"PEER_OBSERVER_S3_PREFIXES entry is not s3://bucket/site/: {prefix}")
         site = parsed.path.strip("/").split("/")[-1] or parsed.netloc
+        if len(site) > MAX_SITE:
+            raise ValueError(f"peer-observer site name longer than {MAX_SITE} chars: {site[:60]}")
+        if any(existing == site for existing, _ in sites):
+            # Two prefixes ending in the same segment would share one source
+            # name and silently overwrite each other's sightings.
+            raise ValueError(f"duplicate peer-observer site name '{site}' in PEER_OBSERVER_S3_PREFIXES")
         sites.append((site, prefix if prefix.endswith("/") else prefix + "/"))
     local = (os.getenv("PEER_OBSERVER_CONNECTIVITY_FILE") or "").strip()
     if local:

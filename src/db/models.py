@@ -109,6 +109,9 @@ class Node(Base):
     last_reachable_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     # Last Shodan host lookup for this address, hit or miss (drives --ips candidates).
     shodan_checked_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    # When Shodan captured the stored banner (its `timestamp`), not when we
+    # looked it up: compared with peer sightings to pick the fresher user-agent.
+    banner_seen_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 
     # Relationships
     scans: Mapped[List["Scan"]] = relationship(

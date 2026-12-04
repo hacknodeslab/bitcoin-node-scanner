@@ -20,7 +20,7 @@
 
 ## 4. Pesquisa repo
 
-- [ ] 4.1 `docs/METHODOLOGY.md`: peer-observer as an active handshake source (from an AWS IP; IPv4 and IPv6 only); `docs/risk-data-sources.md`: change its status from "dropped" to "wired via S3 export" (risk-data-sources and `docs/peer-sources.md` done; METHODOLOGY waits for the open `docs-refresh` PR)
+- [x] 4.1 `docs/METHODOLOGY.md`: peer-observer as an active handshake source (done; METHODOLOGY and data-policy updated after docs-refresh merged)
 - [x] 4.2 Update `peer-observer-altbitnodes-merge`: the adapter reads `reachable.csv` and `reachable.meta.json` from `PEER_OBSERVER_S3_PREFIXES` (`boto3`, standard AWS env vars) or `PEER_OBSERVER_CONNECTIVITY_FILE`, and refuses an unknown `format`
 
 ## 5. First week

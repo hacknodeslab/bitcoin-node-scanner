@@ -56,5 +56,5 @@
 ## 9. Docs and rollout
 
 - [x] 9.1 `.env.example` and `CLAUDE.md`: `PEER_FRESH_HOURS`, `BITNODES_CSV_ENABLED`, `PEER_OBSERVER_S3_PREFIXES` / `PEER_OBSERVER_CONNECTIVITY_FILE` / AWS reader vars, `SHODAN_RECHECK_DAYS`, the new commands
-- [ ] 9.2 `docs/METHODOLOGY.md`: sources, vantage, freshness rule, bitnod.es attribution and its unknown licence, overlay coverage and its limits; `docs/DATABASE.md`: the new columns and table (DATABASE.md and the new `docs/peer-sources.md` done; METHODOLOGY waits for the open `docs-refresh` PR, which rewrites it — then link `docs/peer-sources.md` from it)
+- [x] 9.2 `docs/METHODOLOGY.md`: sources, vantage, freshness rule, bitnod.es attribution and its unknown licence, overlay coverage and its limits; `docs/DATABASE.md`: the new columns and table (done; METHODOLOGY and data-policy updated after docs-refresh merged)
 - [x] 9.3 Local run against the live sources with `--dry-run`, then a real import on a copy of the DB; record counts per source and network in the PR

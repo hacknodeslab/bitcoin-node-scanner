@@ -541,3 +541,70 @@ def test_migrate_schema_adds_columns_and_backfills(tmp_path, monkeypatch):
         engine.dispose()
     finally:
         connection.close_db()
+
+
+# ---------------------------------------------------------------------------
+# /code-review fixes on PR 41
+# ---------------------------------------------------------------------------
+
+class TestReviewFixes:
+    def test_long_user_agent_clipped(self):
+        c = SightingCollector("s", NOW - timedelta(hours=48))
+        c.add("8.8.8.8", 8333, NOW, user_agent="/" + "x" * 300 + "/")
+        assert len(c.sightings()[0].user_agent) == 255
+
+    def test_source_name_too_long_rejected(self):
+        with pytest.raises(ValueError):
+            SightingCollector("x" * 41, NOW)
+
+    def test_site_name_length_and_duplicates(self, monkeypatch):
+        monkeypatch.delenv("PEER_OBSERVER_CONNECTIVITY_FILE", raising=False)
+        monkeypatch.setenv("PEER_OBSERVER_S3_PREFIXES", "s3://a/node01/,s3://b/node01/")
+        with pytest.raises(ValueError, match="duplicate"):
+            peer_observer.configured_sites()
+        monkeypatch.setenv("PEER_OBSERVER_S3_PREFIXES", "s3://a/" + "n" * 30 + "/")
+        with pytest.raises(ValueError, match="longer"):
+            peer_observer.configured_sites()
+
+    def test_recent_lookup_of_old_banner_does_not_block_fresh_handshake(self, session):
+        from src.db.models import Node
+        session.add(Node(ip="8.8.4.4", port=8333, network="ipv4", user_agent="/Satoshi:25.0.0/",
+                         banner="x", banner_seen_at=NOW - timedelta(days=21),
+                         shodan_checked_at=NOW - timedelta(hours=1),
+                         first_seen=NOW, last_seen=NOW))
+        session.commit()
+        _imp(session, [Sighting("8.8.4.4", 8333, "ipv4", NOW - timedelta(hours=5),
+                                "bitnodes", "/Satoshi:28.1.0/")])
+        assert _node(session, "8.8.4.4").user_agent == "/Satoshi:28.1.0/"
+
+    def test_sighting_created_node_takes_sighting_times(self, session):
+        t1, t2 = NOW - timedelta(hours=20), NOW - timedelta(hours=2)
+        _imp(session, [Sighting("8.8.8.8", 8333, "ipv4", t1, "bitnodes"),
+                       Sighting("8.8.8.8", 8333, "ipv4", t2, "alt-bitnodes")],
+             now=NOW + timedelta(hours=3))
+        n = _node(session, "8.8.8.8")
+        assert n.first_seen == t1
+        assert n.last_seen == t2
+
+    def test_import_records_banner_time_and_keeps_p2p_version(self, session):
+        from src.db.importer import import_dump
+        from src.db.models import Node
+        session.add(Node(ip="8.8.8.8", port=8333, network="ipv4", user_agent="/Satoshi:28.1.0/",
+                         version="70016", last_reachable_at=NOW - timedelta(hours=2),
+                         first_seen=NOW, last_seen=NOW))
+        session.commit()
+        import_dump([{"ip": "8.8.8.8", "port": 8333, "product": "/Satoshi:25.0.0/",
+                      "version": "0.21.0", "banner": "Version: 70015",
+                      "timestamp_shodan": "2026-11-10T08:00:00.000000"}], session)
+        session.commit()
+        session.expire_all()
+        n = _node(session, "8.8.8.8")
+        assert n.user_agent == "/Satoshi:28.1.0/"
+        assert n.version == "70016"
+        assert n.banner_seen_at == datetime(2026, 11, 10, 8, 0, 0)
+
+    def test_negative_hours_rejected(self, monkeypatch):
+        _stub_sources(monkeypatch, alt=[Sighting("8.8.8.8", 8333, "ipv4", NOW, "alt-bitnodes")])
+        with pytest.raises(ValueError):
+            combined.run(now=NOW, hours=-5)
+        assert not combined.sightings_path().exists()

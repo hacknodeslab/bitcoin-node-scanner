@@ -64,7 +64,7 @@ Turn the source off with `BITNODES_CSV_ENABLED=false`.
 ## Commands
 
 ```bash
-python -m src.peers.fetch peers --dry-run      # per-source and per-network counts, writes nothing
+python -m src.peers.fetch peers --dry-run      # per-source and per-network counts; writes no outputs (source caches still refresh)
 python -m src.peers.fetch peers                # data/peers/sightings.jsonl + shodan-candidates.txt
 python -m src.db.cli db-import-sightings data/peers/sightings.jsonl [--dry-run]
 python -m src.scanner --ips data/peers/shodan-candidates.txt --source-tag peer-sightings
