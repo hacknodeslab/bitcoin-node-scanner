@@ -3,9 +3,7 @@
 ## Purpose
 
 Enriches node IPs with passive reputation data from third-party sources (the AbuseIPDB check API and public IP blocklists matched locally) through a pluggable enricher protocol. Reputation is stored once per IP with per-source freshness, AbuseIPDB calls are bounded by a persistent daily quota, example IPs are never enriched, and a resumable `db-enrich-ips` command backfills the highest-risk nodes first. No traffic is ever sent to the nodes themselves.
-
 ## Requirements
-
 ### Requirement: Pluggable enricher protocol
 The system SHALL define an `Enricher` protocol in `src/enrichers/` with a `name` attribute, an `available()` method, and a batch `enrich(ips)` method returning a per-IP result for each IP it processed. The orchestrator SHALL discover enrichers from a single registry, so that adding a source requires only a new module, a registry entry, and its `<name>_checked_at` timestamp column.
 
@@ -159,3 +157,15 @@ The enrichment pipeline SHALL support abuse.ch feeds — Feodo Tracker and Threa
 #### Scenario: URLhaus not IP-compatible
 - **WHEN** no IP-shaped export exists for URLhaus at implementation time
 - **THEN** URLhaus is dropped and the decision is recorded in the docs
+
+### Requirement: Overlay networks are never enriched
+Candidate selection for every IP-reputation source and for MaxMind geo enrichment SHALL consider only nodes with network `ipv4` or `ipv6`. Onion, I2P and CJDNS addresses SHALL never be sent to an external service or matched against blocklists.
+
+#### Scenario: Onion node skipped
+- **WHEN** `db-enrich-ips` runs and the highest-risk node is an onion address
+- **THEN** it SHALL NOT be selected, and no request SHALL contain its address
+
+#### Scenario: CJDNS skipped by geo
+- **WHEN** `enrich-geo` runs over a node with network `cjdns`
+- **THEN** no geo lookup SHALL be made for it
+

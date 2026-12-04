@@ -3,10 +3,13 @@
 ## Purpose
 
 Defines the automated, timer-driven execution of the full data-ingestion chain on the production host: cadence configuration, Shodan credit-budget guards, per-stage failure isolation, run locking, and freshness verification at the end of each run, so the dataset never ages out silently.
-
 ## Requirements
 ### Requirement: Scheduled ingestion runs the full chain unattended
-The production host SHALL run the complete ingestion chain on a daily timer without manual intervention: fetch the alt-bitnodes snapshot union → Shodan `--ips` scan (source tag `alt-bitnodes`) → db-import → db-reclassify → db-link-cves → enrich-geo → db-enrich-ips → freshness report. The chain SHALL be implemented as one orchestrator (`scripts/run_ingestion.py`) so the identical run can also be launched manually for backfills. The db-reclassify stage SHALL recompute the persisted classification (`risk_level`, `has_exposed_rpc`, `is_dev_version`) with the current rules before CVE linking, so stored nodes stay coherent when the classification rules change; it SHALL be idempotent (a no-op when nothing changed).
+The production host SHALL run the complete ingestion chain on a daily timer without manual intervention: fetch-peers (every enabled sightings source, merged and filtered to the freshness window) → import-sightings → Shodan `--ips` scan of the fresh clearnet candidates (source tag `peer-sightings`) → db-import → db-reclassify → db-link-cves → enrich-geo → db-enrich-ips → freshness report. The chain SHALL be implemented as one orchestrator (`scripts/run_ingestion.py`) so the identical run can also be launched manually for backfills.
+
+The db-reclassify stage SHALL recompute the persisted classification (`risk_level`, `has_exposed_rpc`, `is_dev_version`) with the current rules before CVE linking, so stored nodes stay coherent when the classification rules change. It SHALL be idempotent (a no-op when nothing changed).
+
+import-sightings SHALL depend only on fetch-peers. The Shodan scan SHALL depend on fetch-peers and SHALL be skipped when the candidate list is empty. The SQLite backup SHALL be taken before import-sightings.
 
 #### Scenario: Daily timer fires
 - **WHEN** the ingestion systemd timer fires
@@ -15,6 +18,10 @@ The production host SHALL run the complete ingestion chain on a daily timer with
 #### Scenario: Manual backfill
 - **WHEN** an operator runs the orchestrator manually (e.g. `--full`)
 - **THEN** the same chain executes with the same logging and verification as a timer run
+
+#### Scenario: Shodan down, sightings still land
+- **WHEN** fetch-peers and import-sightings succeed and the Shodan scan fails
+- **THEN** the sightings SHALL be persisted, db-reclassify and db-link-cves SHALL still run, and the run SHALL exit non-zero
 
 ### Requirement: Shodan credit budget is measured and guarded
 Before any recurring cadence is enabled, the real credit cost of one full run SHALL be measured and recorded in the docs. The orchestrator SHALL support capping the scan volume (`INGESTION_MAX_IPS`), and the ingestion timer SHALL ship disabled until the measured budget is known and the cadence (daily vs lower) is chosen deliberately.
@@ -55,3 +62,11 @@ GeoLite2 databases SHALL be downloaded and re-applied (`enrich-geo`) on a weekly
 #### Scenario: Weekly NVD refresh
 - **WHEN** the weekly refresh runs
 - **THEN** `cve_entries` is refreshed from the NVD and node→CVE links are rebuilt via the existing auto-relink path
+
+### Requirement: Freshness report covers sources and networks
+The freshness report SHALL include, per source, the last successful fetch time and the number of fresh sightings. It SHALL also include node counts per network and the number of nodes with `last_reachable_at` within `PEER_FRESH_HOURS`.
+
+#### Scenario: Source silent for days
+- **WHEN** peer-observer has produced no sightings for 3 days
+- **THEN** the report SHALL show its last successful fetch time and zero fresh sightings
+

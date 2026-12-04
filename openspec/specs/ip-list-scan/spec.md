@@ -3,9 +3,7 @@
 ## Purpose
 
 Allows the Bitcoin node scanner to run from a caller-provided list of node IPs (e.g. a peer-observer export) using Shodan host lookups instead of search queries. Host lookups consume no query or scan credits, so this mode works even on credit-constrained plans, while producing node records equivalent to query-based scans.
-
 ## Requirements
-
 ### Requirement: Scan from a caller-provided IP list
 
 The scanner SHALL accept a `--ips <file>` mode that reads a list of node IPs from a file and looks each one up in Shodan, instead of discovering nodes via Shodan search queries.
@@ -148,3 +146,11 @@ The scanner SHALL accept `--source-tag <tag>` (matching `[a-z0-9][a-z0-9_-]{0,39
 #### Scenario: Empty run still writes a dump
 - **WHEN** no IP in the list yields a Bitcoin service
 - **THEN** the run SHALL write a JSON dump containing an empty list
+
+### Requirement: Dump lists every lookup
+The `--ips` JSON dump SHALL include a `lookups` list with every address the run looked up, whether it was found in Shodan or not, so the importer can stamp `shodan_checked_at`. Addresses not reached because of `--max-ips` or an aborted run SHALL NOT be listed.
+
+#### Scenario: Miss listed
+- **WHEN** a run looks up `1.1.1.1` (found) and `2.2.2.2` (not in Shodan)
+- **THEN** `lookups` SHALL contain both, and the matches SHALL contain only `1.1.1.1`
+
