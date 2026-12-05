@@ -6,6 +6,8 @@ import { request, requestWithHeaders, setCsrfToken, fetchProtected } from "./cli
 import type {
   AffectedNodesOut,
   CsrfTokenOut,
+  CveExposureOut,
+  MapsSeriesOut,
   NodeDetailOut,
   NodeGeoOut,
   NodeListParams,
@@ -15,6 +17,8 @@ import type {
   NostrStatsOut,
   ProtectedResult,
   ScanJobOut,
+  SeriesOut,
+  SnapshotsExportOut,
   StatsOut,
   StatsScope,
   VulnerabilitiesOut,
@@ -118,4 +122,38 @@ export async function getNostrRelays(
  */
 export function fetchL402Example(): Promise<ProtectedResult<unknown>> {
   return fetchProtected<unknown>("/l402/example");
+}
+
+/* --- time-series-phase-2: aggregated series ------------------------------ */
+
+export function getSeries(metric: string, days = 90): Promise<SeriesOut> {
+  return request<SeriesOut>("GET", "/stats/series", {
+    query: { metric, days },
+  });
+}
+
+export function getSeriesMaps(
+  name: string,
+  days = 90,
+  network?: string,
+): Promise<MapsSeriesOut> {
+  return request<MapsSeriesOut>("GET", "/stats/series/maps", {
+    query: { name, days, ...(network ? { network } : {}) },
+  });
+}
+
+export function getCveExposure(
+  cve: string,
+  days = 90,
+  network?: string,
+): Promise<CveExposureOut> {
+  return request<CveExposureOut>("GET", "/stats/series/cve-exposure", {
+    query: { cve, days, ...(network ? { network } : {}) },
+  });
+}
+
+export function getSnapshotsExport(days = 90): Promise<SnapshotsExportOut> {
+  return request<SnapshotsExportOut>("GET", "/stats/snapshots", {
+    query: { days },
+  });
 }

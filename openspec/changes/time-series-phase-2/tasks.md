@@ -27,18 +27,18 @@
 
 ## 5. Frontend: componentes de gráficos
 
-- [ ] 5.1 Componentes SVG en `frontend/components/trends/`: `LineChart` (multi-serie), `StackedAreaChart`, `BarChart`; colores solo vía design tokens (variables CSS), tooltip por hover, huecos sin interpolar, `aria-label` o tabla alternativa por gráfico
-- [ ] 5.2 Tipos TypeScript de las respuestas de series en `frontend/lib/` (SeriesOut, MapsOut, CveExposureOut) alineados con los modelos del backend
-- [ ] 5.3 Tests de componentes (vitest): escalado con 0/1/N puntos, huecos sin interpolar, estado vacío, `aria-label` presente, cambio de tema (colores desde CSS, no de props hardcoded)
+- [x] 5.1 Componentes SVG en `frontend/components/trends/`: `LineChart` (multi-serie), `StackedAreaChart`, `BarChart`; colores solo vía design tokens (variables CSS), tooltip por hover, huecos sin interpolar, `aria-label` o tabla alternativa por gráfico
+- [x] 5.2 Tipos TypeScript de las respuestas de series en `frontend/lib/` (SeriesOut, MapsOut, CveExposureOut) alineados con los modelos del backend
+- [x] 5.3 Tests de componentes (vitest): escalado con 0/1/N puntos, huecos sin interpolar, estado vacío, `aria-label` presente, cambio de tema (colores desde CSS, no de props hardcoded)
 
 ## 6. Frontend: vista `/trends`
 
-- [ ] 6.1 Ruta `frontend/app/trends/` + entrada en TopNav; fetch con SWR de los endpoints de series
-- [ ] 6.2 Tarjetas: reparto por red (stacked `net_*`), adopción de versiones (top-N + "other"), alcanzables vs total, % vulnerable + RPC verificado, churn (barras), concentración ASN/país
-- [ ] 6.3 Tarjeta de exposición por CVE: selector de CVE del catálogo, línea `affected_pct`, marcador "disclosure" en `published`, tooltip con días desde la divulgación, aviso de inicio de historia (2026-12-05)
-- [ ] 6.4 Atribución al pie de las tarjetas geo y de versiones (campo `attribution` de la API)
-- [ ] 6.5 Estados por tarjeta: loading, error parcial (el resto carga), vacío con fecha de inicio de historia
-- [ ] 6.6 Test de la vista: render con fixtures de series; fallo de una serie no rompe las demás
+- [x] 6.1 Ruta `frontend/app/trends/` + entrada en TopNav; fetch con SWR de los endpoints de series
+- [x] 6.2 Tarjetas: reparto por red (stacked `net_*`), adopción de versiones (top-N + "other"), alcanzables vs total, % vulnerable + RPC verificado, churn (barras), concentración ASN/país
+- [x] 6.3 Tarjeta de exposición por CVE: selector de CVE del catálogo, línea `affected_pct`, marcador "disclosure" en `published`, tooltip con días desde la divulgación, aviso de inicio de historia (2026-12-05)
+- [x] 6.4 Atribución al pie de las tarjetas geo y de versiones (campo `attribution` de la API)
+- [x] 6.5 Estados por tarjeta: loading, error parcial (el resto carga), vacío con fecha de inicio de historia
+- [x] 6.6 Test de la vista: render con fixtures de series; fallo de una serie no rompe las demás
 
 ## 7. Docs y cierre
 

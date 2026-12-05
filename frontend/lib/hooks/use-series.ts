@@ -1,0 +1,38 @@
+"use client";
+
+import useSWR from "swr";
+import { getCveExposure, getSeries, getSeriesMaps } from "../api/endpoints";
+import type { CveExposureOut, MapsSeriesOut, SeriesOut } from "../api/types";
+
+/**
+ * Aggregated daily series (openspec time-series-phase-2). All three endpoints
+ * are public aggregates; data changes once per day after the ingestion run,
+ * so there is no refresh interval — just focus revalidation.
+ */
+
+export function useSeries(metric: string, days = 90) {
+  const { data, error, isLoading } = useSWR<SeriesOut>(
+    `/api/v1/stats/series?metric=${metric}&days=${days}`,
+    () => getSeries(metric, days),
+    { revalidateOnFocus: true },
+  );
+  return { series: data, error, isLoading };
+}
+
+export function useMapsSeries(name: string, days = 90, network?: string) {
+  const { data, error, isLoading } = useSWR<MapsSeriesOut>(
+    `/api/v1/stats/series/maps?name=${name}&days=${days}${network ? `&network=${network}` : ""}`,
+    () => getSeriesMaps(name, days, network),
+    { revalidateOnFocus: true },
+  );
+  return { maps: data, error, isLoading };
+}
+
+export function useCveExposure(cve: string | null, days = 90) {
+  const { data, error, isLoading } = useSWR<CveExposureOut>(
+    cve ? `/api/v1/stats/series/cve-exposure?cve=${cve}&days=${days}` : null,
+    () => getCveExposure(cve as string, days),
+    { revalidateOnFocus: true },
+  );
+  return { exposure: data, error, isLoading };
+}
