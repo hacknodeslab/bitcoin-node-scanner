@@ -23,7 +23,7 @@
 
 - [ ] 4.1 `SnapshotRepository.range(days)` con filas completas y `payload_json` parseado
 - [ ] 4.2 Endpoint `GET /api/v1/stats/snapshots` (público — D5: su contenido ya es público punto a punto; `days` default 90, `Query(ge=1, le=365)`; cabecera `Cache-Control: public, max-age=3600`; campo `attribution` con el crédito a MaxMind GeoLite2)
-- [ ] 4.3 Tests: acceso anónimo → 200 con filas completas y payload parseado; `days` fuera de rango → 422; cabecera `Cache-Control: public, max-age=3600` exacta; `attribution` presente
+- [ ] 4.3 Tests: acceso anónimo → 200 con filas completas y payload parseado; `days` fuera de rango → 422; cabecera `Cache-Control: public, max-age=3600` exacta; `attribution` con los créditos a MaxMind GeoLite2 y a bitnod.es (ayeowch/bitnodes crawler)
 
 ## 5. Frontend: componentes de gráficos
 
