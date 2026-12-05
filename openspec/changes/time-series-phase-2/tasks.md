@@ -22,8 +22,8 @@
 ## 4. Export bulk
 
 - [ ] 4.1 `SnapshotRepository.range(days)` con filas completas y `payload_json` parseado
-- [ ] 4.2 Endpoint `GET /api/v1/stats/snapshots` (acceso según decisión D5 pendiente: risk token → 401 sin token, o público con límite de rango y caché; `days` default 90, `Query(ge=1, le=365)`)
-- [ ] 4.3 Tests: acceso según D5; filas completas con payload parseado; `days` fuera de rango → 422
+- [ ] 4.2 Endpoint `GET /api/v1/stats/snapshots` (público — D5: su contenido ya es público punto a punto; `days` default 90, `Query(ge=1, le=365)`; cabecera de caché coherente con la cadencia diaria)
+- [ ] 4.3 Tests: acceso anónimo → 200 con filas completas y payload parseado; `days` fuera de rango → 422; cabecera de caché presente
 
 ## 5. Frontend: componentes de gráficos
 
@@ -44,5 +44,5 @@
 
 - [ ] 7.1 `docs/API.md`: documentar los tres endpoints nuevos con sus reglas de acceso, validación y atribución
 - [ ] 7.2 `docs/METHODOLOGY.md`: sección de time-to-patch (denominador sin `unknown`, marcador = divulgación y su sesgo, `catalog_version` y recálculo con el catálogo vigente)
-- [ ] 7.3 `docs/data-policy.md`: reflejar la decisión D5 sobre el export bulk (enmienda de Redistribution si queda gated; nada que hacer si queda público)
+- [ ] 7.3 `docs/data-policy.md`: sin enmienda necesaria (el export bulk es público); añadir el endpoint a la lista de datasets que se publican abiertamente
 - [ ] 7.4 Verificación end-to-end en local: pipeline de un día → endpoints → `/trends` renderiza; luego despliegue y comprobación en producción de que `version_dist_by_net` y la nueva base de concentración aparecen en el snapshot del día

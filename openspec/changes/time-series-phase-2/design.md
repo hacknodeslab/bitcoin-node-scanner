@@ -59,12 +59,11 @@ Además, `asn_top10` y `country_top10` pasan a calcularse sobre **nodos alcanzab
 
 - **Por qué ahora**: la comparación clearnet/onion/I2P fue la aportación fuerte del análisis del censo; añadir la clave hoy cuesta una consulta GROUP BY y empieza a acumular historia inmediatamente.
 
-### D5: Export bulk tras risk token
+### D5: Export bulk público
 
-`GET /api/v1/stats/snapshots?days=N` (default 90, máx. 365, fuera de rango → 422) → `{snapshots: [{date, ...contadores, payload}]}` con `payload_json` parseado. Requiere risk token (`is_risk_token`), mismo patrón que los campos gated de nodos; sin token válido responde 401. Parámetro `days` por coherencia con el resto de la API de series.
+`GET /api/v1/stats/snapshots?days=N` (default 90, máx. 365, fuera de rango → 422) → `{snapshots: [{date, ...contadores, payload}]}` con `payload_json` parseado. Público, con el mismo parámetro `days` que el resto de la API de series y cabecera de caché coherente con la cadencia diaria del snapshot.
 
-- **Por qué gated si son agregados**: el volcado bulk de toda la historia en una llamada se reserva a investigadores conocidos (tokens repartidos a mano); el contenido sigue siendo 100% agregados. Se enmienda la sección Redistribution de `docs/data-policy.md` (no solo una nota) para recogerlo.
-- *Nota de revisión: Claude argumenta que este gate no protege nada (todo el contenido ya es público punto a punto) y contradice la política; alternativa sobre la mesa: hacerlo público con límite de rango y caché. Pendiente de decisión del maintainer.*
+- **Por qué público**: todo su contenido ya es público punto a punto (`/stats/series` y `/stats/series/maps`), así que un gate no protegería nada y contradiría `docs/data-policy.md` ("datasets we publish openly: aggregate time series and counts"). El export es la forma cómoda de descargar el dataset agregado completo — coherente con el relato de "open datasets" del grant. La capa gated para investigadores sigue siendo la per-IP que ya existe (risk token en nodos).
 
 ### D6: Vista `/trends` con gráficos por tarjeta
 

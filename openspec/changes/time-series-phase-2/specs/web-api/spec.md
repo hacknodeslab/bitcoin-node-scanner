@@ -56,18 +56,18 @@
 - **WHEN** un cliente sin `X-API-Key` solicita el endpoint
 - **THEN** recibe la serie completa
 
-### Requirement: Export bulk de snapshots tras risk token
+### Requirement: Export bulk de snapshots
 
-`GET /api/v1/stats/snapshots?days=<n>` SHALL devolver `{snapshots: [{date, ...todos_los_contadores, payload}]}` con `payload_json` parseado a objeto, ordenado por fecha ascendente. `days` por defecto 90, máximo 365; valores fuera de rango SHALL devolver 422. El endpoint SHALL requerir un risk token válido (`RISK_ACCESS_TOKENS`, mismo gate que los campos per-IP): sin token válido responde 401. El contenido SHALL seguir siendo exclusivamente agregados — ninguna dirección ni identificador por nodo.
+`GET /api/v1/stats/snapshots?days=<n>` SHALL devolver `{snapshots: [{date, ...todos_los_contadores, payload}]}` con `payload_json` parseado a objeto, ordenado por fecha ascendente. `days` por defecto 90, máximo 365; valores fuera de rango SHALL devolver 422. El endpoint SHALL ser público (sin `X-API-Key` ni token de riesgo): su contenido son los mismos agregados que `/stats/series` y `/stats/series/maps` ya publican punto a punto (`docs/data-policy.md`). La respuesta SHALL incluir cabeceras de caché coherentes con la cadencia diaria del snapshot. El contenido SHALL seguir siendo exclusivamente agregados — ninguna dirección ni identificador por nodo.
 
-#### Scenario: Con risk token
-- **WHEN** un cliente con risk token válido solicita el rango por defecto
+#### Scenario: Acceso anónimo
+- **WHEN** un cliente sin `X-API-Key` solicita el rango por defecto
 - **THEN** recibe las filas completas de los últimos 90 días con el payload parseado
-
-#### Scenario: Sin risk token
-- **WHEN** un cliente sin token, o con una `X-API-Key` que no es risk token, solicita el endpoint
-- **THEN** recibe 401
 
 #### Scenario: Cap de rango
 - **WHEN** se solicita `days=366`
 - **THEN** se responde 422
+
+#### Scenario: Respuesta cacheable
+- **WHEN** se solicita el endpoint
+- **THEN** la respuesta incluye cabeceras de caché coherentes con la cadencia diaria del snapshot
