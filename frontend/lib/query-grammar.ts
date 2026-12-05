@@ -41,7 +41,8 @@ export type Scope = "fresh" | "all";
 export interface ParseResult {
   filters: ExplorerFilters;
   warnings: string[];
-  /** `fresh` unless the query says `fresh=all` (openspec dashboard-fresh-by-default). */
+  /** `fresh` unless the query says `fresh=all` (openspec dashboard-fresh-by-default).
+   * With several `fresh=` tokens the last valid one wins; invalid ones only warn. */
   scope: Scope;
 }
 
@@ -216,7 +217,7 @@ export function tokensToFilters(tokens: QueryToken[]): ParseResult {
  */
 export function withScope(query: string, scope: Scope): string {
   const rest = query
-    .replace(/(^|\s)fresh=("[^"]*"|\S*)/gi, " ")
+    .replace(/(?<=^|\s|")fresh=("[^"]*"|[^\s"]*)/gi, " ")
     .replace(/\s+/g, " ")
     .trim();
   if (scope === "fresh") return rest;

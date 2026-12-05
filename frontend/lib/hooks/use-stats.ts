@@ -19,6 +19,9 @@ export function useStats(scope?: StatsScope) {
       refreshInterval: 30_000,
       revalidateOnFocus: true,
       refreshWhenHidden: false,
+      // Keep the other scope's numbers on screen while the new one loads,
+      // so the STALE toggle is not unmounted (and keeps keyboard focus).
+      keepPreviousData: true,
     },
   );
 

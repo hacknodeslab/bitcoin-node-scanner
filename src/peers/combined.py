@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 from ..example_ips import is_example_ip
+from ..node_freshness import stale_threshold_days
 from ..safe_paths import input_root, safe_input_write
 from . import alt_bitnodes, bitnodes_csv, peer_observer
 from .alt_bitnodes import format_entry
@@ -145,14 +146,23 @@ def select_candidates(sightings: List[Sighting], now: datetime,
     return [format_entry(*addr) for _, _, addr in keep]
 
 
+def known_recheck_days(recheck: int, stale_days: int) -> int:
+    """Days after which a known Shodan node is looked up again: no later than
+    ``SHODAN_RECHECK_DAYS`` and one day before scan freshness expires, so a
+    daily run refreshes it before ``STALE_THRESHOLD_DAYS`` (the lookup time
+    can trail the scan's ``last_seen`` by minutes, which would otherwise make
+    it due one run too late)."""
+    return max(1, min(recheck, stale_days - 1))
+
+
 def known_rechecks(session, now: datetime, recheck: int,
                    exclude_ips: Iterable[str] = ()) -> List[Tuple[str, int]]:
     """Clearnet nodes Shodan already knows (they carry a banner) whose last
-    lookup is older than ``recheck`` days: never-checked first, then oldest.
-    One ``(ip, port)`` per IP — host lookups are per IP. Without this, nodes
-    no P2P crawler sees (exposed RPC on 8332) would go stale after
-    ``STALE_THRESHOLD_DAYS`` even while Shodan still has them
-    (openspec dashboard-fresh-by-default)."""
+    lookup is older than ``recheck`` days: never-checked IPs first, then the
+    oldest. Every known port of an IP is listed so the scanner accepts each
+    service; ``read_ip_list`` merges them into one host lookup. Without this,
+    nodes no P2P crawler sees (exposed RPC on 8332) would go stale even while
+    Shodan still has them (openspec dashboard-fresh-by-default)."""
     from sqlalchemy import or_, select
 
     from ..db.models import Node
@@ -165,15 +175,17 @@ def known_rechecks(session, now: datetime, recheck: int,
                or_(Node.shodan_checked_at.is_(None), Node.shodan_checked_at < cutoff))
     ).all()
     skip = set(exclude_ips)
-    best: Dict[str, tuple] = {}
+    order: Dict[str, tuple] = {}
+    ports: Dict[str, set] = {}
     for ip, port, checked, seen in rows:
         if ip in skip or is_example_ip(ip):
             continue
-        key = (checked is not None, checked or datetime.min, seen or datetime.min, port)
-        if ip not in best or key < best[ip][0]:
-            best[ip] = (key, port)
-    ordered = sorted(best.items(), key=lambda kv: kv[1][0])
-    return [(ip, port) for ip, (_, port) in ordered]
+        key = (checked is not None, checked or datetime.min, seen or datetime.min)
+        if ip not in order or key < order[ip]:
+            order[ip] = key
+        ports.setdefault(ip, set()).add(port)
+    return [(ip, port) for ip in sorted(order, key=lambda i: (order[i], i))
+            for port in sorted(ports[ip])]
 
 
 def shodan_rechecks(now: datetime, exclude_ips: Iterable[str]) -> Optional[List[str]]:
@@ -184,7 +196,8 @@ def shodan_rechecks(now: datetime, exclude_ips: Iterable[str]) -> Optional[List[
         with get_db_session() as session:
             if session is None:
                 return []
-            addrs = known_rechecks(session, now, recheck_days(), exclude_ips)
+            days = known_recheck_days(recheck_days(), stale_threshold_days())
+            addrs = known_rechecks(session, now, days, exclude_ips)
     except Exception as exc:
         logger.warning("known-node Shodan rechecks unavailable (%s); skipped this run", exc)
         return None

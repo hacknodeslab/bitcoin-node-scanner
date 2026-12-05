@@ -139,10 +139,16 @@ export interface NodeGeoOut {
 /** `fresh`: only nodes reachable within `fresh_rule.reachable_hours` or scanned within `fresh_rule.scanned_days`. */
 export type StatsScope = "fresh" | "all";
 
+/** The fresh rule's windows (src/node_freshness.py). */
+export interface FreshRule {
+  reachable_hours: number;
+  scanned_days: number;
+}
+
 export interface StatsOut {
   /** Scope the node counts were computed in (stale_count is the nodes left out either way). */
   scope?: StatsScope;
-  fresh_rule?: { reachable_hours: number; scanned_days: number };
+  fresh_rule?: FreshRule;
   total_nodes: number;
   by_risk_level: Partial<Record<RiskLevel, number>>;
   by_country: Record<string, number>;

@@ -75,7 +75,6 @@ export function StatsStrip(props: StatsStripProps = {}) {
   // so its in-flight loading/error state can't drown out the explicit prop.
   const hasInjectedData = props.data !== undefined;
   const data = hasInjectedData ? props.data : hook.stats;
-  const isLoading = hasInjectedData ? false : (props.loading ?? hook.isLoading);
   const error = hasInjectedData ? null : (props.error ?? hook.error);
 
   if (error) {
@@ -86,7 +85,9 @@ export function StatsStrip(props: StatsStripProps = {}) {
     );
   }
 
-  if (isLoading || !data) {
+  // Skeleton only when there is nothing to show; during a scope switch the
+  // hook keeps the previous numbers so the focused STALE toggle survives.
+  if (!data || props.loading) {
     const placeholders = ["TOTAL", "EXPOSED", "STALE", "TOR", "OK"];
     return (
       <div className="grid grid-cols-5 gap-[1px] bg-border" data-testid="stats-strip-loading">

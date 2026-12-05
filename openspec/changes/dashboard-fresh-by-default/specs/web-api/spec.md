@@ -5,7 +5,7 @@ The system SHALL expose `GET /api/v1/stats` returning aggregate scan statistics.
 
 #### Scenario: Stats returns summary counts
 - **WHEN** `GET /api/v1/stats` is called with a valid API key
-- **THEN** the response SHALL return JSON with: `total_nodes`, `by_risk_level` (object), `by_country` (top 10), `vulnerable_versions_count`, `last_scan_at`
+- **THEN** the response SHALL return JSON with: `total_nodes`, `by_risk_level` (object), `by_country` (top 10), `vulnerable_nodes_count`, `last_scan_at`
 
 #### Scenario: Default scope is all
 - **WHEN** `GET /api/v1/stats` is called without `scope`

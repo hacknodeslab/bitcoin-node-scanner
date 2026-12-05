@@ -14,7 +14,7 @@ import {
 } from "./explorer-context";
 import { StatsStrip } from "./StatsStrip";
 import { parseQueryToFilters, withScope, type ExplorerFilters } from "@/lib/query-grammar";
-import { useNodes, useScanJob } from "@/lib/hooks";
+import { useNodes, useScanJob, useStats } from "@/lib/hooks";
 import { useTheme } from "@/components/providers/ThemeProvider";
 import { useRiskToken } from "@/lib/risk-token";
 
@@ -95,6 +95,10 @@ export function Explorer() {
     return gated && riskMin !== null ? { ...scoped, risk_min: riskMin } : scoped;
   }, [filters, scope, gated, riskMin]);
 
+  // Same SWR key as the strip's request (deduped): the table's STALE pill
+  // uses the windows the counts were computed with.
+  const freshRule = useStats(scope).stats?.fresh_rule;
+
   const toggleScope = useCallback(() => {
     setAppliedQuery((q) => withScope(q, scope === "fresh" ? "all" : "fresh"));
   }, [scope]);
@@ -143,6 +147,7 @@ export function Explorer() {
           filters={tableFilters}
           selectedIp={selectedIp}
           onSelectNode={setSelectedIp}
+          freshRule={freshRule}
         />
       </main>
       <ExplorerFooter job={scanJob.job ?? null} onStart={startScan} />

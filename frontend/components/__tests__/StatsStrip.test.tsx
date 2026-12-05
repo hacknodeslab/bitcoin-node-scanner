@@ -89,6 +89,14 @@ describe("StatsStrip", () => {
     expect(clicks).toBe(1);
   });
 
+  it("keeps the tiles (and the focused STALE toggle) while new data loads", () => {
+    render(<StatsStrip data={{ ...FIXTURE, scope: "fresh" }} onToggleScope={() => {}} />);
+    const stale = screen.getByTestId("stat-tile-STALE");
+    stale.focus();
+    expect(screen.queryByTestId("stats-strip-loading")).toBeNull();
+    expect(document.activeElement).toBe(stale);
+  });
+
   it("the STALE tile is plain without onToggleScope", () => {
     render(<StatsStrip data={FIXTURE} />);
     expect(screen.getByTestId("stat-tile-STALE").tagName).toBe("DIV");

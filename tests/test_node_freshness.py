@@ -227,4 +227,12 @@ def test_known_rechecks(db_session):
     ])
     db_session.commit()
     out = combined.known_rechecks(db_session, now, 7, exclude_ips={"9.9.9.9"})
-    assert out == [("6.6.6.6", 8332), ("5.5.5.5", 8332)]
+    # every known port of a due IP, so the scanner keeps each service
+    assert out == [("6.6.6.6", 8332), ("5.5.5.5", 8332), ("5.5.5.5", 8333)]
+
+
+def test_known_recheck_days_runs_before_scan_freshness_expires():
+    from src.peers import combined
+    assert combined.known_recheck_days(7, 7) == 6
+    assert combined.known_recheck_days(3, 7) == 3
+    assert combined.known_recheck_days(7, 1) == 1

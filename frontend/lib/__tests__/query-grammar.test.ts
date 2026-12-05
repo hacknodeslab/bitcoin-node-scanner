@@ -232,5 +232,17 @@ describe("fresh scope", () => {
     expect(withScope('country="United States" fresh=true', "all")).toBe(
       'country="United States" fresh=all',
     );
+    // a token right after a closing quote is still a token
+    expect(withScope('country="United States"fresh=all', "fresh")).toBe(
+      'country="United States"',
+    );
+  });
+
+  it("several fresh= tokens: the last valid one wins, invalid ones only warn", () => {
+    expect(parseQueryToFilters("fresh=all fresh=true").scope).toBe("fresh");
+    expect(parseQueryToFilters("fresh=true fresh=all").scope).toBe("all");
+    const mixed = parseQueryToFilters("fresh=all fresh=maybe");
+    expect(mixed.scope).toBe("all");
+    expect(mixed.warnings[0]).toMatch(/fresh=maybe/);
   });
 });

@@ -48,7 +48,10 @@ Shodan within `SHODAN_RECHECK_DAYS` (7) go to the daily `--ips` scan; misses
 are remembered (`shodan_checked_at`) so they are not looked up again every day.
 The same file then re-checks clearnet nodes Shodan already knows (exposed
 RPC and other nodes no P2P crawler sees) once their last lookup is older than
-`SHODAN_RECHECK_DAYS`, so they stay fresh while Shodan still has them.
+`min(SHODAN_RECHECK_DAYS, STALE_THRESHOLD_DAYS − 1)` days, so a daily run
+refreshes them before they go stale while Shodan still has them. A run that
+fails or is capped by `INGESTION_MAX_IPS` can still let some go stale until
+the next successful one.
 
 When a peer source saw a node answer after Shodan captured its banner, the
 P2P user-agent wins: a fresh handshake beats a cached banner.
