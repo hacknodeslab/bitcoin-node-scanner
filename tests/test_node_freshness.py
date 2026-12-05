@@ -122,7 +122,8 @@ def test_counts_add_up(db_session, seeded):
 
 def test_scoped_counts(db_session, seeded):
     repo, now = NodeRepository(db_session), _now()
-    assert repo.count_exposed() == 2 and repo.count_exposed(now) == 1
+    assert repo.count_exposed() == 2
+    assert repo.count_exposed(now) == 1
     assert repo.count_by_network(now) == {"ipv4": 2, "onion": 1}
     assert repo.count_by_risk_level(now) == {"LOW": 2, "HIGH": 1}
     assert repo.count_vulnerable(now) == 1
@@ -152,7 +153,8 @@ def test_geo_and_derived_writes_keep_stale_nodes_stale(db_session, seeded):
     assert repo.count_all(_now()) == before
     never = db_session.get(Node, seeded["never"])
     db_session.refresh(never)
-    assert never.geo_country_code == "DE" and never.risk_level == "MEDIUM"
+    assert never.geo_country_code == "DE"
+    assert never.risk_level == "MEDIUM"
     assert never.last_seen < _now() - timedelta(days=9)
 
 
