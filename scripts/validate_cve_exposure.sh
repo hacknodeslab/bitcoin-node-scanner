@@ -19,13 +19,15 @@ from datetime import datetime, timedelta, timezone
 from src.node_identity import core_version
 
 db = sqlite3.connect(sys.argv[1])
+db.execute("BEGIN")  # one read snapshot for the whole report
 cut = (datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=48)).strftime(
     "%Y-%m-%d %H:%M:%S"
 )
 rows = db.execute(
     "SELECT id, user_agent, banner FROM nodes WHERE last_reachable_at >= ?", (cut,)
 ).fetchall()
-den = len({r[0] for r in rows if core_version(r[1], r[2])})
+core_ids = {r[0] for r in rows if core_version(r[1], r[2])}
+den = len(core_ids)
 print("reachable 48h:", len(rows), "with core_version:", den)
 
 # Reference table: exposed % of reachable nodes, backport-aware, from
@@ -46,18 +48,23 @@ his = {
     "CVE-2026-117350": 6.4,
     "CVE-2026-117346": 81.9,
 }
-links = dict(
-    db.execute(
-        "SELECT cve_id, COUNT(*) FROM node_vulnerabilities "
-        "WHERE resolved_at IS NULL AND node_id IN "
-        "(SELECT id FROM nodes WHERE last_reachable_at >= ?) GROUP BY cve_id",
-        (cut,),
-    ).fetchall()
-)
+links = {}
+for node_id, cve_id in db.execute(
+    "SELECT node_id, cve_id FROM node_vulnerabilities "
+    "WHERE resolved_at IS NULL AND node_id IN "
+    "(SELECT id FROM nodes WHERE last_reachable_at >= ?)",
+    (cut,),
+):
+    if node_id in core_ids:
+        links[cve_id] = links.get(cve_id, 0) + 1
 cat = dict(db.execute("SELECT cve_id, source FROM cve_entries").fetchall())
+db.rollback()
 print("{:<28} {:>7} {:>7}  source".format("CVE", "ours%", "his%"))
 for c, h in his.items():
     n = links.get(c, 0)
-    pct = 100.0 * n / den if den else 0.0
+    if den == 0:
+        print("{:<28} {:>7} {:>6.1f}%  {}".format(c, "N/A", h, cat.get(c, "MISSING")))
+        continue
+    pct = 100.0 * n / den
     print("{:<28} {:>6.1f}% {:>6.1f}%  {}".format(c, pct, h, cat.get(c, "MISSING")))
 PYEOF
