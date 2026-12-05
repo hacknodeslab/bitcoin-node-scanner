@@ -129,8 +129,8 @@ Repository pattern in `db/repositories/` abstracts all queries. `db/scanner_inte
 ### Web API (`src/web/`)
 
 FastAPI app mounted at `src/web/main.py`. Authentication via API key + CSRF (`auth.py`). Routers:
-- `GET /api/v1/nodes` — Paginated, filterable node list (filters: `risk_level`, `country`, `exposed`, `tor`, `is_example`, `port`, `ip`, `blocklisted=true`, `blocklist=<id>`, `abuse_min=<0-100>`, `reported=true`; the reputation ones join `ip_reputation` and are mirrored as query-bar keys and palette commands. In the query bar a bare IP is shorthand for `ip=`). Each node payload includes `is_example: bool`.
-- `GET /api/v1/stats` — Aggregate statistics
+- `GET /api/v1/nodes` — Paginated, filterable node list (filters: `risk_level`, `country`, `exposed`, `tor`, `is_example`, `port`, `ip`, `blocklisted=true`, `blocklist=<id>`, `abuse_min=<0-100>`, `reported=true`, `network`, `reachable_within_hours`, `fresh=true`; the reputation ones join `ip_reputation` and are mirrored as query-bar keys and palette commands. In the query bar a bare IP is shorthand for `ip=`). Each node payload includes `is_example: bool`.
+- `GET /api/v1/stats` — Aggregate statistics; `scope=fresh|all` (default `all`). The dashboard defaults to fresh nodes (reachable ≤ `PEER_FRESH_HOURS` or scanned ≤ `STALE_THRESHOLD_DAYS`, rule in `src/node_freshness.py`); `fresh=all` in the query bar or the STALE tile shows every node. Non-scan writers must pin `last_seen` (`update_derived_fields`).
 - `POST /api/v1/scans`, `GET /api/v1/scans/{job_id}` — Background scan jobs
 - `GET /api/v1/vulnerabilities` — CVE lookups
 - `GET /api/v1/nodes/{id}` includes `reputation` (null if never enriched; raw source payloads are not exposed). `POST /api/v1/enrichment/run` (API key + CSRF, body `{limit: 1-1000, source?}`) starts a background enrichment job; status via `GET /api/v1/scans/{job_id}`.

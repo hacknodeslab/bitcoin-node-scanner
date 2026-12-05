@@ -39,15 +39,21 @@ Key endpoints:
 
 | Endpoint | Notes |
 |----------|-------|
-| `GET /api/v1/nodes` | Paginated node list; gated fields/params as above |
+| `GET /api/v1/nodes` | Paginated node list; gated fields/params as above. `fresh=true` keeps only fresh nodes (see below) |
 | `GET /api/v1/nodes/{id}` | Node detail; `cves`, Shodan enrichment and `reputation` gated |
-| `GET /api/v1/stats` | Aggregates + `freshness` block (per-source data age) |
+| `GET /api/v1/stats` | Aggregates + `freshness` block (per-source data age). `scope=fresh\|all` (default `all`): with `fresh` the node counts cover fresh nodes only; `stale_count` is the nodes left out; the response echoes `scope` and `fresh_rule` |
 | `GET /api/v1/stats/series` | **Public** daily aggregated time series: `?metric=<name>&days=<n>` (default 90, max 365). Points `{date, value}` ascending, days without a snapshot omitted. Unknown metric → 400 with the catalog. Aggregates only — no key needed |
 | `GET /api/v1/vulnerabilities` | CVE catalog (NVD + bitcoincore.org advisories) |
 | `GET /api/v1/trends` | Aggregate vulnerability trends |
 | `POST /api/v1/scans`, `GET /api/v1/scans/{job_id}` | Background scan jobs |
 | `GET /api/v1/export` | DB dump out — **risk token required** |
 | `POST /api/v1/import` | DB dump in (`WEB_API_KEY` + CSRF) |
+
+**Fresh nodes.** A node is fresh when a peer source saw it answer a P2P
+handshake within `PEER_FRESH_HOURS` (48) or a scan observed it within
+`STALE_THRESHOLD_DAYS` (7); stale otherwise (`src/node_freshness.py`). The
+dashboard asks for `scope=fresh` / `fresh=true` by default; the API defaults
+are unchanged.
 
 ---
 

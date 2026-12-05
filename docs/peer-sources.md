@@ -32,7 +32,10 @@ some fresh nodes drop out, no stale node gets in.
 
 `nodes.last_reachable_at` is the newest sighting from any source;
 `/api/v1/nodes?reachable_within_hours=N` and `/api/v1/stats` (`reachable_count`)
-use it. `last_seen` is the last Shodan/scan observation; a node first created from sightings starts with its newest sighting time, and later sightings never move it.
+use it. The dashboard's default view is wider: a node is **fresh** when it
+was reachable within `PEER_FRESH_HOURS` *or* scanned within
+`STALE_THRESHOLD_DAYS` (`src/node_freshness.py`; `/stats?scope=fresh`,
+`/nodes?fresh=true`). `last_seen` is the last Shodan/scan observation; a node first created from sightings starts with its newest sighting time, and later sightings never move it.
 
 ## What a node gets without Shodan
 
@@ -43,6 +46,9 @@ reputation: those come from Shodan, MaxMind and the reputation sources, which
 are only ever asked about IPv4/IPv6. Fresh clearnet addresses not looked up in
 Shodan within `SHODAN_RECHECK_DAYS` (7) go to the daily `--ips` scan; misses
 are remembered (`shodan_checked_at`) so they are not looked up again every day.
+The same file then re-checks clearnet nodes Shodan already knows (exposed
+RPC and other nodes no P2P crawler sees) once their last lookup is older than
+`SHODAN_RECHECK_DAYS`, so they stay fresh while Shodan still has them.
 
 When a peer source saw a node answer after Shodan captured its banner, the
 P2P user-agent wins: a fresh handshake beats a cached banner.

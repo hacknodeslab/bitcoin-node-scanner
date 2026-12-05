@@ -5,12 +5,13 @@ import logging
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Any
 
-from sqlalchemy import select, and_, func, or_, update
+from sqlalchemy import select, and_, func, not_, or_, update
 from sqlalchemy.orm import Session
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from ...example_ips import is_example_ip
+from ...node_freshness import FreshRule, fresh_rule
 from ..models import Node
 from ..connection import is_postgresql, get_database_url
 
@@ -211,78 +212,87 @@ class NodeRepository:
         stmt = select(Node).where(Node.last_seen < since).order_by(Node.last_seen)
         return list(self.session.scalars(stmt).all())
 
-    def count_all(self) -> int:
-        """Count total nodes."""
-        return self.session.query(Node).count()
+    @staticmethod
+    def fresh_condition(now: datetime, rule: Optional[FreshRule] = None):
+        """SQL predicate for the shared fresh rule (``src/node_freshness.py``).
 
-    def count_vulnerable(self) -> int:
+        Each branch checks ``IS NOT NULL`` itself, so the predicate is never
+        NULL and ``NOT fresh_condition`` is exactly the stale set."""
+        reach_cut, scan_cut = (rule or fresh_rule()).cutoffs(now)
+        return or_(
+            and_(Node.last_reachable_at.is_not(None), Node.last_reachable_at >= reach_cut),
+            and_(Node.last_seen.is_not(None), Node.last_seen >= scan_cut),
+        )
+
+    @classmethod
+    def stale_condition(cls, now: datetime, rule: Optional[FreshRule] = None):
+        return not_(cls.fresh_condition(now, rule))
+
+    def _nodes(self, fresh_at: Optional[datetime] = None, *columns):
+        """Base query, limited to fresh nodes when ``fresh_at`` is given."""
+        q = self.session.query(*columns) if columns else self.session.query(Node)
+        if fresh_at is not None:
+            q = q.filter(self.fresh_condition(fresh_at))
+        return q
+
+    def count_all(self, fresh_at: Optional[datetime] = None) -> int:
+        """Count nodes (only fresh ones at ``fresh_at`` when given)."""
+        return self._nodes(fresh_at).count()
+
+    def count_vulnerable(self, fresh_at: Optional[datetime] = None) -> int:
         """Count vulnerable nodes."""
-        return self.session.query(Node).filter(Node.is_vulnerable == True).count()
+        return self._nodes(fresh_at).filter(Node.is_vulnerable == True).count()
 
-    def count_by_country(self) -> Dict[str, int]:
+    def count_by_country(self, fresh_at: Optional[datetime] = None) -> Dict[str, int]:
         """Get node count by country."""
-        from sqlalchemy import func
-        result = self.session.query(
-            Node.country_code, func.count(Node.id)
-        ).group_by(Node.country_code).all()
+        result = self._nodes(fresh_at, Node.country_code, func.count(Node.id)) \
+            .group_by(Node.country_code).all()
         return {country or "Unknown": count for country, count in result}
 
-    def count_by_risk_level(self) -> Dict[str, int]:
+    def count_by_risk_level(self, fresh_at: Optional[datetime] = None) -> Dict[str, int]:
         """Get node count by risk level."""
-        from sqlalchemy import func
-        result = self.session.query(
-            Node.risk_level, func.count(Node.id)
-        ).group_by(Node.risk_level).all()
+        result = self._nodes(fresh_at, Node.risk_level, func.count(Node.id)) \
+            .group_by(Node.risk_level).all()
         return {level or "Unknown": count for level, count in result}
 
-    def count_exposed(self) -> int:
+    def count_exposed(self, fresh_at: Optional[datetime] = None) -> int:
         """Count nodes with exposed RPC."""
-        return self.session.query(Node).filter(Node.has_exposed_rpc == True).count()
+        return self._nodes(fresh_at).filter(Node.has_exposed_rpc == True).count()
 
-    def count_stale(self, before: datetime) -> int:
-        """Count nodes not observed since `before` — neither by a scan
-        (`last_seen`) nor by a peer source's handshake (`last_reachable_at`)."""
-        return self.session.query(Node).filter(
-            Node.last_seen < before,
-            or_(Node.last_reachable_at.is_(None), Node.last_reachable_at < before),
-        ).count()
+    def count_stale(self, now: datetime) -> int:
+        """Nodes that are not fresh at ``now`` — the exact complement of the
+        fresh rule, so fresh + stale = total."""
+        return self.session.query(Node).filter(self.stale_condition(now)).count()
 
-    def count_by_network(self) -> Dict[str, int]:
+    def count_by_network(self, fresh_at: Optional[datetime] = None) -> Dict[str, int]:
         """Nodes per network (ipv4/ipv6/onion/i2p/cjdns; `unknown` for NULL)."""
-        rows = (
-            self.session.query(Node.network, func.count(Node.id))
-            .group_by(Node.network)
-            .all()
-        )
+        rows = self._nodes(fresh_at, Node.network, func.count(Node.id)) \
+            .group_by(Node.network).all()
         return {(net or "unknown"): count for net, count in rows}
 
     def count_reachable(self, since: datetime) -> int:
         """Nodes a peer source saw answer a P2P handshake at or after `since`."""
         return self.session.query(Node).filter(Node.last_reachable_at >= since).count()
 
-    def count_tor(self) -> int:
+    def count_tor(self, fresh_at: Optional[datetime] = None) -> int:
         """Count nodes with a tor signal — an onion address, `tor` in the tag set
         or a `.onion` hostname."""
         return (
-            self.session.query(Node)
+            self._nodes(fresh_at)
             .filter(or_(Node.network == "onion", Node.tags_json.like("%tor%"),
                         Node.hostname.like("%.onion")))
             .count()
         )
 
-    def count_ok(self, stale_before: datetime) -> int:
+    def count_ok(self, now: datetime) -> int:
         """
-        Count nodes considered "clean": LOW risk, no exposed RPC, recent last_seen.
+        Count nodes considered "clean": LOW risk, no exposed RPC, fresh at ``now``.
         Stricter than the complement of EXPOSED/STALE/TOR — those categories can
         overlap with each other, so a strip-friendly OK count uses positive criteria.
         """
         return (
-            self.session.query(Node)
-            .filter(
-                Node.risk_level == "LOW",
-                Node.has_exposed_rpc == False,
-                or_(Node.last_seen >= stale_before, Node.last_reachable_at >= stale_before),
-            )
+            self._nodes(now)
+            .filter(Node.risk_level == "LOW", Node.has_exposed_rpc == False)
             .count()
         )
 

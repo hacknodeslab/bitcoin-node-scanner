@@ -8,7 +8,7 @@ src/db/analysis.py:compute_summary_statistics.
 import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Annotated, Dict, List, Optional
+from typing import Annotated, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, Query
 from ..auth import require_api_key
@@ -17,17 +17,10 @@ from sqlalchemy.orm import Session
 
 from ...db.analysis import compute_summary_statistics
 from ...db.freshness import collect_freshness
-from ...peers.sightings import fresh_hours
+from ...node_freshness import fresh_rule
 from ...db.repositories import NodeRepository, ScanRepository
 from .nodes import get_db
 
-
-def _stale_threshold_days() -> int:
-    """How old (days) before a node is considered STALE. Configurable via env."""
-    try:
-        return max(1, int(os.getenv("STALE_THRESHOLD_DAYS", "7")))
-    except ValueError:
-        return 7
 
 router = APIRouter()
 
@@ -100,7 +93,19 @@ class FreshnessOut(BaseModel):
     blocklist_cache: Dict[str, str]
 
 
+class FreshRuleOut(BaseModel):
+    """The fresh rule applied (src/node_freshness.py)."""
+
+    reachable_hours: int
+    scanned_days: int
+
+
 class StatsOut(BaseModel):
+    # openspec dashboard-fresh-by-default: with scope=fresh the node counts
+    # below (total, by_*, vulnerable, exposed, tor, ok) cover fresh nodes
+    # only; stale_count is the nodes left out in either scope.
+    scope: Literal["fresh", "all"] = "all"
+    fresh_rule: Optional[FreshRuleOut] = None
     total_nodes: int
     by_risk_level: Dict[str, int]
     by_country: Dict[str, int]
@@ -138,31 +143,30 @@ def _compute_period_stats(db: Session, days: int) -> PeriodStats:
 def get_stats(
     db: Annotated[Session, Depends(get_db)],
     days: Annotated[int, Query(ge=1, le=3650, description="Period (days) for period_stats")] = 30,
+    scope: Annotated[Literal["fresh", "all"], Query(description="fresh: count only nodes reachable within PEER_FRESH_HOURS or scanned within STALE_THRESHOLD_DAYS")] = "all",
 ):
     node_repo = NodeRepository(db)
     scan_repo = ScanRepository(db)
 
-    total = node_repo.count_all()
-    by_risk = node_repo.count_by_risk_level()
-    by_country_all = node_repo.count_by_country()
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    rule = fresh_rule()
+    fresh_at = now if scope == "fresh" else None
+
+    total = node_repo.count_all(fresh_at)
+    by_risk = node_repo.count_by_risk_level(fresh_at)
+    by_country_all = node_repo.count_by_country(fresh_at)
 
     # Top 10 countries
     top_countries = dict(
         sorted(by_country_all.items(), key=lambda x: x[1], reverse=True)[:10]
     )
 
-    vulnerable_count = node_repo.count_vulnerable()
-
-    threshold_days = _stale_threshold_days()
-    stale_before = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=threshold_days)
-    exposed_count = node_repo.count_exposed()
-    stale_count = node_repo.count_stale(stale_before)
-    tor_count = node_repo.count_tor()
-    ok_count = node_repo.count_ok(stale_before)
-    window_hours = fresh_hours()
-    reachable_count = node_repo.count_reachable(
-        datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=window_hours)
-    )
+    vulnerable_count = node_repo.count_vulnerable(fresh_at)
+    exposed_count = node_repo.count_exposed(fresh_at)
+    stale_count = node_repo.count_stale(now)
+    tor_count = node_repo.count_tor(fresh_at)
+    ok_count = node_repo.count_ok(now)
+    reachable_count = node_repo.count_reachable(now - timedelta(hours=rule.reachable_hours))
 
     # Last completed scan timestamp
     last_scan_at = None
@@ -182,6 +186,9 @@ def get_stats(
     )
 
     return StatsOut(
+        scope=scope,
+        fresh_rule=FreshRuleOut(reachable_hours=rule.reachable_hours,
+                                scanned_days=rule.scanned_days),
         total_nodes=total,
         by_risk_level=by_risk,
         by_country=top_countries,
@@ -190,10 +197,10 @@ def get_stats(
         stale_count=stale_count,
         tor_count=tor_count,
         ok_count=ok_count,
-        stale_threshold_days=threshold_days,
-        by_network=node_repo.count_by_network(),
+        stale_threshold_days=rule.scanned_days,
+        by_network=node_repo.count_by_network(fresh_at),
         reachable_count=reachable_count,
-        reachable_window_hours=window_hours,
+        reachable_window_hours=rule.reachable_hours,
         last_scan_at=last_scan_at,
         commit=_COMMIT,
         period_stats=_compute_period_stats(db, days),

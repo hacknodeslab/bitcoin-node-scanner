@@ -16,6 +16,7 @@ import type {
   ProtectedResult,
   ScanJobOut,
   StatsOut,
+  StatsScope,
   VulnerabilitiesOut,
 } from "./types";
 
@@ -25,8 +26,8 @@ export async function fetchCsrfToken(): Promise<string> {
   return r.csrfToken;
 }
 
-export function getStats(): Promise<StatsOut> {
-  return request<StatsOut>("GET", "/stats");
+export function getStats(scope?: StatsScope): Promise<StatsOut> {
+  return request<StatsOut>("GET", "/stats", scope ? { query: { scope } } : {});
 }
 
 export function listNodes(params: NodeListParams = {}): Promise<NodeOut[]> {
