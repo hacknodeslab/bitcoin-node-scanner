@@ -9,6 +9,7 @@ import os
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import text
+from sqlalchemy.exc import OperationalError, ProgrammingError
 
 
 def _to_naive(ts):
@@ -79,6 +80,23 @@ def collect_freshness(session, now=None):
         return out
 
     data["peers"] = _peer_freshness(session, now)
+
+    # Daily aggregate snapshot (openspec add-aggregated-time-series): the row
+    # the pipeline wrote at the end of the run, so a missing block = stage
+    # didn't run. Guarded for pre-012 schemas.
+    try:
+        row = session.execute(text(
+            "SELECT date, created_at FROM daily_snapshot ORDER BY date DESC LIMIT 1"
+        )).fetchone()
+        snapshot = None
+        if row:
+            created = _to_naive(row[1])
+            snapshot = {"date": row[0],
+                        "created_at": created.isoformat() if created else None}
+        data["snapshot"] = snapshot
+    except (OperationalError, ProgrammingError):
+        session.rollback()
+        data["snapshot"] = None
 
     data["geoip_dbs"] = _dir_mtimes("GEOIP_DB_DIR", "geoip_dbs")
     data["blocklist_cache"] = _dir_mtimes("BLOCKLIST_CACHE_DIR", ".blocklist_cache")

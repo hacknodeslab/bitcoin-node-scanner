@@ -4,8 +4,9 @@ Stages, in order: fetch-peers (alt-bitnodes, bitnod.es, peer-observer; only
 sightings within PEER_FRESH_HOURS) → backup → import-sightings (nodes straight
 from P2P handshakes, overlay networks included, no Shodan) → Shodan --ips scan
 of the fresh clearnet candidates (source tag peer-sightings) → db-import →
-db-reclassify → db-link-cves → enrich-geo → db-enrich-ips → freshness report
-(openspec peer-observer-altbitnodes-merge). Each stage logs its outcome;
+db-reclassify → db-link-cves → enrich-geo → db-enrich-ips → daily-snapshot →
+freshness report (openspec peer-observer-altbitnodes-merge,
+add-aggregated-time-series). Each stage logs its outcome;
 dependents are skipped when their input stage failed, independent stages
 always run, and the process exits non-zero if any required stage failed. A
 flock on output/logs/.ingestion.lock makes overlapping timer fires skip
@@ -204,6 +205,11 @@ def run(dry_run: bool = False, full: bool = False, now=None) -> int:
         stage("db-link-cves", _py("-m", DB_CLI, "db-link-cves"))
         stage("enrich-geo", _py("-m", DB_CLI, "enrich-geo"))
         stage("db-enrich-ips", _py("-m", DB_CLI, "db-enrich-ips"))
+
+        # 8. daily aggregate snapshot (openspec add-aggregated-time-series):
+        # last stage before the freshness report so it captures the final
+        # state of the day; its date is reported in the freshness JSON.
+        stage("daily-snapshot", _py("-m", DB_CLI, "db-snapshot"))
 
         # 8. freshness report: the verification surface of the run
         freshness_path = LOG_DIR / f"ingestion-{ts}-freshness.json"
