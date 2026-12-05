@@ -83,6 +83,9 @@ den_by_net = {net: sum(1 for n in nodes.values() if n[0] == net) for net in NETW
 den_clearnet = den_by_net["ipv4"] + den_by_net["ipv6"]
 
 print("reachable 48h:", len(rows), "with core_version:", den_total)
+print("denominators: clearnet {} (ipv4 {} + ipv6 {}), onion {}, i2p {}".format(
+    den_clearnet, den_by_net["ipv4"], den_by_net["ipv6"],
+    den_by_net["onion"], den_by_net["i2p"]))
 print()
 print("VERSION HISTOGRAM (reachable Core nodes)")
 print("{:<12} {:>8} {:>7}".format("bucket", "nodes", "share"))
