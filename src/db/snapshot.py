@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Dict, Optional
 
 from sqlalchemy import text
+from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlalchemy.orm import Session
 
 from ..node_identity import core_version
@@ -30,6 +31,22 @@ def _utcnow() -> datetime:
 
 def _scalar(session: Session, sql: str, params: Optional[Dict] = None) -> int:
     return session.execute(text(sql), params or {}).scalar() or 0
+
+
+def _previous_reachable(session: Session, day: str) -> Optional[int]:
+    """Reachable count of the latest snapshot before `day`.
+
+    None when there is no earlier row or when the database predates the
+    daily_snapshot table (e.g. computing against an old backup).
+    """
+    try:
+        return session.execute(text(
+            "SELECT reachable_48h FROM daily_snapshot WHERE date < :day "
+            "ORDER BY date DESC LIMIT 1"
+        ), {"day": day}).scalar()
+    except (OperationalError, ProgrammingError):
+        session.rollback()
+        return None
 
 
 def compute_snapshot_values(session: Session, now: Optional[datetime] = None) -> Dict:
@@ -85,10 +102,7 @@ def compute_snapshot_values(session: Session, now: Optional[datetime] = None) ->
         "FROM nodes GROUP BY 1"
     )).fetchall())).most_common(_TOP_N))
 
-    previous = session.execute(text(
-        "SELECT reachable_48h FROM daily_snapshot WHERE date < :day "
-        "ORDER BY date DESC LIMIT 1"
-    ), {"day": day}).scalar()
+    previous = _previous_reachable(session, day)
     reachable_delta = (reachable_48h - previous) if previous is not None else None
 
     payload = {

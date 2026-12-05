@@ -1,4 +1,5 @@
 """Tests for src/db/snapshot_backfill.py (openspec add-aggregated-time-series)."""
+import json
 import os
 from datetime import datetime
 
@@ -61,6 +62,28 @@ class TestComputeFromBackup:
         bad.write_bytes(b"not a sqlite database")
         with pytest.raises(ValueError):
             compute_from_backup(str(bad), compute_snapshot_values)
+
+    def test_backup_without_snapshot_table_computes(self, tmp_path):
+        """Regression: backups taken before migration 012 have no
+        daily_snapshot table; the delta must be None, not an error."""
+        engine = create_engine(f"sqlite:///{tmp_path / 'tmp.db'}")
+        tables = [t for t in Base.metadata.sorted_tables
+                  if t.name != "daily_snapshot"]
+        Base.metadata.create_all(engine, tables=tables)
+        session = sessionmaker(bind=engine)()
+        session.add(Node(ip="1.1.1.1", port=8333, network="ipv4",
+                         user_agent="/Satoshi:29.1/",
+                         first_seen=NOW, last_seen=NOW, last_reachable_at=NOW))
+        session.commit()
+        session.close()
+        engine.dispose()
+        backup = tmp_path / "bitcoin_scanner-20261204T152927.db"
+        os.rename(tmp_path / "tmp.db", backup)
+
+        values = compute_from_backup(str(backup), compute_snapshot_values)
+
+        assert values["nodes_total"] == 1
+        assert json.loads(values["payload_json"])["reachable_delta"] is None
 
 
 class TestBackfillSnapshots:

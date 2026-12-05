@@ -164,7 +164,9 @@ relink excluded **1,189 non-Core nodes** and resolved 3,606 wrong links.
   `GET /api/v1/stats/series`) have **per-run resolution**: the row for a day
   reflects the state at the end of that day's ingestion run, not a canonical
   day boundary. History reaches back only to the oldest surviving DB backup
-  (2026-12-03); earlier days are unrecoverable. Aggregates only — no
+  with the sightings schema (2026-12-04); older backups predate
+  `last_reachable_at`/`network` and are skipped by the backfill, and earlier
+  days are unrecoverable. Aggregates only — no
   per-node history is kept (see `docs/data-policy.md`).
 
 ## 7. Reproducing the figures
