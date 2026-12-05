@@ -5,7 +5,7 @@ GET /api/v1/nodes/{id}/geo   — full geo detail for a single node.
 """
 import json
 from datetime import timedelta
-from typing import Annotated, Any, Dict, List, Optional
+from typing import Annotated, Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 from pydantic import BaseModel, ConfigDict
@@ -362,7 +362,7 @@ def list_countries(db: Annotated[Session, Depends(get_db)]):
     "/nodes",
     response_model=List[NodeOut],
     response_model_exclude_unset=True,
-    responses={422: {"description": "Unknown `blocklist` id or `network` value, or a parameter out of range"}},
+    responses={422: {"description": "Unknown `blocklist` id or `network` value, `fresh` other than `true`, or a parameter out of range"}},
 )
 def list_nodes(
     response: Response,
@@ -377,6 +377,7 @@ def list_nodes(
     ip: Annotated[Optional[str], Query(description="Filter by exact IP address")] = None,
     network: Annotated[Optional[str], Query(description="Comma-separated networks: ipv4, ipv6, onion, i2p, cjdns")] = None,
     reachable_within_hours: Annotated[Optional[int], Query(ge=1, le=720, description="Only nodes a peer source saw answer a P2P handshake within this many hours")] = None,
+    fresh: Annotated[Optional[Literal["true"]], Query(description="Only fresh nodes: reachable within PEER_FRESH_HOURS or scanned within STALE_THRESHOLD_DAYS. Only `true` is supported.")] = None,
     blocklisted: Annotated[Optional[bool], Query(description="Only nodes whose IP is on at least one public blocklist. Only `true` is supported.")] = None,
     blocklist: Annotated[Optional[str], Query(description="Only nodes whose IP is on this blocklist id (e.g. spamhaus_drop)")] = None,
     abuse_min: Annotated[Optional[int], Query(ge=0, le=100, description="Only nodes whose IP has an AbuseIPDB confidence score >= this value")] = None,
@@ -482,6 +483,8 @@ def list_nodes(
         conds.append(Node.network.in_(networks))
     if reachable_within_hours is not None:
         conds.append(Node.last_reachable_at >= _utcnow() - timedelta(hours=reachable_within_hours))
+    if fresh:
+        conds.append(NodeRepository.fresh_condition(_utcnow()))
     if blocklisted or blocklist:
         # Reputation lives per IP in ip_reputation; blocklists_json is a JSON
         # list ('[]' when clean), so a hit is a non-empty list / a quoted id.

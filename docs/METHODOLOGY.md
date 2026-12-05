@@ -101,6 +101,13 @@ IPv6, 12,140 onion, 4,244 I2P). Consequences:
   `/stats` use it. `last_seen` is the last Shodan/scan observation (a node
   first created from sightings starts with its newest sighting time). Treat
   figures as dated snapshots.
+- **Headline numbers count fresh nodes only.** The dashboard's FRESH tile and
+  table show nodes reachable within 48 h *or* scanned within 7 days; the
+  second branch keeps Shodan-only nodes such as exposed RPC, which no P2P
+  crawler sees. STALE is the rest, still in the database and one click away
+  (`fresh=all`). Fresh + stale = total. Writes that are not scan observations
+  (reclassification, CVE links, geo, reputation) never move `last_seen`, so
+  they cannot make a node look fresh.
 
 ## 4. Evidence-based classification
 

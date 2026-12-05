@@ -7,6 +7,8 @@ succeeded):
 - ``peers/shodan-candidates.txt``: fresh clearnet ``host:port`` for ``--ips``,
   never-checked first, then oldest ``shodan_checked_at``; addresses checked
   within ``SHODAN_RECHECK_DAYS`` (default 7) and example IPs are left out.
+  After them come clearnet nodes Shodan already knows whose last lookup is
+  older than that (``known_rechecks``), so Shodan-only nodes stay current.
 """
 from __future__ import annotations
 
@@ -15,9 +17,10 @@ import logging
 import os
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 from ..example_ips import is_example_ip
+from ..node_freshness import stale_threshold_days
 from ..safe_paths import input_root, safe_input_write
 from . import alt_bitnodes, bitnodes_csv, peer_observer
 from .alt_bitnodes import format_entry
@@ -143,6 +146,64 @@ def select_candidates(sightings: List[Sighting], now: datetime,
     return [format_entry(*addr) for _, _, addr in keep]
 
 
+def known_recheck_days(recheck: int, stale_days: int) -> int:
+    """Days after which a known Shodan node is looked up again: no later than
+    ``SHODAN_RECHECK_DAYS`` and one day before scan freshness expires, so a
+    daily run refreshes it before ``STALE_THRESHOLD_DAYS`` (the lookup time
+    can trail the scan's ``last_seen`` by minutes, which would otherwise make
+    it due one run too late)."""
+    return max(1, min(recheck, stale_days - 1))
+
+
+def known_rechecks(session, now: datetime, recheck: int,
+                   exclude_ips: Iterable[str] = ()) -> List[Tuple[str, int]]:
+    """Clearnet nodes Shodan already knows (they carry a banner) whose last
+    lookup is older than ``recheck`` days: never-checked IPs first, then the
+    oldest. Every known port of an IP is listed so the scanner accepts each
+    service; ``read_ip_list`` merges them into one host lookup. Without this,
+    nodes no P2P crawler sees (exposed RPC on 8332) would go stale even while
+    Shodan still has them (openspec dashboard-fresh-by-default)."""
+    from sqlalchemy import or_, select
+
+    from ..db.models import Node
+
+    cutoff = now - timedelta(days=recheck)
+    rows = session.execute(
+        select(Node.ip, Node.port, Node.shodan_checked_at, Node.last_seen)
+        .where(Node.banner.is_not(None),
+               or_(Node.network.in_(IP_NETWORKS), Node.network.is_(None)),
+               or_(Node.shodan_checked_at.is_(None), Node.shodan_checked_at < cutoff))
+    ).all()
+    skip = set(exclude_ips)
+    order: Dict[str, tuple] = {}
+    ports: Dict[str, set] = {}
+    for ip, port, checked, seen in rows:
+        if ip in skip or is_example_ip(ip):
+            continue
+        key = (checked is not None, checked or datetime.min, seen or datetime.min)
+        if ip not in order or key < order[ip]:
+            order[ip] = key
+        ports.setdefault(ip, set()).add(port)
+    return [(ip, port) for ip in sorted(order, key=lambda i: (order[i], i))
+            for port in sorted(ports[ip])]
+
+
+def shodan_rechecks(now: datetime, exclude_ips: Iterable[str]) -> Optional[List[str]]:
+    """``known_rechecks`` as ``--ips`` entries; ``None`` when the DB can't be read."""
+    from ..db.connection import get_db_session
+
+    try:
+        with get_db_session() as session:
+            if session is None:
+                return []
+            days = known_recheck_days(recheck_days(), stale_threshold_days())
+            addrs = known_rechecks(session, now, days, exclude_ips)
+    except Exception as exc:
+        logger.warning("known-node Shodan rechecks unavailable (%s); skipped this run", exc)
+        return None
+    return [format_entry(ip, port) for ip, port in addrs]
+
+
 def _record_fetch_status(reports: List[SourceReport], now: datetime) -> None:
     """Per-source fetch outcome for the freshness report: last attempt, its
     status and fresh count, and the last successful fetch (kept across runs,
@@ -184,6 +245,8 @@ def run(dry_run: bool = False, now: Optional[datetime] = None,
         _record_fetch_status(reports, now)
     merged = merge(groups)
     candidates = select_candidates(merged, now) if merged else []
+    rechecks = (shodan_rechecks(now, {s.address for s in merged})
+                if merged and candidates is not None else [])
     summary = {
         "window_hours": hours,
         "sources": [r.to_dict() for r in reports],
@@ -191,11 +254,15 @@ def run(dry_run: bool = False, now: Optional[datetime] = None,
         "addresses": len({(s.address, s.port) for s in merged}),
         "by_network": _by_network(merged),
         "shodan_candidates": len(candidates or []),
+        "shodan_rechecks": len(rechecks or []),
         "dry_run": dry_run,
     }
     if candidates is None:
         summary["warning"] = "shodan_checked_at unreadable: no Shodan candidates this run"
         candidates = []
+    if rechecks is None:
+        summary["warning"] = "known-node rechecks unreadable: only peer candidates this run"
+        rechecks = []
     if not any(r.status == "ok" for r in reports):
         summary["error"] = "no peer source succeeded; previous outputs left untouched"
         return 1, summary
@@ -205,9 +272,11 @@ def run(dry_run: bool = False, now: Optional[datetime] = None,
     if not dry_run:
         s_path.parent.mkdir(parents=True, exist_ok=True)
         write_jsonl(s_path, merged)
-        header = (f"# fresh clearnet peers (last {hours} h), not checked in Shodan in the last "
-                  f"{recheck_days()} days; generated {now:%Y-%m-%d %H:%M} UTC\n")
-        atomic_write_text(c_path, lambda fh: fh.write(header + "".join(c + "\n" for c in candidates)))
+        header = (f"# fresh clearnet peers (last {hours} h), then known Shodan nodes; none checked "
+                  f"in Shodan in the last {recheck_days()} days; generated {now:%Y-%m-%d %H:%M} UTC\n")
+        # Peers first: INGESTION_MAX_IPS truncates from the end.
+        lines = candidates + rechecks
+        atomic_write_text(c_path, lambda fh: fh.write(header + "".join(c + "\n" for c in lines)))
         summary["sightings_file"] = str(s_path)
         summary["candidates_file"] = str(c_path)
     return 0, summary

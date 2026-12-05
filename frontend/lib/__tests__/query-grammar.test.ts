@@ -3,7 +3,7 @@
  * NodeListParams shape, with diagnostics for unsupported keys/values.
  */
 import { describe, it, expect } from "vitest";
-import { parseQueryToFilters, tokensToFilters } from "../query-grammar";
+import { parseQueryToFilters, tokensToFilters, withScope } from "../query-grammar";
 
 describe("parseQueryToFilters", () => {
   it("empty input → empty filters and no warnings", () => {
@@ -200,5 +200,49 @@ describe("tokensToFilters direct entry point", () => {
   it("ip=<onion v3> is accepted as an exact address", () => {
     const onion = "a".repeat(56) + ".onion";
     expect(parseQueryToFilters(`ip=${onion}`).filters.ip).toBe(onion);
+  });
+});
+
+describe("fresh scope", () => {
+  it("defaults to fresh; fresh=true is the explicit default", () => {
+    expect(parseQueryToFilters("").scope).toBe("fresh");
+    const r = parseQueryToFilters("fresh=true");
+    expect(r.scope).toBe("fresh");
+    expect(r.warnings).toEqual([]);
+  });
+
+  it("fresh=all or fresh=false → all; never leaks into filters", () => {
+    for (const q of ["fresh=all", "fresh=false", "fresh=ALL"]) {
+      const r = parseQueryToFilters(q);
+      expect(r.scope).toBe("all");
+      expect(r.filters).toEqual({});
+    }
+  });
+
+  it("fresh=maybe → warning, default scope", () => {
+    const r = parseQueryToFilters("fresh=maybe");
+    expect(r.scope).toBe("fresh");
+    expect(r.warnings[0]).toMatch(/fresh=maybe/);
+  });
+
+  it("withScope adds or removes fresh=all and keeps the rest", () => {
+    expect(withScope("", "all")).toBe("fresh=all");
+    expect(withScope("network=onion", "all")).toBe("network=onion fresh=all");
+    expect(withScope("network=onion fresh=all", "fresh")).toBe("network=onion");
+    expect(withScope('country="United States" fresh=true', "all")).toBe(
+      'country="United States" fresh=all',
+    );
+    // a token right after a closing quote is still a token
+    expect(withScope('country="United States"fresh=all', "fresh")).toBe(
+      'country="United States"',
+    );
+  });
+
+  it("several fresh= tokens: the last valid one wins, invalid ones only warn", () => {
+    expect(parseQueryToFilters("fresh=all fresh=true").scope).toBe("fresh");
+    expect(parseQueryToFilters("fresh=true fresh=all").scope).toBe("all");
+    const mixed = parseQueryToFilters("fresh=all fresh=maybe");
+    expect(mixed.scope).toBe("all");
+    expect(mixed.warnings[0]).toMatch(/fresh=maybe/);
   });
 });

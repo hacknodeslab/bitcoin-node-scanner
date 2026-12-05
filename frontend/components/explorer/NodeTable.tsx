@@ -7,7 +7,7 @@ import { Glyph } from "@/components/ui/Glyph";
 import { Pill, type CveSeverity } from "@/components/ui/Pill";
 import { TableRow } from "@/components/ui/TableRow";
 import { cn } from "@/lib/utils";
-import type { NodeOut, RiskLevel } from "@/lib/api/types";
+import type { FreshRule, NodeOut, RiskLevel } from "@/lib/api/types";
 import type { ExplorerFilters } from "@/lib/query-grammar";
 
 const PAGE_SIZES = [25, 50, 100] as const;
@@ -21,7 +21,8 @@ const DEFAULT_PAGE_SIZE: PageSize = 25;
  * NodeTable depend on the stats fetch. If/when the backend gate becomes
  * configurable per-deployment, swap to a context provider that reads stats.
  */
-const STALE_THRESHOLD_DAYS = 7;
+/** Fallback until /stats reports the applied rule (src/node_freshness.py). */
+export const DEFAULT_FRESH_RULE: FreshRule = { reachable_hours: 48, scanned_days: 7 };
 
 interface ColumnDef {
   key: string;
@@ -69,18 +70,23 @@ export function parseUtc(ts: string): number {
   return new Date(hasOffset ? ts : `${ts}Z`).getTime();
 }
 
-function isOld(ts: string | null | undefined): boolean {
+function isOlderThan(ts: string | null | undefined, ms: number, now: number): boolean {
   if (!ts) return true;
   const t = parseUtc(ts);
   if (Number.isNaN(t)) return true;
-  return Date.now() - t > STALE_THRESHOLD_DAYS * 24 * 60 * 60 * 1000;
+  return now - t > ms;
 }
 
-/** Stale = neither a scan (`last_seen`) nor a peer handshake
- * (`last_reachable_at`) within the threshold. */
-function isStale(node: NodeOut): boolean {
+/** Stale = the complement of the fresh rule: no peer handshake
+ * (`last_reachable_at`) within `reachable_hours` and no scan (`last_seen`)
+ * within `scanned_days` — the same rule the STALE count uses. */
+export function isStale(node: NodeOut, rule: FreshRule = DEFAULT_FRESH_RULE,
+                        now: number = Date.now()): boolean {
   if (!node.last_seen && !node.last_reachable_at) return false;
-  return isOld(node.last_seen) && isOld(node.last_reachable_at);
+  return (
+    isOlderThan(node.last_reachable_at, rule.reachable_hours * 3_600_000, now) &&
+    isOlderThan(node.last_seen, rule.scanned_days * 86_400_000, now)
+  );
 }
 
 /** Onion v3 / I2P addresses are 60+ chars: keep the head and the suffix.
@@ -98,11 +104,11 @@ function isTorNode(node: NodeOut): boolean {
   return Array.isArray(node.tags) && node.tags.some((t) => t.toLowerCase() === "tor");
 }
 
-function pillsFor(node: NodeOut) {
+function pillsFor(node: NodeOut, rule: FreshRule) {
   const out: React.ReactNode[] = [];
   if (node.is_example) out.push(<Pill key="example" kind="EXAMPLE" />);
   if (node.has_exposed_rpc) out.push(<Pill key="exposed" kind="EXPOSED" />);
-  if (isStale(node)) out.push(<Pill key="stale" kind="STALE" />);
+  if (isStale(node, rule)) out.push(<Pill key="stale" kind="STALE" />);
   if (isTorNode(node)) out.push(<Pill key="tor" kind="TOR" />);
   if (node.network === "i2p") out.push(<Pill key="net" kind="TAG" label="I2P" />);
   if (node.network === "cjdns") out.push(<Pill key="net" kind="TAG" label="CJDNS" />);
@@ -182,12 +188,14 @@ function NodeRow({
   onSelect,
   showCves,
   gridTemplate,
+  freshRule,
 }: {
   node: NodeOut;
   selected: boolean;
   onSelect: () => void;
   showCves: boolean;
   gridTemplate: string;
+  freshRule: FreshRule;
 }) {
   const portClass = node.has_exposed_rpc ? "text-alert" : "text-text";
   return (
@@ -219,7 +227,7 @@ function NodeRow({
           {node.cve_count ? node.cve_count : "—"}
         </span>
       ) : null}
-      <span className="flex flex-wrap gap-[4px]">{pillsFor(node)}</span>
+      <span className="flex flex-wrap gap-[4px]">{pillsFor(node, freshRule)}</span>
     </TableRow>
   );
 }
@@ -238,6 +246,8 @@ export interface NodeTableProps {
   selectedIp?: string | null;
   /** Click on any row → fired with that node's IP. */
   onSelectNode?: (ip: string) => void;
+  /** Windows behind the STALE pill (from `/stats` → `fresh_rule`). */
+  freshRule?: FreshRule;
 }
 
 interface PaginationProps {
@@ -422,6 +432,7 @@ export function NodeTable(props: NodeTableProps = {}) {
                   onSelect={() => props.onSelectNode?.(n.ip)}
                   showCves={gated}
                   gridTemplate={gridTemplate}
+                  freshRule={props.freshRule ?? DEFAULT_FRESH_RULE}
                 />
               ))
             )}

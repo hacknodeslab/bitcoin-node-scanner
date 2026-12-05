@@ -12,8 +12,9 @@ import {
   ExplorerCommandsContext,
   type ExplorerCommands,
 } from "./explorer-context";
-import { parseQueryToFilters, type ExplorerFilters } from "@/lib/query-grammar";
-import { useNodes, useScanJob } from "@/lib/hooks";
+import { StatsStrip } from "./StatsStrip";
+import { parseQueryToFilters, withScope, type ExplorerFilters } from "@/lib/query-grammar";
+import { useNodes, useScanJob, useStats } from "@/lib/hooks";
 import { useTheme } from "@/components/providers/ThemeProvider";
 import { useRiskToken } from "@/lib/risk-token";
 
@@ -41,7 +42,7 @@ export function Explorer() {
     searchParams.get("ip"),
   );
 
-  const { filters, warnings } = useMemo(
+  const { filters, warnings, scope } = useMemo(
     () => parseQueryToFilters(appliedQuery),
     [appliedQuery],
   );
@@ -87,10 +88,20 @@ export function Explorer() {
 
   // Merge the gated risk_min into the table params only while a token is
   // active — the endpoint 401s on risk_min without one.
-  const tableFilters = useMemo<ExplorerFilters>(
-    () => (gated && riskMin !== null ? { ...filters, risk_min: riskMin } : filters),
-    [filters, gated, riskMin],
-  );
+  // The fresh-only default (openspec dashboard-fresh-by-default) is applied
+  // here, so the table and the stats strip always share one scope.
+  const tableFilters = useMemo<ExplorerFilters>(() => {
+    const scoped: ExplorerFilters = scope === "fresh" ? { ...filters, fresh: true } : filters;
+    return gated && riskMin !== null ? { ...scoped, risk_min: riskMin } : scoped;
+  }, [filters, scope, gated, riskMin]);
+
+  // Same SWR key as the strip's request (deduped): the table's STALE pill
+  // uses the windows the counts were computed with.
+  const freshRule = useStats(scope).stats?.fresh_rule;
+
+  const toggleScope = useCallback(() => {
+    setAppliedQuery((q) => withScope(q, scope === "fresh" ? "all" : "fresh"));
+  }, [scope]);
 
   // Stable sliver feed — top 20 by last_seen, independent of the table's
   // sort/filter so opening the drawer always shows recent activity.
@@ -98,6 +109,7 @@ export function Explorer() {
 
   return (
     <ExplorerCommandsContext.Provider value={commands}>
+      <StatsStrip scope={scope} onToggleScope={toggleScope} />
       <QueryBarController
         value={appliedQuery}
         onApply={setAppliedQuery}
@@ -135,6 +147,7 @@ export function Explorer() {
           filters={tableFilters}
           selectedIp={selectedIp}
           onSelectNode={setSelectedIp}
+          freshRule={freshRule}
         />
       </main>
       <ExplorerFooter job={scanJob.job ?? null} onStart={startScan} />

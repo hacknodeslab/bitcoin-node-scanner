@@ -5,7 +5,7 @@
  * the hook when both exist.
  */
 import { describe, it, expect } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 
 import { StatsStrip } from "../explorer/StatsStrip";
 import type { StatsOut } from "@/lib/api/types";
@@ -40,7 +40,7 @@ describe("StatsStrip", () => {
     const expected: Array<[string, string, string]> = [
       ["TOTAL", "TOTAL", "412"],
       ["EXPOSED", "EXPOSED", "2"],
-      ["STALE", "STALE >7D", "412"],
+      ["STALE", "STALE", "412"],
       ["TOR", "TOR", "0"],
       ["OK", "OK", "5"],
     ];
@@ -51,9 +51,55 @@ describe("StatsStrip", () => {
     }
   });
 
-  it("echoes the threshold-days in the STALE label", () => {
-    render(<StatsStrip data={{ ...FIXTURE, stale_threshold_days: 14 }} />);
-    expect(screen.getByTestId("stat-tile-STALE").textContent).toContain("STALE >14D");
+  it("labels the first tile FRESH in fresh scope and states the rule in the footer", () => {
+    render(
+      <StatsStrip
+        data={{
+          ...FIXTURE,
+          scope: "fresh",
+          total_nodes: 26026,
+          stale_count: 6427,
+          fresh_rule: { reachable_hours: 48, scanned_days: 7 },
+        }}
+      />,
+    );
+    expect(screen.getByTestId("stat-tile-TOTAL").textContent).toContain("FRESH");
+    expect(screen.getByTestId("stat-tile-TOTAL").textContent).toContain("26026");
+    expect(screen.getByTestId("stat-tile-STALE").textContent).toContain("6427");
+    expect(screen.getByTestId("stats-strip-footer").textContent).toContain(
+      "fresh: reachable ≤48h or scanned ≤7d",
+    );
+  });
+
+  it("labels the first tile TOTAL and says 'all nodes' in all scope", () => {
+    render(<StatsStrip data={{ ...FIXTURE, scope: "all" }} />);
+    expect(screen.getByTestId("stat-tile-TOTAL").textContent).toContain("TOTAL");
+    expect(screen.getByTestId("stats-strip-footer").textContent).toContain("all nodes");
+  });
+
+  it("the STALE tile is a toggle when onToggleScope is given", () => {
+    let clicks = 0;
+    render(
+      <StatsStrip data={{ ...FIXTURE, scope: "fresh" }} onToggleScope={() => clicks++} />,
+    );
+    const stale = screen.getByTestId("stat-tile-STALE");
+    expect(stale.tagName).toBe("BUTTON");
+    expect(stale.textContent).toContain("show all");
+    fireEvent.click(stale);
+    expect(clicks).toBe(1);
+  });
+
+  it("keeps the tiles (and the focused STALE toggle) while new data loads", () => {
+    render(<StatsStrip data={{ ...FIXTURE, scope: "fresh" }} onToggleScope={() => {}} />);
+    const stale = screen.getByTestId("stat-tile-STALE");
+    stale.focus();
+    expect(screen.queryByTestId("stats-strip-loading")).toBeNull();
+    expect(document.activeElement).toBe(stale);
+  });
+
+  it("the STALE tile is plain without onToggleScope", () => {
+    render(<StatsStrip data={FIXTURE} />);
+    expect(screen.getByTestId("stat-tile-STALE").tagName).toBe("DIV");
   });
 
   it("renders the footer with last_scan_at + commit", () => {
@@ -68,7 +114,7 @@ describe("StatsStrip", () => {
       <StatsStrip data={{ ...FIXTURE, last_scan_at: null, commit: null }} />,
     );
     const footer = screen.getByTestId("stats-strip-footer");
-    expect(footer.textContent).toBe("last scan —");
+    expect(footer.textContent).toBe("all nodes · last scan —");
   });
 
   it("renders skeleton placeholders when loading", () => {

@@ -12,6 +12,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from .models import Node
+from .repositories.node_repository import update_derived_fields
 
 if TYPE_CHECKING:
     from ..geoip import GeoIPService
@@ -67,38 +68,27 @@ def enrich_nodes_geo(
                 no_match += 1
                 continue
 
-            changed = False
+            values = {}
             # Fill geo gaps (Shodan-provided values take precedence)
-            if not node.country_code and geo.country_code:
-                node.country_code = geo.country_code
-                changed = True
-            if not node.country_name and geo.country_name:
-                node.country_name = geo.country_name
-                changed = True
-            if not node.city and geo.city:
-                node.city = geo.city
-                changed = True
-            if not node.asn and geo.asn:
-                node.asn = geo.asn
-                changed = True
-            if not node.asn_name and geo.asn_name:
-                node.asn_name = geo.asn_name
-                changed = True
+            for field in ("country_code", "country_name", "city", "asn", "asn_name"):
+                if not getattr(node, field) and getattr(geo, field):
+                    values[field] = getattr(geo, field)
             # Always use MaxMind for these (Shodan doesn't provide them)
             if geo.subdivision is not None:
-                node.subdivision = geo.subdivision
-                changed = True
+                values["subdivision"] = geo.subdivision
             if geo.latitude is not None:
-                node.latitude = geo.latitude
-                node.longitude = geo.longitude
-                changed = True
+                values["latitude"] = geo.latitude
+                values["longitude"] = geo.longitude
             # Always store MaxMind country separately (independent of Shodan)
             if geo.country_code is not None:
-                node.geo_country_code = geo.country_code
-                node.geo_country_name = geo.country_name
-                changed = True
+                values["geo_country_code"] = geo.country_code
+                values["geo_country_name"] = geo.country_name
 
-            if changed:
+            if values:
+                # Core UPDATE with last_seen pinned: geo is not a scan
+                # observation, so it must not make a stale node look fresh.
+                update_derived_fields(session, node.id, **values)
+                session.expire(node, list(values))  # reload on next read
                 updated += 1
             else:
                 skipped += 1
