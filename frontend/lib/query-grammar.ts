@@ -5,7 +5,8 @@
  * The grammar is closed: only `risk`, `country`, `exposed`, `tor`, `example`,
  * `port`, `ip`, `blocklisted`, `blocklist`, `abuse_min`, `reported`,
  * `network` (ipv4|ipv6|onion|i2p|cjdns, comma-separated) and `reachable`
- * (hours, 1-720) are accepted. A bare IP is shorthand for `ip=<addr>`; other bare words warn. Unknown keys produce diagnostics but are not silently
+ * (hours, 1-720) and `fresh` (`true` = the default fresh-only scope, `all` /
+ * `false` = every node) are accepted. A bare IP is shorthand for `ip=<addr>`; other bare words warn. Unknown keys produce diagnostics but are not silently
  * dropped — `tokensToFilters` returns a `warnings` array so the UI can
  * surface them inline if it wants.
  */
@@ -28,14 +29,20 @@ export type ExplorerFilters = Pick<
   | "reported"
   | "network"
   | "reachable_within_hours"
+  // Merged in by the Explorer from the parsed `scope` (fresh by default).
+  | "fresh"
   // Not part of the query-bar grammar — merged in by the Explorer from the
   // `risk: min <score>` palette command's lifted state.
   | "risk_min"
 >;
 
+export type Scope = "fresh" | "all";
+
 export interface ParseResult {
   filters: ExplorerFilters;
   warnings: string[];
+  /** `fresh` unless the query says `fresh=all` (openspec dashboard-fresh-by-default). */
+  scope: Scope;
 }
 
 const VALID_RISK = new Set<RiskLevel>(["CRITICAL", "HIGH", "MEDIUM", "LOW"]);
@@ -52,6 +59,7 @@ function parseBool(value: string): boolean | "invalid" {
 export function tokensToFilters(tokens: QueryToken[]): ParseResult {
   const filters: ExplorerFilters = {};
   const warnings: string[] = [];
+  let scope: Scope = "fresh";
 
   for (const t of tokens) {
     switch (t.key.toLowerCase()) {
@@ -139,6 +147,17 @@ export function tokensToFilters(tokens: QueryToken[]): ParseResult {
         filters.reachable_within_hours = n;
         break;
       }
+      case "fresh": {
+        const v = t.value.toLowerCase();
+        if (v === "true") {
+          scope = "fresh";
+        } else if (v === "all" || v === "false") {
+          scope = "all";
+        } else {
+          warnings.push(`fresh=${t.value}: must be true (default) or all`);
+        }
+        break;
+      }
       case "abuse_min": {
         const n = Number(t.value);
         if (!Number.isInteger(n) || n < 0 || n > 100) {
@@ -188,7 +207,20 @@ export function tokensToFilters(tokens: QueryToken[]): ParseResult {
     }
   }
 
-  return { filters, warnings };
+  return { filters, warnings, scope };
+}
+
+/**
+ * The query with its `fresh=` tokens replaced so it shows `scope`: `fresh=all`
+ * is appended for all, nothing for the default fresh scope.
+ */
+export function withScope(query: string, scope: Scope): string {
+  const rest = query
+    .replace(/(^|\s)fresh=("[^"]*"|\S*)/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (scope === "fresh") return rest;
+  return rest ? `${rest} fresh=all` : "fresh=all";
 }
 
 export function parseQueryToFilters(input: string): ParseResult {

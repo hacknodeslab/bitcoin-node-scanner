@@ -136,7 +136,13 @@ export interface NodeGeoOut {
   asn_name: string | null;
 }
 
+/** `fresh`: only nodes reachable within `fresh_rule.reachable_hours` or scanned within `fresh_rule.scanned_days`. */
+export type StatsScope = "fresh" | "all";
+
 export interface StatsOut {
+  /** Scope the node counts were computed in (stale_count is the nodes left out either way). */
+  scope?: StatsScope;
+  fresh_rule?: { reachable_hours: number; scanned_days: number };
   total_nodes: number;
   by_risk_level: Partial<Record<RiskLevel, number>>;
   by_country: Record<string, number>;
@@ -255,6 +261,8 @@ export interface NodeListParams {
   network?: string;
   /** Only nodes a peer source saw answer within this many hours (1-720). */
   reachable_within_hours?: number;
+  /** Only fresh nodes (reachable within PEER_FRESH_HOURS or scanned within STALE_THRESHOLD_DAYS). `true` only. */
+  fresh?: true;
   /**
    * Gated: only nodes whose risk-classification score is >= this (0-100).
    * Returns 401 unless the request carries a risk token.
