@@ -85,30 +85,47 @@ def compute_snapshot_values(session: Session, now: Optional[datetime] = None) ->
 
     # Version distribution over reachable nodes, same evidence rules as the
     # classifier/CVE linker (design D4); explicit 'unknown' bucket so the
-    # buckets always sum to reachable_48h.
+    # buckets always sum to reachable_48h. version_dist_by_net breaks the same
+    # counts down by network in the same loop, so the per-network buckets sum
+    # to version_dist by construction (COALESCE keeps NULL-network nodes in
+    # an 'unknown' network bucket).
     version_dist: Counter = Counter()
+    version_dist_by_net: Dict[str, Counter] = {}
     rows = session.execute(text(
-        "SELECT user_agent, banner FROM nodes WHERE last_reachable_at >= :c"
+        "SELECT COALESCE(network, 'unknown'), user_agent, banner FROM nodes "
+        "WHERE last_reachable_at >= :c"
     ), {"c": reach_cutoff}).fetchall()
-    for user_agent, banner in rows:
-        version_dist[core_version(user_agent, banner) or _UNKNOWN_VERSION] += 1
+    for net, user_agent, banner in rows:
+        version = core_version(user_agent, banner) or _UNKNOWN_VERSION
+        version_dist[version] += 1
+        version_dist_by_net.setdefault(net, Counter())[version] += 1
 
+    # Concentration maps: same reachable base as version_dist, known values
+    # only — most reachable nodes are onion/I2P with no geo/ASN, so an
+    # 'unknown' key would dominate without saying anything. concentration_base
+    # marks the base change so consumers omit days computed over all nodes.
     asn_top10 = dict(Counter(dict(session.execute(text(
-        "SELECT COALESCE(asn_name, 'unknown'), COUNT(*) FROM nodes "
-        "WHERE asn_name IS NOT NULL GROUP BY 1"
-    )).fetchall())).most_common(_TOP_N))
+        "SELECT asn_name, COUNT(*) FROM nodes "
+        "WHERE last_reachable_at >= :c AND asn_name IS NOT NULL GROUP BY 1"
+    ), {"c": reach_cutoff}).fetchall())).most_common(_TOP_N))
     country_top10 = dict(Counter(dict(session.execute(text(
-        "SELECT COALESCE(geo_country_code, country_code, 'unknown'), COUNT(*) "
-        "FROM nodes GROUP BY 1"
-    )).fetchall())).most_common(_TOP_N))
+        "SELECT COALESCE(geo_country_code, country_code), COUNT(*) FROM nodes "
+        "WHERE last_reachable_at >= :c "
+        "AND COALESCE(geo_country_code, country_code) IS NOT NULL GROUP BY 1"
+    ), {"c": reach_cutoff}).fetchall())).most_common(_TOP_N))
 
     previous = _previous_reachable(session, day)
     reachable_delta = (reachable_48h - previous) if previous is not None else None
 
     payload = {
         "version_dist": dict(version_dist.most_common()),
+        "version_dist_by_net": {
+            net: dict(counts.most_common())
+            for net, counts in sorted(version_dist_by_net.items())
+        },
         "asn_top10": asn_top10,
         "country_top10": country_top10,
+        "concentration_base": "reachable",
         "reachable_delta": reachable_delta,
         "fresh_hours": fresh_hours(),
     }

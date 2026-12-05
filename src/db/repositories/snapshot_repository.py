@@ -1,6 +1,8 @@
 """
-Repository for DailySnapshot operations (openspec add-aggregated-time-series).
+Repository for DailySnapshot operations (openspec add-aggregated-time-series;
+map series and bulk export added in time-series-phase-2).
 """
+import json
 from typing import Dict, List, Optional
 
 from sqlalchemy import select
@@ -30,6 +32,19 @@ SERIES_METRICS = (
     "blocklisted_count",
     "churn_new",
 )
+
+# Payload maps the public map-series API may serve. version_dist also accepts
+# a network filter (served from payload.version_dist_by_net).
+SERIES_MAPS = ("version_dist", "asn_top10", "country_top10")
+
+# Networks a series can be filtered by; "clearnet" is an alias for ipv4+ipv6.
+NETWORKS = ("ipv4", "ipv6", "onion", "i2p", "cjdns")
+_CLEARNET = ("ipv4", "ipv6")
+
+# Concentration maps changed base on 2026-12 (all nodes → reachable nodes with
+# known values). Days whose payload lacks this marker were computed on the old
+# base and are omitted from concentration series so the chart shows no jump.
+CONCENTRATION_BASE = "reachable"
 
 
 class SnapshotRepository:
@@ -68,3 +83,67 @@ class SnapshotRepository:
         )
         rows = self.session.execute(stmt).all()
         return [{"date": date, "value": value} for date, value in reversed(rows)]
+
+    def map_series(self, name: str, days: int,
+                   network: Optional[str] = None) -> List[Dict]:
+        """[{date, values: {key: count}}] ascending for one payload map.
+
+        - `version_dist` accepts `network` (one of NETWORKS or the alias
+          "clearnet" = ipv4+ipv6) and is then served from
+          payload.version_dist_by_net; days without that key are omitted.
+        - `asn_top10`/`country_top10` omit days whose payload lacks
+          concentration_base == "reachable" (those were computed over all
+          nodes, not the reachable base).
+        """
+        if name not in SERIES_MAPS:
+            raise ValueError(f"unknown map: {name}")
+        if network is not None and name != "version_dist":
+            raise ValueError("network filter is only valid for version_dist")
+        if network is not None and network != "clearnet" and network not in NETWORKS:
+            raise ValueError(f"unknown network: {network}")
+
+        stmt = (
+            select(DailySnapshot.date, DailySnapshot.payload_json)
+            .order_by(DailySnapshot.date.desc())
+            .limit(days)
+        )
+        rows = self.session.execute(stmt).all()
+
+        points: List[Dict] = []
+        for date, payload_json in reversed(rows):
+            payload = json.loads(payload_json) if payload_json else {}
+            values = self._map_values(payload, name, network)
+            if values is None:
+                continue
+            points.append({"date": date, "values": values})
+        return points
+
+    @staticmethod
+    def _map_values(payload: Dict, name: str,
+                    network: Optional[str]) -> Optional[Dict[str, int]]:
+        if name == "version_dist":
+            if network is None:
+                return payload.get("version_dist")
+            by_net = payload.get("version_dist_by_net")
+            if not by_net:
+                return None
+            if network == "clearnet":
+                merged: Dict[str, int] = {}
+                for net in _CLEARNET:
+                    for version, count in by_net.get(net, {}).items():
+                        merged[version] = merged.get(version, 0) + count
+                return merged
+            return by_net.get(network)
+        # Concentration maps: only days computed on the reachable base.
+        if payload.get("concentration_base") != CONCENTRATION_BASE:
+            return None
+        return payload.get(name)
+
+    def range(self, days: int) -> List[DailySnapshot]:
+        """Full rows for the last `days` days, ascending by date."""
+        stmt = (
+            select(DailySnapshot)
+            .order_by(DailySnapshot.date.desc())
+            .limit(days)
+        )
+        return list(reversed(self.session.scalars(stmt).all()))
