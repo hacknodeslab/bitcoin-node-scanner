@@ -67,6 +67,20 @@ def test_fixed_in_single_version():
     assert adv.affected_versions == [{"end_exc": "30.0"}]
 
 
+def test_fixed_with_backport_timeline():
+    # Regression: the CVE-2025-54604/54605 timelines say "Version 29.1 is
+    # released with the fix" (no "Bitcoin Core" prefix). Missing that line
+    # yields <30.0, counting 29.1/29.2 nodes that are patched.
+    adv = parse_advisory(fixture("fixed_with_backport_timeline"),
+                         "/en/2025/10/24/disclose-cve-2025-54605/",
+                         date(2025, 10, 24))
+    assert adv.cve_id == "CVE-2025-54605"
+    assert adv.affected_versions == [
+        {"end_exc": "29.0"},
+        {"start_inc": "29.0", "end_exc": "29.1"},
+    ]
+
+
 def test_before_versions_list():
     adv = parse_advisory(fixture("before_versions_list"), "/en/2026/11/10/disclose-cve-2025-62860/",
                          date(2026, 11, 10))

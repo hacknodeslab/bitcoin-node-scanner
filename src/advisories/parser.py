@@ -33,7 +33,9 @@ _FIXED_PATTERNS = [
     # "A fix (for this issue|for which) was released (on <date>) in Bitcoin Core version(s) X, Y and Z"
     re.compile(rf"fix\b[^.]{{0,80}}?released\b[^.]{{0,60}}?\bin Bitcoin Core (?:versions?\s+)?({_VER_LIST})", re.IGNORECASE),
     # Timeline: "Bitcoin Core (version) X is released with a/the fix"
-    re.compile(rf"Bitcoin Core (?:version\s+)?({_VER})\s+is released with (?:a|the) fix", re.IGNORECASE),
+    # or "Version X is released with the fix" (no "Bitcoin Core" prefix,
+    # e.g. the CVE-2025-54604/54605 timelines).
+    re.compile(rf"(?:Bitcoin Core )?(?:[Vv]ersion\s+)?({_VER})\s+is released with (?:a|the) fix", re.IGNORECASE),
     # "Before Bitcoin Core vX," / "Bitcoin Core before versions X, Y and Z"
     re.compile(rf"before Bitcoin Core (?:versions?\s+)?({_VER_LIST})", re.IGNORECASE),
     re.compile(rf"Bitcoin Core before (?:versions?\s+)?({_VER_LIST})", re.IGNORECASE),

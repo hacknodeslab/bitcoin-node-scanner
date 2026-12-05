@@ -1,0 +1,53 @@
+<html><body><article class="post h-entry">
+    <div class="headline-wrap">
+
+        <h1 class="p-name"><a href="/en/2025/10/24/disclose-cve-2025-54605/" rel="bookmark" title="CVE-2025-54605 - Disk filling from invalid blocks">CVE-2025-54605 - Disk filling from invalid blocks</a></h1>
+
+
+        <span hidden class="p-author">
+          by .
+        </span>
+
+    </div><!--/ .headline-wrap -->
+    <div class="article-wrap">
+      <div class="e-content">
+        <p>Disclosure of the details of a log-filling bug which allowed an attacker to cause a victim node to
+fill up its disk space by repeatedly sending invalid blocks. Exploitability of this bug is limited, and it
+would take a long time before it would cause the victim to run out of disk space. A fix was
+released on October 10th 2025 in Bitcoin Core v30.0.</p>
+
+<p>This issue is considered <strong>Low</strong> severity.</p>
+
+<h2 id="details">Details</h2>
+
+<p>A node would unconditionally log when receiving a block that fails basic sanity checks, or when
+receiving a block that branches off prior to the last checkpoint. By repeatedly sending such an
+invalid block to a victim node, an attacker could cause the victim to run out of disk space.</p>
+
+<p>This issue was fixed by implementing log rate-limiting across the board, also preventing future
+issues of the same type from happening.</p>
+
+<h2 id="timeline">Timeline</h2>
+
+<ul>
+  <li>2022-05-16 - Niklas Goegge reports this issue to the Bitcoin Core security mailing list</li>
+  <li>2025-07-09 - PR #32604 is merged into master</li>
+  <li>2025-09-04 - Version 29.1 is released with the fix</li>
+  <li>2025-10-10 - Version 30.0 is released with the fix</li>
+  <li>2025-10-24 - Public Disclosure</li>
+</ul>
+
+
+      </div>
+      <hr />
+      <footer role="contentinfo">
+        <p class="byline">
+          <strong>CVE-2025-54605 - Disk filling from invalid blocks</strong>
+          was published on
+          <time class="dt-published" datetime="2025-10-24T00:00:00-04:00">
+            October 24, 2025</time>.
+        </p>
+      </footer>
+
+    </div><!-- /.article-wrap -->
+  </article></body></html>
