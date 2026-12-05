@@ -175,6 +175,26 @@ relink excluded **1,189 non-Core nodes** and resolved 3,606 wrong links.
   (`last_reachable_at`/`network`) or capture a pre-import state, so the
   backfill skips them and earlier days are unrecoverable. Aggregates only
   — no per-node history is kept (see `docs/data-policy.md`).
+- Series bases (phase 2, 2026-12): `version_dist` and the concentration maps
+  (`asn_top10`/`country_top10`) are computed over **nodes reachable in the
+  freshness window**, the concentration maps only over nodes with a known
+  ASN/country (the `unknown` key is never emitted — most reachable nodes are
+  onion/I2P without geo). Days before the base change carry no
+  `concentration_base` marker and are omitted from concentration series, so
+  the charts show no artificial jump. The per-network breakdown
+  (`version_dist_by_net`) starts at the phase-2 deploy; earlier days have
+  global figures only. A key that leaves a top-10 leaves a gap in its series,
+  not a zero.
+- Time-to-patch (`GET /api/v1/stats/series/cve-exposure`): the per-day
+  affected share is derived from the day's version distribution × the
+  catalog's current affected ranges, over reachable Core nodes **with a known
+  version** (the `unknown` bucket mixes non-Core software with unversioned
+  Core nodes and is excluded from numerator and denominator). The chart
+  marker is the advisory's **disclosure** date: Core discloses issues when
+  the last affected version reaches end-of-life, often months after the fix
+  shipped, so adoption measured from disclosure understates real patch
+  adoption. Series are recomputed against the current catalog, so a cited
+  figure should note the response's `catalog_version`.
 
 ## 7. Reproducing the figures
 
@@ -187,3 +207,6 @@ relink excluded **1,189 non-Core nodes** and resolved 3,606 wrong links.
 | Reachable-network split | bitnodes `/api/v1/snapshots/latest/`, classify by address suffix (§3) |
 | Shodan credit cost of a run | `python -m src.scanner --check-credits` before/after |
 | Daily aggregates over time | `GET /api/v1/stats/series?metric=<name>&days=90` (public); rebuild past rows with `python -m src.db.cli db-snapshot --backfill backups/` |
+| Version/ASN/country map series | `GET /api/v1/stats/series/maps?name=version_dist` (public) |
+| CVE exposure / time-to-patch | `GET /api/v1/stats/series/cve-exposure?cve=<id>` (public); cross-check with `scripts/validate_cve_exposure.sh` |
+| Full daily snapshots in bulk | `GET /api/v1/stats/snapshots?days=90` (public) |

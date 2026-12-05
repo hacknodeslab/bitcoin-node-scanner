@@ -42,7 +42,7 @@
 
 ## 7. Docs y cierre
 
-- [ ] 7.1 `docs/API.md`: documentar los tres endpoints nuevos con sus reglas de acceso, validación y atribución
-- [ ] 7.2 `docs/METHODOLOGY.md`: sección de time-to-patch (denominador sin `unknown`, marcador = divulgación y su sesgo, `catalog_version` y recálculo con el catálogo vigente, bases de los mapas de concentración)
-- [ ] 7.3 `docs/data-policy.md`: sin enmienda necesaria (el export bulk es público); añadir el endpoint a la lista de datasets que se publican abiertamente
+- [x] 7.1 `docs/API.md`: documentar los tres endpoints nuevos con sus reglas de acceso, validación y atribución
+- [x] 7.2 `docs/METHODOLOGY.md`: sección de time-to-patch (denominador sin `unknown`, marcador = divulgación y su sesgo, `catalog_version` y recálculo con el catálogo vigente, bases de los mapas de concentración)
+- [x] 7.3 `docs/data-policy.md`: sin enmienda necesaria (el export bulk es público); añadir el endpoint a la lista de datasets que se publican abiertamente
 - [ ] 7.4 Verificación end-to-end en local: pipeline de un día → endpoints → `/trends` renderiza; luego despliegue y comprobación en producción de que `version_dist_by_net`, `concentration_base` y la nueva base de concentración aparecen en el snapshot del día
