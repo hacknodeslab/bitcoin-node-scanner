@@ -9,9 +9,9 @@ Limitación importante de contexto: los advisories de Core se publican cuando la
 **Goals:**
 - Vista `/trends` pública con gráficos de las series agregadas (red, versiones, riesgo, churn, concentración).
 - API pública para series de mapas (`version_dist`, `asn_top10`, `country_top10`) y para exposición por CVE a lo largo del tiempo (base del time-to-patch).
-- Export bulk de snapshots completos tras risk token, para investigadores.
+- Export bulk público de snapshots completos, para investigadores.
 - Enriquecer el snapshot diario con distribución de versiones **por red** (clearnet/onion/I2P), el corte que resultó ser el diferenciador en la validación contra el censo de bnoc.
-- Corregir la base de los mapas de concentración: que todo el payload se calcule sobre el mismo conjunto (nodos alcanzables).
+- Corregir la base de los mapas de concentración: que todo el payload se calcule sobre el mismo conjunto (nodos alcanzables), marcando el cambio de base para no romper la serie.
 
 **Non-Goals:**
 - Serie diaria de Nostr (requiere programar los scans de Nostr; cambio aparte).
@@ -37,7 +37,7 @@ Componentes ligeros en `frontend/components/trends/` (LineChart multi-serie, Sta
 - **Por qué**: el endpoint de contadores actual devuelve `value: int` tipado; ampliarlo a unión int/mapa rompe el contrato y complica clientes. Un endpoint separado mantiene ambos estables.
 - El desglose por red de versiones se sirve como `name=version_dist&network=onion` (el mismo patrón que `cve-exposure`), no como mapa anidado — un único esquema de respuesta.
 - `network` solo es válido con `name=version_dist`; con otro mapa → 400. `network` inválido → 422.
-- `attribution` lista los créditos obligatorios del mapa pedido (D7).
+- `attribution` lista los créditos obligatorios del mapa pedido, con la fórmula de la política ("bitnod.es (ayeowch/bitnodes crawler)"), ver D7.
 - Días sin fila o sin la clave se omiten (igual que el endpoint de contadores); `days` default 90, máx. 365, fuera de rango → 422.
 
 ### D3: Exposición por CVE derivada en tiempo de petición, no persistida
@@ -47,7 +47,7 @@ Componentes ligeros en `frontend/components/trends/` (LineChart multi-serie, Sta
 - **Por qué derivar y no persistir**: el catálogo cambia (advisories nuevos, rangos corregidos — ya pasó con el bug del parser de timelines). Si la exposición fuera columnas persistidas, cada corrección exigiría recomputar historia; derivándola de `version_dist` las correcciones se aplican retroactivamente.
 - **Reproducibilidad**: la historia se recalcula con el catálogo vigente, así que la misma petición puede cambiar tras una corrección del catálogo. La respuesta incluye `catalog_version` (`max(cve_entries.fetched_at)`) y esto se documenta en `docs/API.md` y `docs/METHODOLOGY.md`.
 - **Catálogo por defecto: advisories.** Por defecto solo CVEs con `source` en (`bitcoincore`, `both`): los rangos solo-NVD tienen formatos erráticos (p.ej. `end_exc: "0.30.0"`). Los CVE solo-NVD se sirven con `include_nvd_only=true` y un campo `warning` en la respuesta.
-- **Casos límite**: denominador 0 → punto con `affected_pct: null` (no se omite); rangos vacíos o no parseables → `affected_ranges: []`, `matchable: false`, sin inventar un 0%.
+- **Casos límite**: denominador 0 → punto con `affected_pct: null` (no se omite); rangos vacíos o no parseables → `affected_ranges: []`, `matchable: false`, `points: []` — sin inventar un 0%.
 - **Validación**: test de paridad (derivación vs `node_vulnerabilities`, con `now` fijo y la misma ventana en ambos lados) **más** un test de referencia con `version_dist` y rangos escritos a mano que cubran backport por serie, límite inferior (62861: 28.0–28.2), entrada de versión exacta y versión no parseable. La paridad sola no basta: ambos lados usan el mismo matcher, así que un rango mal parseado pasa la paridad igualmente — el backport de 29.1 lo detectó la comparación externa con el censo, no la paridad. `scripts/validate_cve_exposure.sh` queda como comprobación externa periódica.
 - Coste: ≤365 filas × ~30 buckets por petición — trivial; sin caché en esta fase.
 
@@ -55,15 +55,18 @@ Componentes ligeros en `frontend/components/trends/` (LineChart multi-serie, Sta
 
 El cómputo del snapshot añade `payload_json.version_dist_by_net` (`{network: {version: count}}`) sobre los mismos nodos alcanzables, con `COALESCE(network, 'unknown')` y calculado **en el mismo bucle** que `version_dist`, de modo que la suma por versión sobre todas las redes iguala `version_dist` por construcción. Al ser JSON sin esquema no requiere migración ni backfill: los días anteriores al deploy no tienen la clave y los consumidores los tratan como "sin datos" para ese día.
 
-Además, `asn_top10` y `country_top10` pasan a calcularse sobre **nodos alcanzables** (hoy usan todos los nodos, incluidos stale y los que solo conoce Shodan), para que todo el payload tenga la misma base que `version_dist` y que el dashboard (fresco por defecto). La historia acaba de empezar, así que el cambio de base es barato. Un ASN/país que sale del top-10 deja un **hueco** en la serie, no un cero — se documenta en la spec.
+Además, `asn_top10` y `country_top10` pasan a calcularse sobre **nodos alcanzables con valor conocido**: la mayoría de los nodos alcanzables son onion/I2P sin geo ni ASN, y con la consulta actual la clave `unknown` dominaría el mapa. Ningún mapa de concentración contiene la clave `unknown` (`asn_top10` ya filtra `asn_name IS NOT NULL`; `country_top10` excluye filas sin `geo_country_code` ni `country_code`).
+
+**El cambio de base se marca en la serie.** Los snapshots del 2026-12-05 al deploy tienen los mapas de concentración calculados sobre todos los nodos; sin marca, el gráfico mostraría un salto artificial el día del deploy. El payload gana la clave `concentration_base: "reachable"` y la API omite los días sin esa clave en los mapas de concentración (misma regla que para `version_dist_by_net`). Un ASN/país que sale del top-10 deja un **hueco** en la serie, no un cero — se documenta en la spec.
 
 - **Por qué ahora**: la comparación clearnet/onion/I2P fue la aportación fuerte del análisis del censo; añadir la clave hoy cuesta una consulta GROUP BY y empieza a acumular historia inmediatamente.
 
 ### D5: Export bulk público
 
-`GET /api/v1/stats/snapshots?days=N` (default 90, máx. 365, fuera de rango → 422) → `{snapshots: [{date, ...contadores, payload}]}` con `payload_json` parseado. Público, con el mismo parámetro `days` que el resto de la API de series y cabecera de caché coherente con la cadencia diaria del snapshot.
+`GET /api/v1/stats/snapshots?days=N` (default 90, máx. 365, fuera de rango → 422) → `{snapshots: [{date, ...contadores, payload}], attribution}` con `payload_json` parseado. Público, con el mismo parámetro `days` que el resto de la API de series y cabecera fija `Cache-Control: public, max-age=3600` (los datos solo cambian una vez al día).
 
 - **Por qué público**: todo su contenido ya es público punto a punto (`/stats/series` y `/stats/series/maps`), así que un gate no protegería nada y contradiría `docs/data-policy.md` ("datasets we publish openly: aggregate time series and counts"). El export es la forma cómoda de descargar el dataset agregado completo — coherente con el relato de "open datasets" del grant. La capa gated para investigadores sigue siendo la per-IP que ya existe (risk token en nodos).
+- **Atribución también aquí**: el payload incluye los mapas geográficos, así que la respuesta lleva el campo `attribution` con el crédito a MaxMind GeoLite2 (D7), igual que `/maps`.
 
 ### D6: Vista `/trends` con gráficos por tarjeta
 
@@ -73,13 +76,13 @@ Nueva ruta App Router `frontend/app/trends/`, entrada en el TopNav. Tarjetas: re
 
 ### D7: Atribución obligatoria en vista y API
 
-`docs/data-policy.md` exige citar MaxMind GeoLite2 (CC BY-SA) donde se publiquen agregados geográficos y a bitnod.es en los agregados derivados de él. El endpoint de mapas incluye un campo `attribution` con los créditos del mapa pedido (MaxMind para `asn_top10`/`country_top10`; bitnod.es y peer sources para `version_dist`), y la vista `/trends` muestra esa atribución al pie de la tarjeta correspondiente.
+`docs/data-policy.md` exige citar MaxMind GeoLite2 (CC BY-SA) donde se publiquen agregados geográficos y a bitnod.es en los agregados derivados de él. Los endpoints de mapas y el export bulk incluyen un campo `attribution` con los créditos correspondientes (MaxMind GeoLite2 para `asn_top10`/`country_top10`; "bitnod.es (ayeowch/bitnodes crawler)" y las peer sources para `version_dist`), y la vista `/trends` muestra esa atribución al pie de la tarjeta correspondiente.
 
 ## Risks / Trade-offs
 
 - **Drift de buckets de versión** (salen releases nuevos) → el frontend fija el top-N por ventana visible y agrupa el resto en "other"; el backend sirve el mapa crudo sin reinterpretar.
 - **La paridad derivación↔`node_vulnerabilities` no detecta rangos mal parseados** (ambos usan el mismo matcher) → test de referencia con fixtures escritos a mano (D3) + validación externa periódica con `validate_cve_exposure.sh`.
-- **Días sin `version_dist_by_net`** → esos puntos se omiten en series con `network=`; la UI indica el inicio de historia del desglose.
+- **Días sin `version_dist_by_net` o sin `concentration_base`** → esos puntos se omiten en las series afectadas; la UI indica el inicio de historia de cada desglose.
 - **La historia derivada cambia con el catálogo** → `catalog_version` en la respuesta y documentación explícita; un investigador que cite una cifra debe anotar ese campo.
 - **Decisión D1 puede envejecer mal** si se piden interacciones ricas → los componentes se concentran en un solo directorio para que cambiar el motor de gráficos sea local (uPlot/visx antes que recharts).
 - **Denominador sin `unknown`** puede inflar porcentajes si la cobertura de versión cae → la respuesta incluye `reachable_core` por día para que el consumidor vea el denominador.
@@ -87,7 +90,7 @@ Nueva ruta App Router `frontend/app/trends/`, entrada en el TopNav. Tarjetas: re
 
 ## Migration Plan
 
-Sin migración de base de datos. Deploy normal vía `deploy.yml`; el primer `run_ingestion` tras el deploy ya escribe `version_dist_by_net` y los mapas de concentración con base de alcanzables. Rollback: revert del merge; los endpoints nuevos desaparecen y las claves JSON extra quedan inertes.
+Sin migración de base de datos. Deploy normal vía `deploy.yml`; el primer `run_ingestion` tras el deploy ya escribe `version_dist_by_net` y los mapas de concentración con base de alcanzables y clave `concentration_base`. Rollback: revert del merge; los endpoints nuevos desaparecen y las claves JSON extra quedan inertes.
 
 ## Open Questions
 
