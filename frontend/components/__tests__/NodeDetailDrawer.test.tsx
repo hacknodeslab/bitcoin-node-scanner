@@ -664,6 +664,18 @@ describe("NodeDetailDrawer", () => {
       expect(card.textContent).not.toContain("bitcoin");
     });
 
+    it("tab counts show a dash for gated fields, never a false zero", () => {
+      render(
+        <NodeDetailDrawer
+          ip={PUBLIC_NODE.ip}
+          onOpenChange={() => {}}
+          detailOverride={HOOK_LOADED(PUBLIC_NODE)}
+        />,
+      );
+      expect(screen.getByTestId("tab-count-ports").textContent).toBe("—");
+      expect(screen.getByTestId("tab-count-vulns").textContent).toBe("—");
+    });
+
     it("hides the banner and reputation cards", () => {
       render(
         <NodeDetailDrawer
@@ -675,6 +687,47 @@ describe("NodeDetailDrawer", () => {
       );
       expect(screen.queryByTestId("card-banner")).toBeNull();
       expect(screen.queryByTestId("card-reputation")).toBeNull();
+    });
+  });
+
+  describe("token mode, host never Shodan-scanned", () => {
+    // With a token the fields are present but null: the node is known only
+    // from peer sightings, so there is no host-scan data to show.
+    const UNSCANNED_NODE: NodeDetailOut = {
+      ...NODE,
+      open_ports: null,
+      vulns: null,
+      cpe: null,
+      isp: null,
+      org: null,
+    };
+
+    it("ports tab says so instead of claiming zero open ports", () => {
+      render(
+        <NodeDetailDrawer
+          ip={UNSCANNED_NODE.ip}
+          onOpenChange={() => {}}
+          detailOverride={HOOK_LOADED(UNSCANNED_NODE)}
+        />,
+      );
+      expect(screen.getByTestId("card-ports").textContent).toContain(
+        "not scanned by Shodan yet",
+      );
+      expect(screen.getByTestId("tab-count-ports").textContent).toBe("—");
+    });
+
+    it("a scanned host with no recorded ports still shows the empty state", () => {
+      render(
+        <NodeDetailDrawer
+          ip={UNSCANNED_NODE.ip}
+          onOpenChange={() => {}}
+          detailOverride={HOOK_LOADED({ ...UNSCANNED_NODE, open_ports: [] })}
+        />,
+      );
+      expect(screen.getByTestId("card-ports").textContent).toContain(
+        "no open ports recorded",
+      );
+      expect(screen.getByTestId("tab-count-ports").textContent).toBe("0");
     });
   });
 });

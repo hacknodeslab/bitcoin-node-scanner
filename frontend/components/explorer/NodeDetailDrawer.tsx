@@ -310,9 +310,13 @@ export function NodeDetailDrawer({
   // Counts (computed even when node is missing — defaults to 0).
   // `cves` are the NVD-derived links from `node_vulnerabilities`; we filter
   // out resolved entries so the badge reflects only what is currently active.
+  // Gated fields are ABSENT without a risk token (undefined), and null with a
+  // token when the host was never Shodan-scanned — both render as "—", never
+  // as a false zero.
   const openPorts = asOpenPorts(node?.open_ports);
   const cveList = (node?.cves ?? []).filter((c) => c.resolved_at === null);
-  const portCount = openPorts.length;
+  const portCountLabel = node?.open_ports == null ? "—" : String(openPorts.length);
+  const cveCountLabel = node?.cves === undefined ? "—" : String(cveList.length);
   const cveCount = cveList.length;
 
   const subtitle = node ? composeSubtitle(node) : null;
@@ -443,7 +447,7 @@ export function NodeDetailDrawer({
               <TabsTrigger value="ports">
                 ports
                 <span className="ml-[6px] text-dim" data-testid="tab-count-ports">
-                  {portCount}
+                  {portCountLabel}
                 </span>
               </TabsTrigger>
               <TabsTrigger value="vulnerabilities">
@@ -452,7 +456,7 @@ export function NodeDetailDrawer({
                   className={cn("ml-[6px]", cveCount > 0 ? "text-alert" : "text-dim")}
                   data-testid="tab-count-vulns"
                 >
-                  {cveCount}
+                  {cveCountLabel}
                 </span>
               </TabsTrigger>
               <TabsTrigger value="host">
@@ -470,6 +474,10 @@ export function NodeDetailDrawer({
                   {node && node.open_ports === undefined ? (
                     <CardRow className="text-meta text-muted">
                       · open ports require a risk token
+                    </CardRow>
+                  ) : node && node.open_ports === null ? (
+                    <CardRow className="text-meta text-muted">
+                      · not scanned by Shodan yet
                     </CardRow>
                   ) : openPorts.length === 0 ? (
                     <CardRow className="text-meta text-muted">· no open ports recorded</CardRow>
