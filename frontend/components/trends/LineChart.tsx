@@ -89,7 +89,7 @@ export function LineChart({
                 x2={W - PADDING.right}
                 y1={PADDING.top + innerH * f}
                 y2={PADDING.top + innerH * f}
-                stroke="var(--border-dim)"
+                stroke="var(--color-border-dim)"
                 strokeWidth={1}
               />
               <text
@@ -97,7 +97,7 @@ export function LineChart({
                 y={PADDING.top + innerH * f + 3}
                 textAnchor="end"
                 fontSize={9}
-                fill="var(--dim)"
+                fill="var(--color-dim)"
               >
                 {formatValue(max * (1 - f))}
               </text>
@@ -106,7 +106,7 @@ export function LineChart({
           {/* x labels: first/last date */}
           {n > 0 && (
             <>
-              <text x={PADDING.left} y={height - 6} fontSize={9} fill="var(--dim)">
+              <text x={PADDING.left} y={height - 6} fontSize={9} fill="var(--color-dim)">
                 {dates[0]}
               </text>
               <text
@@ -114,7 +114,7 @@ export function LineChart({
                 y={height - 6}
                 textAnchor="end"
                 fontSize={9}
-                fill="var(--dim)"
+                fill="var(--color-dim)"
               >
                 {dates[n - 1]}
               </text>
@@ -127,14 +127,14 @@ export function LineChart({
                 x2={x(markerIdx)}
                 y1={PADDING.top}
                 y2={PADDING.top + innerH}
-                stroke="var(--warn)"
+                stroke="var(--color-warn)"
                 strokeDasharray="4 3"
               />
               <text
                 x={x(markerIdx) + 4}
                 y={PADDING.top + 9}
                 fontSize={9}
-                fill="var(--warn)"
+                fill="var(--color-warn)"
               >
                 {marker?.label}
               </text>
@@ -169,7 +169,7 @@ export function LineChart({
               x2={x(hover)}
               y1={PADDING.top}
               y2={PADDING.top + innerH}
-              stroke="var(--muted)"
+              stroke="var(--color-muted)"
               strokeWidth={1}
             />
           )}

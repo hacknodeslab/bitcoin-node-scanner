@@ -13,7 +13,7 @@ export function BarChart({
   values,
   height = 180,
   ariaLabel,
-  color = "var(--primary)",
+  color = "var(--color-primary)",
 }: {
   dates: string[];
   values: (number | null)[];
@@ -37,7 +37,7 @@ export function BarChart({
               x2={W - PADDING.right}
               y1={PADDING.top + innerH * f}
               y2={PADDING.top + innerH * f}
-              stroke="var(--border-dim)"
+              stroke="var(--color-border-dim)"
               strokeWidth={1}
             />
             <text
@@ -45,7 +45,7 @@ export function BarChart({
               y={PADDING.top + innerH * f + 3}
               textAnchor="end"
               fontSize={9}
-              fill="var(--dim)"
+              fill="var(--color-dim)"
             >
               {Math.round(max * (1 - f))}
             </text>
@@ -53,10 +53,10 @@ export function BarChart({
         ))}
         {n > 0 && (
           <>
-            <text x={PADDING.left} y={height - 6} fontSize={9} fill="var(--dim)">
+            <text x={PADDING.left} y={height - 6} fontSize={9} fill="var(--color-dim)">
               {dates[0]}
             </text>
-            <text x={W - PADDING.right} y={height - 6} textAnchor="end" fontSize={9} fill="var(--dim)">
+            <text x={W - PADDING.right} y={height - 6} textAnchor="end" fontSize={9} fill="var(--color-dim)">
               {dates[n - 1]}
             </text>
           </>
