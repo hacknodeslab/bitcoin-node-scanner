@@ -414,7 +414,10 @@ class TestSightingsImport:
     def test_dry_run_writes_nothing(self, session):
         from src.db.models import Node
         from src.db.sightings_import import import_sightings
-        out = import_sightings(session, [Sighting("8.8.8.8", 8333, "ipv4", NOW, "x")], dry_run=True)
+        # now=NOW: without it the freshness cutoff uses the wall clock and the
+        # sighting at NOW goes stale 48h later (time-bomb test).
+        out = import_sightings(session, [Sighting("8.8.8.8", 8333, "ipv4", NOW, "x")],
+                               now=NOW, dry_run=True)
         session.rollback()
         assert out["created"] == {"ipv4": 1}
         assert session.scalars(select(Node)).all() == []
