@@ -21,22 +21,22 @@ import { StackedAreaChart } from "./StackedAreaChart";
  */
 
 const NET_COLORS: Record<string, string> = {
-  ipv4: "var(--ok)",
-  ipv6: "var(--primary)",
-  onion: "var(--accent)",
-  i2p: "var(--warn)",
-  cjdns: "var(--muted)",
+  ipv4: "var(--color-ok)",
+  ipv6: "var(--color-primary)",
+  onion: "var(--color-accent)",
+  i2p: "var(--color-warn)",
+  cjdns: "var(--color-muted)",
 };
 const VERSION_COLORS = [
-  "var(--ok)",
-  "var(--primary)",
-  "var(--accent)",
-  "var(--warn)",
-  "var(--alert)",
-  "var(--text-dim)",
-  "var(--muted)",
-  "var(--dim)",
-  "var(--border)",
+  "var(--color-ok)",
+  "var(--color-primary)",
+  "var(--color-accent)",
+  "var(--color-warn)",
+  "var(--color-alert)",
+  "var(--color-text-dim)",
+  "var(--color-muted)",
+  "var(--color-dim)",
+  "var(--color-border)",
 ];
 
 /** Count charts label the y-axis with integers; the CVE card keeps fractions. */
@@ -96,8 +96,8 @@ function ReachableCard() {
   const loading = reachable.isLoading || total.isLoading;
   const error = reachable.error ?? total.error ?? null;
   const { dates, series } = alignSeries([
-    { label: "reachable 48h", color: "var(--ok)", points: reachable.series?.points ?? [] },
-    { label: "known nodes", color: "var(--muted)", points: total.series?.points ?? [] },
+    { label: "reachable 48h", color: "var(--color-ok)", points: reachable.series?.points ?? [] },
+    { label: "known nodes", color: "var(--color-muted)", points: total.series?.points ?? [] },
   ]);
   return (
     <ChartCard title="reachable vs known" loading={loading} error={error} empty={dates.length < 2}>
@@ -117,8 +117,8 @@ function ExposureCountsCard() {
   const loading = vuln.isLoading || rpc.isLoading;
   const error = vuln.error ?? rpc.error ?? null;
   const { dates, series } = alignSeries([
-    { label: "vulnerable", color: "var(--alert)", points: vuln.series?.points ?? [] },
-    { label: "rpc verified", color: "var(--warn)", points: rpc.series?.points ?? [] },
+    { label: "vulnerable", color: "var(--color-alert)", points: vuln.series?.points ?? [] },
+    { label: "rpc verified", color: "var(--color-warn)", points: rpc.series?.points ?? [] },
   ]);
   return (
     <ChartCard title="vulnerable / rpc verified" loading={loading} error={error} empty={dates.length < 2}>
@@ -169,8 +169,12 @@ function CveExposureCard() {
   const { catalog, error: catalogError, isLoading: catalogLoading } = useVulnerabilities();
   const [selected, setSelected] = useState<string | null>(null);
   // The exposure endpoint serves advisories (bitcoincore/both) by default;
-  // the selector matches that policy, so no option can 404.
-  const advisoryItems = (catalog?.items ?? []).filter((i) => i.source !== "nvd");
+  // the selector matches that policy, so no option can 404. Sorted by
+  // disclosure date descending, so the default selection is the most recent
+  // advisory (catalog order is CVSS-based and defaults to ancient CVEs).
+  const advisoryItems = (catalog?.items ?? [])
+    .filter((i) => i.source !== "nvd")
+    .sort((a, b) => (b.published ?? "").localeCompare(a.published ?? ""));
   const cve = selected ?? advisoryItems[0]?.cve_id ?? null;
   const { exposure, error, isLoading } = useCveExposure(cve);
 
@@ -227,7 +231,7 @@ function CveExposureCard() {
         series={[
           {
             label: "affected %",
-            color: "var(--alert)",
+            color: "var(--color-alert)",
             values: dates.map((d) => pctByDate.get(d) ?? null),
           },
         ]}
