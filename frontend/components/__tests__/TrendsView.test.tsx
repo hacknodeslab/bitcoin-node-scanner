@@ -5,9 +5,9 @@
  * advisory-served CVEs. Hooks are mocked (same pattern as VulnerabilitiesView).
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 
-import { TrendsView } from "../trends/TrendsView";
+import { formatRanges, TrendsView } from "../trends/TrendsView";
 import type { CVEEntryOut, CveExposureOut, MapsSeriesOut, SeriesOut } from "@/lib/api/types";
 
 const twoDays = [
@@ -34,7 +34,10 @@ const exposureOut: CveExposureOut = {
   published: "2026-11-06T00:00:00",
   source: "bitcoincore",
   advisory_url: "https://bitcoincore.org/en/2026/11/06/disclose-cve-2025-62861/",
-  affected_ranges: [],
+  affected_ranges: [
+    { start_inc: "28.0", end_inc: "28.2" },
+    { start_inc: "29.0", end_exc: "29.2" },
+  ],
   matchable: true,
   catalog_version: "2026-12-03T06:00:00",
   warning: null,
@@ -44,13 +47,13 @@ const exposureOut: CveExposureOut = {
   ],
 };
 
-function cveItem(cve_id: string, source: string): CVEEntryOut {
+function cveItem(cve_id: string, source: string, cvss_score: number | null = null): CVEEntryOut {
   return {
     cve_id,
     published: "2026-11-06T00:00:00",
     last_modified: null,
     severity: "HIGH",
-    cvss_score: null,
+    cvss_score,
     description: null,
     affected_versions: null,
     fetched_at: "2026-12-03T06:00:00",
@@ -62,6 +65,10 @@ function cveItem(cve_id: string, source: string): CVEEntryOut {
 // Mock controls, reset by beforeEach.
 let failingMetric: string | null = null;
 let exposureResult: { exposure?: CveExposureOut; error?: Error | null; isLoading?: boolean };
+let netResults: Record<
+  string,
+  { exposure?: CveExposureOut; error?: Error | null; isLoading?: boolean }
+>;
 let catalogItems: CVEEntryOut[];
 let catalogError: Error | null;
 let catalogLoading: boolean;
@@ -74,7 +81,11 @@ vi.mock("@/lib/hooks", () => ({
     return { series: seriesOut(metric), error: null, isLoading: false };
   },
   useMapsSeries: () => ({ maps: mapsOut, error: null, isLoading: false }),
-  useCveExposure: () => exposureResult,
+  // The card calls the hook four times: total (no network) + one per network.
+  useCveExposure: (_cve: string | null, _days?: number, network?: string) =>
+    network
+      ? (netResults[network] ?? { exposure: undefined, error: null, isLoading: false })
+      : exposureResult,
   useVulnerabilities: () => ({
     catalog: { total: catalogItems.length, items: catalogItems },
     error: catalogError,
@@ -86,6 +97,7 @@ describe("TrendsView", () => {
   beforeEach(() => {
     failingMetric = null;
     exposureResult = { exposure: exposureOut, error: null, isLoading: false };
+    netResults = {};
     catalogItems = [cveItem("CVE-2025-62861", "bitcoincore")];
     catalogError = null;
     catalogLoading = false;
@@ -159,5 +171,93 @@ describe("TrendsView", () => {
     expect(options).toEqual(["CVE-2025-62861", "CVE-2025-46598"]);
     // the default selection is the first advisory entry, never the NVD-only one
     expect(select.value).toBe("CVE-2025-62861");
+  });
+
+  it("shows severity, source, disclosure date and the advisory link", () => {
+    catalogItems = [cveItem("CVE-2025-62861", "bitcoincore", 7.5)];
+    render(<TrendsView />);
+    const card = screen.getByTestId("chart-card-cve exposure (reachable core)");
+    expect(card.querySelector('[data-pill-kind="CVE"]')).not.toBeNull();
+    expect(card.textContent).toContain("cvss 7.5");
+    expect(card.textContent).toContain("bitcoincore");
+    expect(card.textContent).toContain("disclosed 2026-11-06");
+    const link = card.querySelector("a[href='https://bitcoincore.org/en/2026/11/06/disclose-cve-2025-62861/']");
+    expect(link).not.toBeNull();
+  });
+
+  it("renders the affected ranges in human-readable form", () => {
+    render(<TrendsView />);
+    expect(screen.getByTestId("cve-ranges").textContent).toBe(
+      "affected: 28.0–28.2, 29.0–<29.2",
+    );
+  });
+
+  it("headlines the current value with delta and node estimate", () => {
+    render(<TrendsView />);
+    expect(screen.getByTestId("cve-current").textContent).toBe("35%");
+    const headline = screen.getByTestId("cve-headline").textContent;
+    // 35% of 110 reachable core nodes ≈ 39
+    expect(headline).toContain("≈39 of 110 reachable core nodes");
+    expect(headline).toContain("(-5 pp vs 2026-12-04)");
+  });
+
+  it("keeps the chart while a new CVE loads with previous data on screen", () => {
+    // keepPreviousData: exposure is still populated while isLoading is true,
+    // so the card must not collapse to the loading placeholder.
+    exposureResult = { exposure: exposureOut, error: null, isLoading: true };
+    render(<TrendsView />);
+    const card = screen.getByTestId("chart-card-cve exposure (reachable core)");
+    expect(card.querySelector('[data-testid="chart-loading"]')).toBeNull();
+    expect(card.querySelector('[data-testid="line-chart"]')).not.toBeNull();
+  });
+
+  it("draws one line per network plus the total", () => {
+    const netPoints = (pct: number) => ({
+      ...exposureOut,
+      points: [
+        { date: "2026-12-04", affected_pct: pct, reachable_core: 50 },
+        { date: "2026-12-05", affected_pct: pct - 1, reachable_core: 55 },
+      ],
+    });
+    netResults = {
+      clearnet: { exposure: netPoints(50), error: null, isLoading: false },
+      onion: { exposure: netPoints(20), error: null, isLoading: false },
+      i2p: { exposure: netPoints(10), error: null, isLoading: false },
+    };
+    render(<TrendsView />);
+    const card = screen.getByTestId("chart-card-cve exposure (reachable core)");
+    for (const label of ["all networks", "clearnet", "onion", "i2p"]) {
+      expect(within(card).getByRole("columnheader", { name: label })).not.toBeNull();
+    }
+  });
+
+  it("keeps the chart and notes it when a network series fails", () => {
+    netResults = { onion: { exposure: undefined, error: new Error("boom"), isLoading: false } };
+    render(<TrendsView />);
+    const card = screen.getByTestId("chart-card-cve exposure (reachable core)");
+    expect(card.querySelector('[data-testid="line-chart"]')).not.toBeNull();
+    expect(screen.getByTestId("cve-net-error").textContent).toContain("onion");
+  });
+});
+
+describe("formatRanges", () => {
+  it("formats every range shape and skips legacy CPE strings", () => {
+    expect(
+      formatRanges([
+        { start_inc: "28.0", end_inc: "28.2" },
+        { start_inc: "29.0", end_exc: "29.2" },
+        { end_exc: "25.0" },
+        { end_inc: "0.16.3" },
+        { start_inc: "30.0" },
+        { start_exc: "31.1" },
+        { version: "25.1" },
+        "cpe:2.3:a:bitcoin:bitcoin_core:25.1:*:*:*:*:*:*:*",
+      ]),
+    ).toBe("28.0–28.2, 29.0–<29.2, < 25.0, ≤ 0.16.3, ≥ 30.0, > 31.1, = 25.1");
+  });
+
+  it("returns an empty string when nothing is renderable", () => {
+    expect(formatRanges([])).toBe("");
+    expect(formatRanges(["cpe:2.3:a:bitcoin:bitcoin_core:25.1:*:*:*:*:*:*:*"])).toBe("");
   });
 });

@@ -7,6 +7,8 @@ import {
   useSeries,
   useVulnerabilities,
 } from "@/lib/hooks";
+import { Pill, type CveSeverity } from "@/components/ui/Pill";
+import type { CveExposureOut } from "@/lib/api/types";
 import { alignMaps, alignSeries, dayAxis } from "./align";
 import { BarChart } from "./BarChart";
 import { ChartCard } from "./ChartCard";
@@ -165,6 +167,43 @@ function ConcentrationCard({ name, title }: { name: "asn_top10" | "country_top10
   );
 }
 
+const SEVERITY_TO_CVE: Record<string, CveSeverity> = {
+  CRITICAL: "critical",
+  HIGH: "high",
+  MEDIUM: "medium",
+  LOW: "low",
+};
+
+/** Human-readable affected ranges ("28.0–28.2, 29.0–<29.2"). Legacy raw CPE
+    strings from pre-structured catalog rows are skipped. Exported for tests. */
+export function formatRanges(ranges: CveExposureOut["affected_ranges"]): string {
+  const parts: string[] = [];
+  for (const r of ranges) {
+    if (typeof r === "string") continue;
+    const s = (k: string) => {
+      const v = r[k];
+      return typeof v === "string" && v ? v : null;
+    };
+    const [si, sx, ei, ex, ver] = [
+      s("start_inc"),
+      s("start_exc"),
+      s("end_inc"),
+      s("end_exc"),
+      s("version"),
+    ];
+    if (ver) parts.push(`= ${ver}`);
+    else if (si && ei) parts.push(`${si}–${ei}`);
+    else if (si && ex) parts.push(`${si}–<${ex}`);
+    else if (sx && ei) parts.push(`>${sx}–${ei}`);
+    else if (sx && ex) parts.push(`>${sx}–<${ex}`);
+    else if (ei) parts.push(`≤ ${ei}`);
+    else if (ex) parts.push(`< ${ex}`);
+    else if (si) parts.push(`≥ ${si}`);
+    else if (sx) parts.push(`> ${sx}`);
+  }
+  return parts.join(", ");
+}
+
 function CveExposureCard() {
   const { catalog, error: catalogError, isLoading: catalogLoading } = useVulnerabilities();
   const [selected, setSelected] = useState<string | null>(null);
@@ -176,22 +215,68 @@ function CveExposureCard() {
     .filter((i) => i.source !== "nvd")
     .sort((a, b) => (b.published ?? "").localeCompare(a.published ?? ""));
   const cve = selected ?? advisoryItems[0]?.cve_id ?? null;
-  const { exposure, error, isLoading } = useCveExposure(cve);
+  const catalogItem = advisoryItems.find((i) => i.cve_id === cve) ?? null;
 
-  const points = exposure?.points ?? [];
-  const dates = points.length ? dayAxis(points[0].date, points[points.length - 1].date) : [];
-  const pctByDate = new Map(points.map((p) => [p.date, p.affected_pct]));
+  // Four fixed hook calls (hooks rules): the total feeds the headline, the
+  // three network lines are the per-net breakdown the endpoint already serves.
+  const total = useCveExposure(cve);
+  const clearnet = useCveExposure(cve, 90, "clearnet");
+  const onion = useCveExposure(cve, 90, "onion");
+  const i2p = useCveExposure(cve, 90, "i2p");
+  const exposure = total.exposure;
+
+  const lines = [
+    { label: "all networks", color: "var(--color-alert)", points: exposure?.points },
+    { label: "clearnet", color: "var(--color-ok)", points: clearnet.exposure?.points },
+    { label: "onion", color: "var(--color-accent)", points: onion.exposure?.points },
+    { label: "i2p", color: "var(--color-warn)", points: i2p.exposure?.points },
+  ];
+  // Union axis: network series omit days whose snapshot lacks the per-net
+  // breakdown, so each line has its own dates; the chart aligns them all.
+  const allDates = [
+    ...new Set(lines.flatMap((l) => (l.points ?? []).map((p) => p.date))),
+  ].sort();
+  const dates = allDates.length ? dayAxis(allDates[0], allDates[allDates.length - 1]) : [];
+  const series = lines.map((l) => {
+    const byDate = new Map((l.points ?? []).map((p) => [p.date, p.affected_pct]));
+    return { label: l.label, color: l.color, values: dates.map((d) => byDate.get(d) ?? null) };
+  });
+  const netUnavailable = [
+    ["clearnet", clearnet.error],
+    ["onion", onion.error],
+    ["i2p", i2p.error],
+  ]
+    .filter(([, e]) => e)
+    .map(([n]) => n as string);
+
+  // Headline: latest non-null total point, delta vs the previous one.
+  const validPts = (exposure?.points ?? []).filter((p) => p.affected_pct !== null);
+  const latest = validPts[validPts.length - 1];
+  const prev = validPts[validPts.length - 2];
+  const delta =
+    latest && prev
+      ? Math.round(((latest.affected_pct as number) - (prev.affected_pct as number)) * 10) / 10
+      : null;
+
   // The marker carries the real disclosure date even when it falls outside
   // the window: LineChart only draws it when visible, and the tooltip
   // computes days-since from the real date.
   const markerDate = exposure?.published?.slice(0, 10);
   const marker = markerDate ? { date: markerDate, label: "disclosure" } : undefined;
 
+  const rangesText = exposure ? formatRanges(exposure.affected_ranges) : "";
+  const severity = catalogItem ? SEVERITY_TO_CVE[catalogItem.severity?.toUpperCase() ?? ""] : undefined;
+
+  // keepPreviousData keeps `exposure` populated across CVE switches; the
+  // loading placeholder only shows on the first-ever load, so the chart
+  // never collapses and the selector keeps its place.
+  const loading = catalogLoading || (total.isLoading && !exposure);
+
   return (
     <ChartCard
       title="cve exposure (reachable core)"
-      loading={catalogLoading || isLoading}
-      error={catalogError ?? error}
+      loading={loading}
+      error={catalogError ?? total.error}
       empty={dates.length < 2 || exposure?.matchable === false}
       emptyHint={
         exposure?.matchable === false
@@ -226,19 +311,62 @@ function CveExposureCard() {
         </div>
       }
     >
+      <div className="flex flex-wrap items-end justify-between gap-x-[16px] gap-y-[6px] pb-[8px]">
+        <div>
+          <div className="text-[22px] leading-none" data-testid="cve-current">
+            {latest ? `${latest.affected_pct}%` : "—"}
+          </div>
+          {latest && (
+            <div className="text-meta text-dim pt-[4px]" data-testid="cve-headline">
+              ≈{Math.round(((latest.affected_pct as number) / 100) * latest.reachable_core)} of{" "}
+              {latest.reachable_core} reachable core nodes
+              {delta !== null && prev && (
+                <span className={delta > 0 ? "text-alert" : delta < 0 ? "text-ok" : ""}>
+                  {" "}
+                  ({delta > 0 ? "+" : ""}
+                  {delta} pp vs {prev.date})
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+        <div className="text-meta text-dim text-right">
+          <div className="flex items-center justify-end gap-[8px]">
+            {severity && <Pill kind="CVE" severity={severity} />}
+            {catalogItem?.cvss_score != null && <span>cvss {catalogItem.cvss_score}</span>}
+            {exposure && <span>{exposure.source}</span>}
+            {exposure?.published && <span>disclosed {exposure.published.slice(0, 10)}</span>}
+            {exposure?.advisory_url && (
+              <a
+                href={exposure.advisory_url}
+                target="_blank"
+                rel="noreferrer"
+                className="underline hover:text-text"
+              >
+                advisory ↗
+              </a>
+            )}
+          </div>
+          {rangesText && (
+            <div className="pt-[2px]" data-testid="cve-ranges">
+              affected: {rangesText}
+            </div>
+          )}
+        </div>
+      </div>
       <LineChart
         dates={dates}
-        series={[
-          {
-            label: "affected %",
-            color: "var(--color-alert)",
-            values: dates.map((d) => pctByDate.get(d) ?? null),
-          },
-        ]}
+        series={series}
         marker={marker}
+        height={220}
         formatValue={(v) => `${Math.round(v * 10) / 10}%`}
-        ariaLabel={`Share of reachable Core nodes affected by ${cve ?? "the selected CVE"} over time`}
+        ariaLabel={`Share of reachable Core nodes affected by ${cve ?? "the selected CVE"} over time, total and per network`}
       />
+      {netUnavailable.length > 0 && (
+        <div className="text-meta text-warn mt-[4px]" data-testid="cve-net-error">
+          network series unavailable: {netUnavailable.join(", ")}
+        </div>
+      )}
       <div className="text-[10px] text-dim mt-[4px]">
         marker = disclosure date (the fix ships earlier); curves are
         representative for advisories published after 2026-12-05. catalog:{" "}
@@ -251,6 +379,10 @@ function CveExposureCard() {
 export function TrendsView() {
   return (
     <main className="flex-1 overflow-y-auto p-[14px]">
+      {/* CVE exposure is the headline analysis: full width, on top. */}
+      <div className="mb-[12px]">
+        <CveExposureCard />
+      </div>
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-[12px]">
         <NetworkSplitCard />
         <VersionAdoptionCard />
@@ -259,7 +391,6 @@ export function TrendsView() {
         <ChurnCard />
         <ConcentrationCard name="asn_top10" title="top asn (reachable)" />
         <ConcentrationCard name="country_top10" title="top countries (reachable)" />
-        <CveExposureCard />
       </div>
     </main>
   );
