@@ -12,6 +12,8 @@ import type { CveExposureOut } from "@/lib/api/types";
 import { alignMaps, alignSeries, dayAxis } from "./align";
 import { BarChart } from "./BarChart";
 import { ChartCard } from "./ChartCard";
+import { SERIES_COLORS } from "./colors";
+import { CveCompareCard } from "./CveCompareCard";
 import { LineChart } from "./LineChart";
 import { StackedAreaChart } from "./StackedAreaChart";
 
@@ -29,17 +31,6 @@ const NET_COLORS: Record<string, string> = {
   i2p: "var(--color-warn)",
   cjdns: "var(--color-muted)",
 };
-const VERSION_COLORS = [
-  "var(--color-ok)",
-  "var(--color-primary)",
-  "var(--color-accent)",
-  "var(--color-warn)",
-  "var(--color-alert)",
-  "var(--color-text-dim)",
-  "var(--color-muted)",
-  "var(--color-dim)",
-  "var(--color-border)",
-];
 
 /** Count charts label the y-axis with integers; the CVE card keeps fractions. */
 const formatCount = (v: number) => String(Math.round(v));
@@ -73,7 +64,7 @@ function NetworkSplitCard() {
 
 function VersionAdoptionCard() {
   const { maps, error, isLoading } = useMapsSeries("version_dist");
-  const { dates, series } = alignMaps(maps?.points ?? [], VERSION_COLORS, 8);
+  const { dates, series } = alignMaps(maps?.points ?? [], SERIES_COLORS, 8);
   return (
     <ChartCard
       title="core version adoption (reachable)"
@@ -153,7 +144,7 @@ function ChurnCard() {
 
 function ConcentrationCard({ name, title }: { name: "asn_top10" | "country_top10"; title: string }) {
   const { maps, error, isLoading } = useMapsSeries(name);
-  const { dates, series } = alignMaps(maps?.points ?? [], VERSION_COLORS, 10);
+  const { dates, series } = alignMaps(maps?.points ?? [], SERIES_COLORS, 10);
   return (
     <ChartCard
       title={title}
@@ -402,8 +393,9 @@ export function TrendsView() {
   return (
     <main className="flex-1 overflow-y-auto p-[14px]">
       {/* CVE exposure is the headline analysis: full width, on top. */}
-      <div className="mb-[12px]">
+      <div className="mb-[12px] space-y-[12px]">
         <CveExposureCard />
+        <CveCompareCard />
       </div>
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-[12px]">
         <NetworkSplitCard />

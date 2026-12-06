@@ -7,5 +7,5 @@ export { useVulnerabilities } from "./use-vulnerabilities";
 export { useAffectedNodes } from "./use-affected-nodes";
 export { useNostrStats } from "./use-nostr-stats";
 export { useNostrRelays } from "./use-nostr-relays";
-export { useSeries, useMapsSeries, useCveExposure } from "./use-series";
+export { useSeries, useMapsSeries, useCveExposure, useCveExposureList } from "./use-series";
 export type { NodeDetail } from "./use-node-detail";

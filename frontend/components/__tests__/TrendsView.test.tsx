@@ -47,10 +47,15 @@ const exposureOut: CveExposureOut = {
   ],
 };
 
-function cveItem(cve_id: string, source: string, cvss_score: number | null = null): CVEEntryOut {
+function cveItem(
+  cve_id: string,
+  source: string,
+  cvss_score: number | null = null,
+  published = "2026-11-06T00:00:00",
+): CVEEntryOut {
   return {
     cve_id,
-    published: "2026-11-06T00:00:00",
+    published,
     last_modified: null,
     severity: "HIGH",
     cvss_score,
@@ -78,6 +83,9 @@ let cveResults: Record<
 let catalogItems: CVEEntryOut[];
 let catalogError: Error | null;
 let catalogLoading: boolean;
+// Compare-card mock controls: CVEs whose fetch fails, and the last requested list.
+let compareUnavailable: string[];
+let lastCompareCves: string[] | null;
 
 vi.mock("@/lib/hooks", () => ({
   useSeries: (metric: string) => {
@@ -92,6 +100,15 @@ vi.mock("@/lib/hooks", () => ({
     network
       ? (netResults[network] ?? { exposure: undefined, error: null, isLoading: false })
       : ((cve && cveResults[cve]) || exposureResult),
+  // One exposure per requested CVE, aligned by index; null = failed fetch.
+  useCveExposureList: (cves: string[]) => {
+    lastCompareCves = cves;
+    return {
+      exposures: cves.map((c) => (compareUnavailable.includes(c) ? null : exposureOut)),
+      error: null,
+      isLoading: false,
+    };
+  },
   useVulnerabilities: () => ({
     catalog: { total: catalogItems.length, items: catalogItems },
     error: catalogError,
@@ -108,6 +125,8 @@ describe("TrendsView", () => {
     catalogItems = [cveItem("CVE-2025-62861", "bitcoincore")];
     catalogError = null;
     catalogLoading = false;
+    compareUnavailable = [];
+    lastCompareCves = null;
   });
 
   it("renders every card with its series", () => {
@@ -162,7 +181,8 @@ describe("TrendsView", () => {
     catalogError = new Error("catalog down");
     exposureResult = { exposure: undefined, error: null, isLoading: false };
     render(<TrendsView />);
-    expect(screen.getByTestId("chart-error")).not.toBeNull();
+    // Both CVE cards read the catalog, so both surface its failure.
+    expect(screen.getAllByTestId("chart-error").length).toBe(2);
     expect(screen.queryByTestId("chart-empty")).toBeNull();
   });
 
@@ -308,6 +328,86 @@ describe("TrendsView", () => {
     expect(within(card).getByRole("columnheader", { name: "all networks" })).not.toBeNull();
     expect(within(card).queryByRole("columnheader", { name: "clearnet" })).toBeNull();
     expect(within(card).queryByRole("columnheader", { name: "onion" })).toBeNull();
+  });
+});
+
+describe("compare advisories card", () => {
+  beforeEach(() => {
+    catalogItems = [cveItem("CVE-2025-62861", "bitcoincore")];
+    compareUnavailable = [];
+    lastCompareCves = null;
+  });
+
+  it("selects the four most recent advisories by default", () => {
+    catalogItems = [
+      cveItem("CVE-2025-0001", "bitcoincore", null, "2026-11-01T00:00:00"),
+      cveItem("CVE-2025-0002", "both", null, "2026-11-02T00:00:00"),
+      cveItem("CVE-2025-0003", "bitcoincore", null, "2026-11-03T00:00:00"),
+      cveItem("CVE-2025-0004", "both", null, "2026-11-04T00:00:00"),
+      cveItem("CVE-2025-0005", "bitcoincore", null, "2026-11-05T00:00:00"),
+    ];
+    render(<TrendsView />);
+    // Sorted before fetching: stable key and colors regardless of toggle order.
+    expect(lastCompareCves).toEqual([
+      "CVE-2025-0002",
+      "CVE-2025-0003",
+      "CVE-2025-0004",
+      "CVE-2025-0005",
+    ]);
+    const fifth = screen.getByTestId("compare-CVE-2025-0001") as HTMLInputElement;
+    expect(fifth.checked).toBe(false);
+  });
+
+  it("adds and removes lines as checkboxes toggle", () => {
+    catalogItems = [
+      cveItem("CVE-2025-62861", "bitcoincore"),
+      cveItem("CVE-2025-46598", "both"),
+    ];
+    render(<TrendsView />);
+    const card = screen.getByTestId("chart-card-compare advisories");
+    expect(within(card).getByRole("columnheader", { name: "CVE-2025-62861" })).not.toBeNull();
+    expect(within(card).getByRole("columnheader", { name: "CVE-2025-46598" })).not.toBeNull();
+    fireEvent.click(screen.getByTestId("compare-CVE-2025-62861"));
+    expect(within(card).queryByRole("columnheader", { name: "CVE-2025-62861" })).toBeNull();
+    expect(within(card).getByRole("columnheader", { name: "CVE-2025-46598" })).not.toBeNull();
+  });
+
+  it("caps the selection at six", () => {
+    catalogItems = [1, 2, 3, 4, 5, 6, 7, 8].map((n) =>
+      cveItem(`CVE-2025-000${n}`, "bitcoincore", null, `2026-11-0${n}T00:00:00`),
+    );
+    render(<TrendsView />);
+    // Four selected by default; two more are accepted…
+    fireEvent.click(screen.getByTestId("compare-CVE-2025-0004"));
+    fireEvent.click(screen.getByTestId("compare-CVE-2025-0003"));
+    expect(lastCompareCves?.length).toBe(6);
+    // …the seventh is refused and the hint shows.
+    fireEvent.click(screen.getByTestId("compare-CVE-2025-0002"));
+    expect(lastCompareCves?.length).toBe(6);
+    expect((screen.getByTestId("compare-CVE-2025-0002") as HTMLInputElement).checked).toBe(false);
+    expect(screen.getByText("max 6")).not.toBeNull();
+  });
+
+  it("asks for a selection when every checkbox is off", () => {
+    render(<TrendsView />);
+    fireEvent.click(screen.getByTestId("compare-CVE-2025-62861"));
+    const card = screen.getByTestId("chart-card-compare advisories");
+    expect(within(card).getByTestId("chart-empty").textContent).toContain(
+      "select at least one advisory",
+    );
+  });
+
+  it("notes an unavailable CVE without dropping the rest", () => {
+    catalogItems = [
+      cveItem("CVE-2025-62861", "bitcoincore"),
+      cveItem("CVE-2025-46598", "both"),
+    ];
+    compareUnavailable = ["CVE-2025-46598"];
+    render(<TrendsView />);
+    const card = screen.getByTestId("chart-card-compare advisories");
+    expect(screen.getByTestId("compare-unavailable").textContent).toContain("CVE-2025-46598");
+    expect(card.querySelector('[data-testid="line-chart"]')).not.toBeNull();
+    expect(within(card).getByRole("columnheader", { name: "CVE-2025-62861" })).not.toBeNull();
   });
 });
 

@@ -42,3 +42,18 @@ export function useCveExposure(cve: string | null, days = 90, network?: string) 
   );
   return { exposure: data, error, isLoading };
 }
+
+export function useCveExposureList(cves: string[], days = 90) {
+  const { data, error, isLoading } = useSWR<(CveExposureOut | null)[]>(
+    cves.length
+      ? `/api/v1/stats/series/cve-exposure?multi=${cves.join(",")}&days=${days}`
+      : null,
+    // One failing CVE must not blank the rest: allSettled + null per failure.
+    () =>
+      Promise.allSettled(cves.map((c) => getCveExposure(c, days))).then((rs) =>
+        rs.map((r) => (r.status === "fulfilled" ? r.value : null)),
+      ),
+    { ...NO_FOCUS, keepPreviousData: true },
+  );
+  return { exposures: data, error, isLoading };
+}
