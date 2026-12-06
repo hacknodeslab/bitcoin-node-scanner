@@ -105,6 +105,9 @@ def merge_into_catalog(session: Session, advisories: Dict[str, Advisory]) -> int
         if adv.severity != "UNKNOWN":
             row.severity = adv.severity
         row.advisory_url = url
+        # The advisory's disclosure date wins on update too, not just on
+        # insert: it drives the exposure series' "disclosure" marker.
+        row.published = datetime(adv.published.year, adv.published.month, adv.published.day)
         row.source = "bitcoincore" if row.source == "bitcoincore" else "both"
         if not row.description:
             row.description = adv.description

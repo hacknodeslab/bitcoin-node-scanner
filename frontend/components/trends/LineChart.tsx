@@ -1,0 +1,226 @@
+"use client";
+
+import { useState } from "react";
+import { daysBetween, type AlignedSeries } from "./align";
+
+const W = 720;
+const PADDING = { top: 8, right: 8, bottom: 20, left: 40 };
+
+export interface SeriesMarker {
+  date: string;
+  label: string;
+}
+
+/**
+ * Multi-series line chart over a day axis (openspec time-series-phase-2).
+ * Hand-rolled SVG (design D1: no chart dependency); colours come from CSS
+ * custom properties so the active theme applies with no extra logic. Null
+ * values are gaps: the line breaks, nothing is interpolated. Accessibility:
+ * role="img" + aria-label, plus a visually hidden data table.
+ */
+export function LineChart({
+  dates,
+  series,
+  height = 180,
+  ariaLabel,
+  marker,
+  formatValue = (v) => String(v),
+}: {
+  dates: string[];
+  series: AlignedSeries[];
+  height?: number;
+  ariaLabel: string;
+  marker?: SeriesMarker;
+  formatValue?: (v: number) => string;
+}) {
+  const [hover, setHover] = useState<number | null>(null);
+
+  const innerW = W - PADDING.left - PADDING.right;
+  const innerH = height - PADDING.top - PADDING.bottom;
+  const n = dates.length;
+  const max = Math.max(1, ...series.flatMap((s) => s.values.map((v) => v ?? 0)));
+
+  const x = (i: number) => PADDING.left + (n <= 1 ? innerW / 2 : (i / (n - 1)) * innerW);
+  const y = (v: number) => PADDING.top + innerH - (v / max) * innerH;
+
+  const markerIdx = marker ? dates.indexOf(marker.date) : -1;
+
+  function segments(values: (number | null)[]): string[] {
+    const out: string[] = [];
+    let current: string | null = null;
+    values.forEach((v, i) => {
+      if (v === null) {
+        if (current) out.push(current);
+        current = null;
+        return;
+      }
+      current = current ? `${current} L ${x(i)} ${y(v)}` : `M ${x(i)} ${y(v)}`;
+    });
+    if (current) out.push(current);
+    // drop degenerate single-point segments ("M x y" draws nothing —
+    // isolated points are rendered as dots instead)
+    return out.filter((d) => d.includes(" L "));
+  }
+
+  return (
+    <div className="relative" data-testid="line-chart">
+      <div>
+        <svg
+          role="img"
+          aria-label={ariaLabel}
+          viewBox={`0 0 ${W} ${height}`}
+          className="w-full h-auto block"
+          onMouseLeave={() => setHover(null)}
+          onMouseMove={(e) => {
+            if (n === 0) return;
+            const rect = e.currentTarget.getBoundingClientRect();
+            const px = ((e.clientX - rect.left) / rect.width) * W;
+            const ratio = (px - PADDING.left) / innerW;
+            const idx = Math.round(ratio * (n - 1));
+            if (!Number.isFinite(idx)) return; // jsdom: zero-size rect
+            setHover(Math.max(0, Math.min(n - 1, idx)));
+          }}
+        >
+          {/* y grid: min/mid/max */}
+          {[0, 0.5, 1].map((f) => (
+            <g key={f}>
+              <line
+                x1={PADDING.left}
+                x2={W - PADDING.right}
+                y1={PADDING.top + innerH * f}
+                y2={PADDING.top + innerH * f}
+                stroke="var(--border-dim)"
+                strokeWidth={1}
+              />
+              <text
+                x={PADDING.left - 6}
+                y={PADDING.top + innerH * f + 3}
+                textAnchor="end"
+                fontSize={9}
+                fill="var(--dim)"
+              >
+                {formatValue(max * (1 - f))}
+              </text>
+            </g>
+          ))}
+          {/* x labels: first/last date */}
+          {n > 0 && (
+            <>
+              <text x={PADDING.left} y={height - 6} fontSize={9} fill="var(--dim)">
+                {dates[0]}
+              </text>
+              <text
+                x={W - PADDING.right}
+                y={height - 6}
+                textAnchor="end"
+                fontSize={9}
+                fill="var(--dim)"
+              >
+                {dates[n - 1]}
+              </text>
+            </>
+          )}
+          {markerIdx >= 0 && (
+            <g data-testid="series-marker">
+              <line
+                x1={x(markerIdx)}
+                x2={x(markerIdx)}
+                y1={PADDING.top}
+                y2={PADDING.top + innerH}
+                stroke="var(--warn)"
+                strokeDasharray="4 3"
+              />
+              <text
+                x={x(markerIdx) + 4}
+                y={PADDING.top + 9}
+                fontSize={9}
+                fill="var(--warn)"
+              >
+                {marker?.label}
+              </text>
+            </g>
+          )}
+          {series.map((s) =>
+            segments(s.values).map((d, i) => (
+              <path
+                key={`${s.label}-${i}`}
+                d={d}
+                fill="none"
+                stroke={s.color}
+                strokeWidth={1.5}
+              />
+            )),
+          )}
+          {/* isolated points (both neighbours missing) render as dots —
+              a single-point series would otherwise draw nothing */}
+          {series.map((s) =>
+            s.values.map((v, i) => {
+              if (v === null) return null;
+              const isolated = s.values[i - 1] == null && s.values[i + 1] == null;
+              return isolated ? (
+                <circle key={`${s.label}-dot-${i}`} cx={x(i)} cy={y(v)} r={2} fill={s.color} />
+              ) : null;
+            }),
+          )}
+          {hover !== null && n > 0 && (
+            <line
+              data-testid="hover-guide"
+              x1={x(hover)}
+              x2={x(hover)}
+              y1={PADDING.top}
+              y2={PADDING.top + innerH}
+              stroke="var(--muted)"
+              strokeWidth={1}
+            />
+          )}
+        </svg>
+      </div>
+      {hover !== null && n > 0 && (
+        <div
+          data-testid="chart-tooltip"
+          className="absolute top-0 right-0 border border-border bg-surface px-[8px] py-[6px] text-meta pointer-events-none"
+        >
+          <div className="text-dim">{dates[hover]}</div>
+          {marker && (
+            <div className="text-warn">
+              {daysBetween(marker.date, dates[hover])}d since {marker.label}
+            </div>
+          )}
+          {series.map((s) => (
+            <div key={s.label} className="flex items-center gap-[6px]">
+              <span
+                className="inline-block w-[8px] h-[8px]"
+                style={{ background: s.color }}
+              />
+              <span className="text-text-dim">{s.label}</span>
+              <span className="text-text ml-auto pl-[8px]">
+                {s.values[hover] === null ? "—" : formatValue(s.values[hover] as number)}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+      {/* accessible data table */}
+      <table className="sr-only">
+        <thead>
+          <tr>
+            <th>date</th>
+            {series.map((s) => (
+              <th key={s.label}>{s.label}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {dates.map((d, i) => (
+            <tr key={d}>
+              <td>{d}</td>
+              {series.map((s) => (
+                <td key={s.label}>{s.values[i] ?? ""}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}

@@ -759,6 +759,8 @@ class TestVulnerabilitiesCatalog:
         items = {i["cve_id"]: i for i in r.json()["items"]}
         assert items["CVE-LINKED"]["affected_node_count"] == 2
         assert items["CVE-UNLINKED"]["affected_node_count"] == 0
+        # `source` lets clients match the cve-exposure advisories-only policy.
+        assert items["CVE-LINKED"]["source"] == "nvd"
 
 
 class TestNodeDetailReputation:

@@ -187,6 +187,8 @@ export interface CVEEntryOut {
   affected_versions: string[] | null;
   fetched_at: string;
   affected_node_count: number;
+  /** nvd | bitcoincore | both — matches the cve-exposure advisories-only default. */
+  source: string;
 }
 
 export interface VulnerabilitiesOut {
@@ -284,3 +286,80 @@ export interface NodeListParams {
 export type ProtectedResult<T> =
   | { kind: "ok"; data: T }
   | { kind: "l402-challenge"; macaroon: string; invoice: string };
+
+/* --- time-series-phase-2: aggregated series ------------------------------ */
+
+/** GET /stats/series — one typed counter per day. */
+export interface SeriesPoint {
+  date: string; // YYYY-MM-DD (UTC)
+  value: number;
+}
+
+export interface SeriesOut {
+  metric: string;
+  days: number;
+  points: SeriesPoint[];
+}
+
+/** GET /stats/series/maps — one payload map (key → count) per day. */
+export interface MapSeriesPoint {
+  date: string;
+  values: Record<string, number>;
+}
+
+export interface MapsSeriesOut {
+  name: string;
+  days: number;
+  attribution: string[];
+  points: MapSeriesPoint[];
+}
+
+/** GET /stats/series/cve-exposure — affected share of reachable Core nodes. */
+export interface CveExposurePoint {
+  date: string;
+  /** null when the day has no reachable Core node with a known version. */
+  affected_pct: number | null;
+  reachable_core: number;
+}
+
+export interface CveExposureOut {
+  cve: string;
+  published: string | null;
+  source: string;
+  advisory_url: string | null;
+  /** Structured ranges; legacy catalog rows may hold raw CPE 2.3 strings. */
+  affected_ranges: (Record<string, unknown> | string)[];
+  matchable: boolean;
+  /** max(cve_entries.fetched_at): pins the catalog the series derives from. */
+  catalog_version: string | null;
+  warning: string | null;
+  points: CveExposurePoint[];
+}
+
+/** GET /stats/snapshots — bulk export of full daily rows (aggregates only). */
+export interface SnapshotRowOut {
+  date: string;
+  nodes_total: number;
+  fresh_7d: number;
+  reachable_48h: number;
+  net_ipv4: number;
+  net_ipv6: number;
+  net_onion: number;
+  net_i2p: number;
+  net_cjdns: number;
+  risk_critical: number;
+  risk_high: number;
+  risk_medium: number;
+  risk_low: number;
+  vulnerable_count: number;
+  rpc_verified_count: number;
+  dev_version_count: number;
+  blocklisted_count: number;
+  churn_new: number;
+  payload: Record<string, unknown>;
+}
+
+export interface SnapshotsExportOut {
+  snapshots: SnapshotRowOut[];
+  attribution: string[];
+}

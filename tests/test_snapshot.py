@@ -107,6 +107,57 @@ class TestComputeSnapshot:
         payload = json.loads(snap["payload_json"])
         assert payload["reachable_delta"] == 1 - 10
 
+    def test_version_dist_by_net_sums_to_version_dist(self, db_session):
+        # openspec time-series-phase-2: per-network breakdown, computed in the
+        # same loop so the equality holds by construction — NULL network lands
+        # in the 'unknown' bucket.
+        _make_node(db_session, "1.1.1.1", network="ipv4", ua="/Satoshi:29.1/")
+        _make_node(db_session, "2.2.2.2", network="ipv6", ua="/Satoshi:30.0/")
+        _make_node(db_session,
+                   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.onion",
+                   network="onion", ua="/Satoshi:30.0/")
+        _make_node(db_session, "3.3.3.3", network=None, ua="/Satoshi:29.1/")
+        _make_node(db_session, "4.4.4.4", network="ipv4", reachable=False,
+                   ua="/Satoshi:28.0/")
+        db_session.commit()
+
+        snap = compute_snapshot(db_session, now=NOW)
+        payload = json.loads(snap["payload_json"])
+
+        assert payload["version_dist"] == {"29.1": 2, "30.0": 2}
+        by_net = payload["version_dist_by_net"]
+        assert by_net["ipv4"] == {"29.1": 1}
+        assert by_net["ipv6"] == {"30.0": 1}
+        assert by_net["onion"] == {"30.0": 1}
+        assert by_net["unknown"] == {"29.1": 1}  # network NULL
+        for version, count in payload["version_dist"].items():
+            assert sum(net.get(version, 0) for net in by_net.values()) == count
+
+    def test_concentration_maps_reachable_known_values_only(self, db_session):
+        # openspec time-series-phase-2: concentration maps share the reachable
+        # base of version_dist and never contain an 'unknown' key (most
+        # reachable nodes are onion/I2P with no geo/ASN).
+        reachable_geo = _make_node(db_session, "1.1.1.1", network="ipv4")
+        reachable_geo.asn_name = "AS-EXAMPLE"
+        reachable_geo.geo_country_code = "DE"
+        _make_node(db_session,
+                   "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.onion",
+                   network="onion")  # reachable but no geo/ASN: no 'unknown' key
+        stale_geo = _make_node(db_session, "2.2.2.2", network="ipv4",
+                               reachable=False)
+        stale_geo.asn_name = "AS-STALE"
+        stale_geo.geo_country_code = "US"
+        db_session.commit()
+
+        snap = compute_snapshot(db_session, now=NOW)
+        payload = json.loads(snap["payload_json"])
+
+        assert payload["asn_top10"] == {"AS-EXAMPLE": 1}  # stale node excluded
+        assert payload["country_top10"] == {"DE": 1}
+        assert "unknown" not in payload["asn_top10"]
+        assert "unknown" not in payload["country_top10"]
+        assert payload["concentration_base"] == "reachable"
+
 
 class TestSnapshotRepository:
     def test_series_ascending_and_skips_missing_days(self, db_session):
@@ -143,3 +194,109 @@ class TestSnapshotRepository:
 
         points = repo.series("nodes_total", days=2)
         assert [p["date"] for p in points] == ["2026-12-04", "2026-12-05"]
+
+
+class TestMapSeries:
+    """openspec time-series-phase-2: map-shaped series from payload_json."""
+
+    def _seed(self, repo, db_session):
+        old_payload = {  # pre-phase-2 row: no by_net, old concentration base
+            "version_dist": {"29.1": 5},
+            "asn_top10": {"AS-OLD": 100},
+            "country_top10": {"DE": 100},
+        }
+        new_payload = {
+            "version_dist": {"29.1": 3, "30.0": 2},
+            "version_dist_by_net": {
+                "ipv4": {"29.1": 2, "30.0": 1},
+                "ipv6": {"29.1": 1},
+                "onion": {"30.0": 1},
+            },
+            "asn_top10": {"AS-NEW": 3},
+            "country_top10": {"DE": 2},
+            "concentration_base": "reachable",
+        }
+        repo.upsert({"date": "2026-12-04", "nodes_total": 1,
+                     "payload_json": json.dumps(old_payload), "created_at": NOW})
+        repo.upsert({"date": "2026-12-05", "nodes_total": 2,
+                     "payload_json": json.dumps(new_payload), "created_at": NOW})
+        db_session.commit()
+
+    def test_version_dist_global_includes_all_days(self, db_session):
+        from src.db.repositories import SnapshotRepository
+
+        repo = SnapshotRepository(db_session)
+        self._seed(repo, db_session)
+
+        points = repo.map_series("version_dist", days=90)
+        assert points == [
+            {"date": "2026-12-04", "values": {"29.1": 5}},
+            {"date": "2026-12-05", "values": {"29.1": 3, "30.0": 2}},
+        ]
+
+    def test_version_dist_by_network_omits_days_without_breakdown(self, db_session):
+        from src.db.repositories import SnapshotRepository
+
+        repo = SnapshotRepository(db_session)
+        self._seed(repo, db_session)
+
+        points = repo.map_series("version_dist", days=90, network="onion")
+        assert points == [{"date": "2026-12-05", "values": {"30.0": 1}}]
+
+    def test_version_dist_clearnet_alias_merges_ipv4_and_ipv6(self, db_session):
+        from src.db.repositories import SnapshotRepository
+
+        repo = SnapshotRepository(db_session)
+        self._seed(repo, db_session)
+
+        points = repo.map_series("version_dist", days=90, network="clearnet")
+        assert points == [{"date": "2026-12-05", "values": {"29.1": 3, "30.0": 1}}]
+
+    def test_concentration_maps_omit_days_without_base_marker(self, db_session):
+        from src.db.repositories import SnapshotRepository
+
+        repo = SnapshotRepository(db_session)
+        self._seed(repo, db_session)
+
+        # 2026-12-04 was computed on the old base (all nodes): omitted.
+        assert repo.map_series("asn_top10", days=90) == [
+            {"date": "2026-12-05", "values": {"AS-NEW": 3}}
+        ]
+        assert repo.map_series("country_top10", days=90) == [
+            {"date": "2026-12-05", "values": {"DE": 2}}
+        ]
+
+    def test_present_breakdown_without_network_serves_empty(self, db_session):
+        # openspec time-series-phase-2 review: only a MISSING breakdown omits
+        # the day; a breakdown without the network means zero nodes there.
+        from src.db.repositories import SnapshotRepository
+
+        repo = SnapshotRepository(db_session)
+        repo.upsert({"date": "2026-12-05", "nodes_total": 1,
+                     "payload_json": json.dumps({
+                         "version_dist": {"29.1": 2},
+                         "version_dist_by_net": {"onion": {"29.1": 2}},
+                     }), "created_at": NOW})
+        db_session.commit()
+
+        assert repo.map_series("version_dist", days=90, network="ipv4") == [
+            {"date": "2026-12-05", "values": {}}
+        ]
+        assert repo.map_series("version_dist", days=90, network="cjdns") == [
+            {"date": "2026-12-05", "values": {}}
+        ]
+
+    def test_unknown_map_and_network_misuse_raise(self, db_session):
+        from src.db.repositories import SnapshotRepository
+
+        repo = SnapshotRepository(db_session)
+        for bad_call in (
+            lambda: repo.map_series("foo", days=10),
+            lambda: repo.map_series("asn_top10", days=10, network="onion"),
+            lambda: repo.map_series("version_dist", days=10, network="mars"),
+        ):
+            try:
+                bad_call()
+                assert False, "expected ValueError"
+            except ValueError:
+                pass

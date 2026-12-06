@@ -8,9 +8,9 @@ src/db/analysis.py:compute_summary_statistics.
 import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Annotated, Dict, List, Literal, Optional
+from typing import Annotated, Dict, List, Literal, Optional, Union
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from ..auth import require_api_key
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -248,3 +248,190 @@ def get_series(
         )
     return SeriesOut(metric=metric, days=days,
                      points=[SeriesPoint(**p) for p in points])
+
+
+# --- time-series-phase-2: map series, per-CVE exposure, bulk export --------
+# All three serve aggregates only and are therefore public (docs/data-policy.md).
+
+ATTRIBUTION_MAXMIND = "MaxMind GeoLite2 (https://www.maxmind.com/en/geolite2)"
+ATTRIBUTION_BITNODES = "bitnod.es (ayeowch/bitnodes crawler)"
+ATTRIBUTION_PEER_SOURCES = "alt-bitnodes / peer-observer connectivity exports (own peer sources)"
+
+_MAP_ATTRIBUTION = {
+    "version_dist": [ATTRIBUTION_BITNODES, ATTRIBUTION_PEER_SOURCES],
+    "asn_top10": [ATTRIBUTION_MAXMIND],
+    "country_top10": [ATTRIBUTION_MAXMIND],
+}
+# The bulk export payload contains both geo maps and version_dist.
+_EXPORT_ATTRIBUTION = [ATTRIBUTION_MAXMIND, ATTRIBUTION_BITNODES]
+
+NetworkFilter = Literal["ipv4", "ipv6", "onion", "i2p", "cjdns", "clearnet"]
+
+
+class MapSeriesPoint(BaseModel):
+    date: str
+    values: Dict[str, int]
+
+
+class MapsSeriesOut(BaseModel):
+    """Map-shaped aggregate series (payload maps over time)."""
+
+    name: str
+    days: int
+    attribution: List[str]
+    points: List[MapSeriesPoint]
+
+
+@router.get("/stats/series/maps", response_model=MapsSeriesOut,
+            responses={400: {"description": "Unknown map (response lists available maps), "
+                                            "or network used with a map other than version_dist"}})
+def get_series_maps(
+    db: Annotated[Session, Depends(get_db)],
+    name: Annotated[str, Query(description="One of the payload maps")],
+    days: Annotated[int, Query(ge=1, le=365, description="Days back; no interpolation")] = 90,
+    network: Annotated[Optional[NetworkFilter],
+                       Query(description="Only valid with name=version_dist")] = None,
+):
+    from fastapi import HTTPException
+
+    from ...db.repositories.snapshot_repository import SERIES_MAPS, SnapshotRepository
+
+    if name not in SERIES_MAPS:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": f"unknown map: {name}",
+                    "available_maps": list(SERIES_MAPS)},
+        )
+    if network is not None and name != "version_dist":
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "network is only valid with name=version_dist"},
+        )
+    repo = SnapshotRepository(db)
+    points = repo.map_series(name, days, network)
+    return MapsSeriesOut(name=name, days=days, attribution=_MAP_ATTRIBUTION[name],
+                         points=[MapSeriesPoint(**p) for p in points])
+
+
+class CveExposurePoint(BaseModel):
+    date: str
+    # None when the day has no reachable Core node with a known version.
+    affected_pct: Optional[float]
+    reachable_core: int
+
+
+class CveExposureOut(BaseModel):
+    """Per-day share of reachable Core nodes in the CVE's affected ranges.
+
+    Derived at request time from snapshot version distributions × the current
+    catalog ranges; catalog_version pins the catalog the series was computed
+    with.
+    """
+
+    cve: str
+    published: Optional[str]
+    source: str
+    advisory_url: Optional[str]
+    affected_ranges: List[Union[Dict, str]]  # dicts; legacy rows may hold raw CPE strings
+    matchable: bool
+    catalog_version: Optional[str]
+    warning: Optional[str]
+    points: List[CveExposurePoint]
+
+
+@router.get("/stats/series/cve-exposure", response_model=CveExposureOut,
+            responses={404: {"description": "CVE not in the catalog (or NVD-only "
+                                            "without include_nvd_only=true)"}})
+def get_cve_exposure(
+    db: Annotated[Session, Depends(get_db)],
+    cve: Annotated[str, Query(description="CVE id (case-insensitive)")],
+    days: Annotated[int, Query(ge=1, le=365, description="Days back; no interpolation")] = 90,
+    network: Annotated[Optional[NetworkFilter], Query()] = None,
+    include_nvd_only: Annotated[bool, Query(
+        description="Serve NVD-only entries (erratic ranges) with a warning")] = False,
+):
+    from fastapi import HTTPException
+
+    from ...db.cve_exposure import exposure_series
+
+    result = exposure_series(db, cve.strip().upper(), days, network, include_nvd_only)
+    if result is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"error": f"CVE not servable: {cve}",
+                    "hint": "only bitcoincore/both sources by default; "
+                            "pass include_nvd_only=true for NVD-only entries"},
+        )
+    return CveExposureOut(**result)
+
+
+class SnapshotRowOut(BaseModel):
+    """One full daily snapshot row with the payload parsed to an object."""
+
+    date: str
+    nodes_total: int
+    fresh_7d: int
+    reachable_48h: int
+    net_ipv4: int
+    net_ipv6: int
+    net_onion: int
+    net_i2p: int
+    net_cjdns: int
+    risk_critical: int
+    risk_high: int
+    risk_medium: int
+    risk_low: int
+    vulnerable_count: int
+    rpc_verified_count: int
+    dev_version_count: int
+    blocklisted_count: int
+    churn_new: int
+    payload: Dict
+
+
+class SnapshotsExportOut(BaseModel):
+    """Bulk export of daily snapshots (aggregates only; public per data-policy)."""
+
+    snapshots: List[SnapshotRowOut]
+    attribution: List[str]
+
+
+@router.get("/stats/snapshots", response_model=SnapshotsExportOut)
+def get_snapshots(
+    db: Annotated[Session, Depends(get_db)],
+    response: Response,
+    days: Annotated[int, Query(ge=1, le=365, description="Days back")] = 90,
+):
+    import json as _json
+
+    from ...db.repositories.snapshot_repository import SnapshotRepository
+
+    rows = SnapshotRepository(db).range(days)
+    response.headers["Cache-Control"] = "public, max-age=3600"
+    return SnapshotsExportOut(
+        snapshots=[
+            SnapshotRowOut(
+                date=row.date,
+                nodes_total=row.nodes_total,
+                fresh_7d=row.fresh_7d,
+                reachable_48h=row.reachable_48h,
+                net_ipv4=row.net_ipv4,
+                net_ipv6=row.net_ipv6,
+                net_onion=row.net_onion,
+                net_i2p=row.net_i2p,
+                net_cjdns=row.net_cjdns,
+                risk_critical=row.risk_critical,
+                risk_high=row.risk_high,
+                risk_medium=row.risk_medium,
+                risk_low=row.risk_low,
+                vulnerable_count=row.vulnerable_count,
+                rpc_verified_count=row.rpc_verified_count,
+                dev_version_count=row.dev_version_count,
+                blocklisted_count=row.blocklisted_count,
+                churn_new=row.churn_new,
+                payload=_json.loads(row.payload_json) if row.payload_json else {},
+            )
+            for row in rows
+        ],
+        attribution=_EXPORT_ATTRIBUTION,
+    )

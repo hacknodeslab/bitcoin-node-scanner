@@ -32,7 +32,9 @@ enforced in the API, not just by convention.
 ## Redistribution
 
 - **Datasets we publish openly:** aggregate time series and counts (version
-  adoption, concentration by ASN/country, network split, exposure counts).
+  adoption, concentration by ASN/country, network split, exposure counts) —
+  point-wise via `/api/v1/stats/series*` and in bulk via
+  `/api/v1/stats/snapshots`.
 - **Not redistributed:** per-IP raw records that are themselves licensed
   third-party data (Shodan host data, GeoLite2 DBs) or that constitute a
   target list (per-IP exploitability).

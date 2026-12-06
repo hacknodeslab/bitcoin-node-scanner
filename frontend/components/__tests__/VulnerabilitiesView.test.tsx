@@ -67,6 +67,7 @@ const FIXTURE: CVEEntryOut[] = [
     affected_versions: null,
     fetched_at: "2026-01-01T00:00:00Z",
     affected_node_count: 3,
+    source: "nvd",
   },
   {
     cve_id: "CVE-2023-BBBB",
@@ -78,6 +79,7 @@ const FIXTURE: CVEEntryOut[] = [
     affected_versions: null,
     fetched_at: "2026-01-01T00:00:00Z",
     affected_node_count: 25,
+    source: "nvd",
   },
   {
     cve_id: "CVE-2023-CCCC",
@@ -89,6 +91,7 @@ const FIXTURE: CVEEntryOut[] = [
     affected_versions: null,
     fetched_at: "2026-01-01T00:00:00Z",
     affected_node_count: 0,
+    source: "nvd",
   },
 ];
 
