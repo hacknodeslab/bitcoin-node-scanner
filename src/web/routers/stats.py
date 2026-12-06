@@ -8,7 +8,7 @@ src/db/analysis.py:compute_summary_statistics.
 import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Annotated, Dict, List, Literal, Optional
+from typing import Annotated, Dict, List, Literal, Optional, Union
 
 from fastapi import APIRouter, Depends, Query, Response
 from ..auth import require_api_key
@@ -332,7 +332,7 @@ class CveExposureOut(BaseModel):
     published: Optional[str]
     source: str
     advisory_url: Optional[str]
-    affected_ranges: List[Dict]
+    affected_ranges: List[Union[Dict, str]]  # dicts; legacy rows may hold raw CPE strings
     matchable: bool
     catalog_version: Optional[str]
     warning: Optional[str]

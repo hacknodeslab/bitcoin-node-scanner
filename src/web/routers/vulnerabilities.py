@@ -28,6 +28,9 @@ class CVEEntryOut(BaseModel):
     affected_versions: Optional[List[Any]]
     fetched_at: str
     affected_node_count: int
+    # nvd | bitcoincore | both — lets clients match the cve-exposure
+    # endpoint's advisories-only default policy.
+    source: str
 
 
 class VulnerabilitiesOut(BaseModel):
@@ -88,6 +91,7 @@ def get_vulnerabilities(db: Session = Depends(get_db)):
                 affected_versions=affected,
                 fetched_at=e.fetched_at.isoformat(),
                 affected_node_count=affected_counts.get(e.cve_id, 0),
+                source=e.source,
             )
         )
 

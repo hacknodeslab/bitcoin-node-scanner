@@ -281,6 +281,8 @@ def test_refresh_merges_with_existing_nvd_row(session):
     assert row.description == "NVD text"
     assert json.loads(row.affected_versions) == [{"end_exc": "30.0"}]
     assert row.advisory_url == "https://bitcoincore.org/en/2025/10/24/disclose-cve-2025-46598/"
+    # The advisory's disclosure date is set on update, not only on insert.
+    assert row.published == datetime(2025, 10, 24)
 
     new = session.get(CVEEntryModel, "CVE-2026-117348")
     assert new.source == "bitcoincore"
@@ -291,6 +293,46 @@ def test_refresh_merges_with_existing_nvd_row(session):
     assert len(synthetic) == 1
     assert synthetic[0].source == "bitcoincore"
     assert changed == 4
+
+
+@pytest.mark.advisory_source
+def test_advisory_published_survives_later_nvd_refresh(session):
+    """Refresh order NVD → advisories must keep the advisory disclosure date.
+
+    The exposure series' "disclosure" marker reads cve_entries.published;
+    NVD's publication date differs and must not overwrite it (review fix).
+    """
+    adv = Advisory(
+        url="/en/2026/11/06/disclose-cve-2025-62861/",
+        published=date(2026, 11, 6),
+        title="TRUC sibling eviction",
+        cve_id="CVE-2025-62861",
+        severity="HIGH",
+        affected_versions=[{"start_inc": "28.0", "end_inc": "28.2"}],
+    )
+    adv_service.merge_into_catalog(session, {"CVE-2025-62861": adv})
+    row = session.get(CVEEntryModel, "CVE-2025-62861")
+    assert row.published == datetime(2026, 11, 6)
+
+    nvd_entry = CVEEntry(
+        cve_id="CVE-2025-62861",
+        published=datetime(2026, 11, 10),  # NVD's own date — must NOT win
+        last_modified=datetime(2026, 11, 11),
+        severity="HIGH",
+        cvss_score=7.5,
+        description="NVD text",
+        affected_versions=[{"cpe": "cpe:2.3:a:bitcoin:bitcoin_core:*", "end_inc": "28.2"}],
+    )
+    with patch("src.nvd.service.NVDClient") as client, \
+         patch("src.nvd.service.refresh_advisories", return_value=0):
+        client.return_value.fetch_bitcoin_cves.return_value = [nvd_entry]
+        NVDService(session)._refresh()
+
+    row = session.get(CVEEntryModel, "CVE-2025-62861")
+    assert row.source == "both"
+    assert row.published == datetime(2026, 11, 6)  # advisory date preserved
+    # The advisory's ranges are preserved too (pre-existing behaviour).
+    assert json.loads(row.affected_versions) == [{"start_inc": "28.0", "end_inc": "28.2"}]
 
 
 @pytest.mark.advisory_source

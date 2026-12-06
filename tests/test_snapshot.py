@@ -266,6 +266,26 @@ class TestMapSeries:
             {"date": "2026-12-05", "values": {"DE": 2}}
         ]
 
+    def test_present_breakdown_without_network_serves_empty(self, db_session):
+        # openspec time-series-phase-2 review: only a MISSING breakdown omits
+        # the day; a breakdown without the network means zero nodes there.
+        from src.db.repositories import SnapshotRepository
+
+        repo = SnapshotRepository(db_session)
+        repo.upsert({"date": "2026-12-05", "nodes_total": 1,
+                     "payload_json": json.dumps({
+                         "version_dist": {"29.1": 2},
+                         "version_dist_by_net": {"onion": {"29.1": 2}},
+                     }), "created_at": NOW})
+        db_session.commit()
+
+        assert repo.map_series("version_dist", days=90, network="ipv4") == [
+            {"date": "2026-12-05", "values": {}}
+        ]
+        assert repo.map_series("version_dist", days=90, network="cjdns") == [
+            {"date": "2026-12-05", "values": {}}
+        ]
+
     def test_unknown_map_and_network_misuse_raise(self, db_session):
         from src.db.repositories import SnapshotRepository
 

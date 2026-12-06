@@ -43,7 +43,10 @@ def catalog_version(session: Session) -> Optional[str]:
 
 def _dist_for_network(payload: Dict, network: str) -> Optional[Dict[str, int]]:
     by_net = payload.get("version_dist_by_net")
-    if not by_net:
+    # Only a missing breakdown omits the day (legacy rows). A present but
+    # empty breakdown — or one without the requested network — means zero
+    # known-Core nodes there: a null point with reachable_core 0.
+    if by_net is None:
         return None
     if network == "clearnet":
         merged: Dict[str, int] = {}
@@ -51,7 +54,7 @@ def _dist_for_network(payload: Dict, network: str) -> Optional[Dict[str, int]]:
             for version, count in by_net.get(net, {}).items():
                 merged[version] = merged.get(version, 0) + count
         return merged
-    return by_net.get(network)
+    return by_net.get(network, {})
 
 
 def exposure_series(

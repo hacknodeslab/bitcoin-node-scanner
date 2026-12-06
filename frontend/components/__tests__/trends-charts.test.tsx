@@ -77,12 +77,28 @@ describe("LineChart", () => {
     const { container } = render(
       <LineChart dates={DATES} series={makeSeries([1, 2, 3])} ariaLabel="exposure over time" />,
     );
-    expect(container.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe(
-      "exposure over time",
-    );
+    // role/label live on the svg so the sibling table stays accessible
+    const svg = container.querySelector("svg");
+    expect(svg?.getAttribute("role")).toBe("img");
+    expect(svg?.getAttribute("aria-label")).toBe("exposure over time");
     const table = container.querySelector("table");
     expect(table?.className).toContain("sr-only");
     expect(table?.textContent).toContain("2026-12-04");
+  });
+
+  it("passes the raw tick value to formatValue (fractional percentages)", () => {
+    const { container } = render(
+      <LineChart
+        dates={DATES}
+        series={makeSeries([0.1, 0.2])}
+        ariaLabel="test"
+        formatValue={(v) => `${Math.round(v * 10) / 10}%`}
+      />,
+    );
+    // max snaps to 1 → ticks are 1, 0.5 and 0; the midpoint must NOT round to 1%
+    const texts = [...container.querySelectorAll("text")].map((t) => t.textContent);
+    expect(texts).toContain("0.5%");
+    expect(texts).toContain("0%");
   });
 
   it("does not crash on hover with a zero-size rect (jsdom)", () => {
@@ -113,8 +129,20 @@ describe("StackedAreaChart", () => {
     const { container } = render(
       <StackedAreaChart dates={DATES} series={stacked} ariaLabel="networks" />,
     );
-    expect(container.querySelector('[role="img"]')).not.toBeNull();
+    const svg = container.querySelector("svg");
+    expect(svg?.getAttribute("role")).toBe("img");
+    expect(svg?.getAttribute("aria-label")).toBe("networks");
     expect(container.querySelector("table")).not.toBeNull();
+  });
+
+  it("shows a visible legend pairing series names with colors", () => {
+    const { container } = render(
+      <StackedAreaChart dates={DATES} series={stacked} ariaLabel="networks" />,
+    );
+    const legend = container.querySelector('[data-testid="chart-legend"]');
+    expect(legend?.textContent).toContain("ipv4");
+    expect(legend?.textContent).toContain("onion");
+    expect(legend?.querySelectorAll("span[style]").length).toBeGreaterThan(0);
   });
 });
 

@@ -174,6 +174,21 @@ class TestEdgeCases:
             {"date": DAY, "affected_pct": round(100 * 2 / 6, 1), "reachable_core": 6}
         ]
 
+    def test_present_breakdown_without_network_yields_null_point(self, db_session):
+        # openspec review: an onion-only day queried with network=cjdns is a
+        # zero-denominator point (affected_pct null), not an omitted day.
+        _entry(db_session, "CVE-2099-0009", [{"end_exc": "30.0"}])
+        _snapshot(db_session, {
+            "version_dist": {"29.1": 2},
+            "version_dist_by_net": {"onion": {"29.1": 2}},
+        })
+        db_session.commit()
+
+        result = _expose(db_session, "CVE-2099-0009", network="cjdns")
+        assert result["points"] == [
+            {"date": DAY, "affected_pct": None, "reachable_core": 0}
+        ]
+
 
 class TestCatalogRules:
     def test_unknown_cve_returns_none(self, db_session):

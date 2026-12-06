@@ -72,8 +72,8 @@ export function StackedAreaChart({
   }
 
   return (
-    <div role="img" aria-label={ariaLabel} data-testid="stacked-area-chart">
-      <svg viewBox={`0 0 ${W} ${height}`} className="w-full h-auto block">
+    <div data-testid="stacked-area-chart">
+      <svg role="img" aria-label={ariaLabel} viewBox={`0 0 ${W} ${height}`} className="w-full h-auto block">
         {[0, 0.5, 1].map((f) => (
           <g key={f}>
             <line
@@ -111,6 +111,15 @@ export function StackedAreaChart({
           )),
         )}
       </svg>
+      {/* visible legend: swatch + series name */}
+      <div className="flex flex-wrap gap-x-[12px] gap-y-[2px] mt-[4px]" data-testid="chart-legend">
+        {series.map((s) => (
+          <span key={s.label} className="flex items-center gap-[5px] text-meta text-text-dim">
+            <span className="inline-block w-[8px] h-[8px]" style={{ background: s.color }} />
+            {s.label}
+          </span>
+        ))}
+      </div>
       <table className="sr-only">
         <thead>
           <tr>

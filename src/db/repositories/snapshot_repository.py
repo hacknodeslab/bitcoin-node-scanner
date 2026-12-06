@@ -125,7 +125,9 @@ class SnapshotRepository:
             if network is None:
                 return payload.get("version_dist")
             by_net = payload.get("version_dist_by_net")
-            if not by_net:
+            # Only a missing breakdown omits the day (legacy rows). A present
+            # breakdown without this network means zero nodes there — serve {}.
+            if by_net is None:
                 return None
             if network == "clearnet":
                 merged: Dict[str, int] = {}
@@ -133,7 +135,7 @@ class SnapshotRepository:
                     for version, count in by_net.get(net, {}).items():
                         merged[version] = merged.get(version, 0) + count
                 return merged
-            return by_net.get(network)
+            return by_net.get(network, {})
         # Concentration maps: only days computed on the reachable base.
         if payload.get("concentration_base") != CONCENTRATION_BASE:
             return None

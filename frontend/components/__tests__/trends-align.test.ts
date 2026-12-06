@@ -36,6 +36,22 @@ describe("alignSeries", () => {
     expect(dates).toEqual([]);
     expect(series).toEqual([]);
   });
+
+  it("keeps days without any observation on the axis as gaps", () => {
+    // A missed daily run must show as a hole, not a bridged line (spec).
+    const { dates, series } = alignSeries([
+      {
+        label: "a",
+        color: "red",
+        points: [
+          { date: "2026-12-03", value: 1 },
+          { date: "2026-12-05", value: 3 },
+        ],
+      },
+    ]);
+    expect(dates).toEqual(["2026-12-03", "2026-12-04", "2026-12-05"]);
+    expect(series[0].values).toEqual([1, null, 3]);
+  });
 });
 
 describe("alignMaps", () => {

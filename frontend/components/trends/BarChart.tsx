@@ -28,8 +28,8 @@ export function BarChart({
   const barW = n > 0 ? Math.max(1, (innerW / n) * 0.7) : 0;
 
   return (
-    <div role="img" aria-label={ariaLabel} data-testid="bar-chart">
-      <svg viewBox={`0 0 ${W} ${height}`} className="w-full h-auto block">
+    <div data-testid="bar-chart">
+      <svg role="img" aria-label={ariaLabel} viewBox={`0 0 ${W} ${height}`} className="w-full h-auto block">
         {[0, 0.5, 1].map((f) => (
           <g key={f}>
             <line

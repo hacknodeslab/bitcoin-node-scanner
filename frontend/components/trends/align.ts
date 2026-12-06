@@ -1,7 +1,8 @@
 /**
- * Align same-length-in-spirit series onto a shared, sorted date axis.
- * Missing days become null (a gap — charts break the line, no interpolation),
- * per openspec time-series-phase-2.
+ * Align series onto a shared, complete UTC day axis. Missing days become
+ * null (a gap — charts break the line, no interpolation), and days absent
+ * from every input still appear on the axis, per the time-series-phase-2
+ * spec ("the line breaks on days without a snapshot").
  */
 
 export interface AlignedSeries {
@@ -15,6 +16,16 @@ export interface Point {
   value: number;
 }
 
+/** Every UTC day from `first` to `last` (inclusive), YYYY-MM-DD. */
+export function dayAxis(first: string, last: string): string[] {
+  const days: string[] = [];
+  const end = Date.parse(`${last}T00:00:00Z`);
+  for (let t = Date.parse(`${first}T00:00:00Z`); t <= end; t += 86_400_000) {
+    days.push(new Date(t).toISOString().slice(0, 10));
+  }
+  return days;
+}
+
 export function alignSeries(
   inputs: { label: string; color: string; points: Point[] }[],
 ): { dates: string[]; series: AlignedSeries[] } {
@@ -22,7 +33,8 @@ export function alignSeries(
   for (const input of inputs) {
     for (const p of input.points) dateSet.add(p.date);
   }
-  const dates = [...dateSet].sort();
+  const observed = [...dateSet].sort();
+  const dates = observed.length ? dayAxis(observed[0], observed[observed.length - 1]) : [];
   const series = inputs.map((input) => {
     const byDate = new Map(input.points.map((p) => [p.date, p.value]));
     return {
@@ -42,7 +54,8 @@ export interface MapPoint {
 /**
  * Map series (key → count per day) → aligned series for the top `topN` keys
  * by total over the window; every other key folds into "other". A key absent
- * on a day (e.g. fallen out of the top-10) is a gap for that key, not a zero.
+ * on a day (e.g. fallen out of the top-10, or a day without a snapshot) is a
+ * gap for that key, not a zero.
  */
 export function alignMaps(
   points: MapPoint[],
@@ -60,11 +73,15 @@ export function alignMaps(
     .slice(0, topN)
     .map(([key]) => key);
 
-  const dates = points.map((p) => p.date);
+  const byDate = new Map(points.map((p) => [p.date, p.values]));
+  const observed = points.map((p) => p.date).sort();
+  const dates = observed.length ? dayAxis(observed[0], observed[observed.length - 1]) : [];
+  const on = (d: string, key: string) => byDate.get(d)?.[key] ?? null;
+
   const series: AlignedSeries[] = topKeys.map((key, i) => ({
     label: key,
     color: colors[i % colors.length],
-    values: points.map((p) => p.values[key] ?? null),
+    values: dates.map((d) => on(d, key)),
   }));
 
   const hasOther = points.some((p) =>
@@ -74,10 +91,12 @@ export function alignMaps(
     series.push({
       label: "other",
       color: colors[topKeys.length % colors.length],
-      values: points.map((p) => {
+      values: dates.map((d) => {
+        const dayValues = byDate.get(d);
+        if (!dayValues) return null;
         let sum = 0;
         let any = false;
-        for (const [key, count] of Object.entries(p.values)) {
+        for (const [key, count] of Object.entries(dayValues)) {
           if (!topKeys.includes(key)) {
             sum += count;
             any = true;

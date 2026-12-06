@@ -112,7 +112,10 @@ class NVDService:
                 # stay the advisory's. The advisory merge that runs right
                 # after re-applies the advisory's severity when it states one,
                 # so NVD keeps updating rows whose advisory has none.
+                # `published` also stays the advisory's: it is the disclosure
+                # date the exposure marker uses, and NVD's date differs.
                 del values["affected_versions"]
+                del values["published"]
                 values["source"] = "both"
             else:
                 prev_affected = previous.get(entry.cve_id)

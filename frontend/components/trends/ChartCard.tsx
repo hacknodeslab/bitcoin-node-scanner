@@ -16,6 +16,7 @@ export function ChartCard({
   empty = false,
   emptyHint,
   attribution,
+  actions,
   children,
 }: {
   title: string;
@@ -24,11 +25,15 @@ export function ChartCard({
   empty?: boolean;
   emptyHint?: string;
   attribution?: string[];
+  /** Always-rendered controls (e.g. a selector) — the loading/error/empty
+      states only replace the chart body, never the actions. */
+  actions?: ReactNode;
   children?: ReactNode;
 }) {
   return (
     <Card data-testid={`chart-card-${title}`}>
       <CardLabel>{title}</CardLabel>
+      {actions && <div className="px-[12px] pb-[6px]">{actions}</div>}
       <div className="px-[12px] pb-[8px]">
         {loading ? (
           <div className="text-meta text-dim py-[24px]" data-testid="chart-loading">

@@ -187,6 +187,8 @@ export interface CVEEntryOut {
   affected_versions: string[] | null;
   fetched_at: string;
   affected_node_count: number;
+  /** nvd | bitcoincore | both — matches the cve-exposure advisories-only default. */
+  source: string;
 }
 
 export interface VulnerabilitiesOut {

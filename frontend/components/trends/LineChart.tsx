@@ -64,8 +64,10 @@ export function LineChart({
 
   return (
     <div className="relative" data-testid="line-chart">
-      <div role="img" aria-label={ariaLabel}>
+      <div>
         <svg
+          role="img"
+          aria-label={ariaLabel}
           viewBox={`0 0 ${W} ${height}`}
           className="w-full h-auto block"
           onMouseLeave={() => setHover(null)}
@@ -97,7 +99,7 @@ export function LineChart({
                 fontSize={9}
                 fill="var(--dim)"
               >
-                {formatValue(Math.round(max * (1 - f)))}
+                {formatValue(max * (1 - f))}
               </text>
             </g>
           ))}

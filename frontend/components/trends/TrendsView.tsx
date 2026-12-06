@@ -7,7 +7,7 @@ import {
   useSeries,
   useVulnerabilities,
 } from "@/lib/hooks";
-import { alignMaps, alignSeries } from "./align";
+import { alignMaps, alignSeries, dayAxis } from "./align";
 import { BarChart } from "./BarChart";
 import { ChartCard } from "./ChartCard";
 import { LineChart } from "./LineChart";
@@ -38,6 +38,9 @@ const VERSION_COLORS = [
   "var(--dim)",
   "var(--border)",
 ];
+
+/** Count charts label the y-axis with integers; the CVE card keeps fractions. */
+const formatCount = (v: number) => String(Math.round(v));
 
 function NetworkSplitCard() {
   const ipv4 = useSeries("net_ipv4");
@@ -80,6 +83,7 @@ function VersionAdoptionCard() {
       <LineChart
         dates={dates}
         series={series}
+        formatValue={formatCount}
         ariaLabel="Core version distribution over reachable nodes over time"
       />
     </ChartCard>
@@ -100,6 +104,7 @@ function ReachableCard() {
       <LineChart
         dates={dates}
         series={series}
+        formatValue={formatCount}
         ariaLabel="Nodes reachable in 48h vs total known nodes over time"
       />
     </ChartCard>
@@ -120,6 +125,7 @@ function ExposureCountsCard() {
       <LineChart
         dates={dates}
         series={series}
+        formatValue={formatCount}
         ariaLabel="Vulnerable nodes and verified-RPC nodes over time"
       />
     </ChartCard>
@@ -128,12 +134,15 @@ function ExposureCountsCard() {
 
 function ChurnCard() {
   const { series, error, isLoading } = useSeries("churn_new");
-  const dates = series?.points.map((p) => p.date) ?? [];
+  const points = series?.points ?? [];
+  // Full day axis: a day without a snapshot is a gap, not a bridged line.
+  const dates = points.length ? dayAxis(points[0].date, points[points.length - 1].date) : [];
+  const byDate = new Map(points.map((p) => [p.date, p.value]));
   return (
     <ChartCard title="new nodes per day" loading={isLoading} error={error} empty={dates.length < 2}>
       <BarChart
         dates={dates}
-        values={series?.points.map((p) => p.value) ?? []}
+        values={dates.map((d) => byDate.get(d) ?? null)}
         ariaLabel="Nodes first seen each day"
       />
     </ChartCard>
@@ -151,18 +160,23 @@ function ConcentrationCard({ name, title }: { name: "asn_top10" | "country_top10
       empty={dates.length < 2}
       attribution={maps?.attribution}
     >
-      <LineChart dates={dates} series={series} ariaLabel={`${title} over time`} />
+      <LineChart dates={dates} series={series} formatValue={formatCount} ariaLabel={`${title} over time`} />
     </ChartCard>
   );
 }
 
 function CveExposureCard() {
-  const { catalog } = useVulnerabilities();
+  const { catalog, error: catalogError, isLoading: catalogLoading } = useVulnerabilities();
   const [selected, setSelected] = useState<string | null>(null);
-  const cve = selected ?? catalog?.items[0]?.cve_id ?? null;
+  // The exposure endpoint serves advisories (bitcoincore/both) by default;
+  // the selector matches that policy, so no option can 404.
+  const advisoryItems = (catalog?.items ?? []).filter((i) => i.source !== "nvd");
+  const cve = selected ?? advisoryItems[0]?.cve_id ?? null;
   const { exposure, error, isLoading } = useCveExposure(cve);
 
-  const dates = exposure?.points.map((p) => p.date) ?? [];
+  const points = exposure?.points ?? [];
+  const dates = points.length ? dayAxis(points[0].date, points[points.length - 1].date) : [];
+  const pctByDate = new Map(points.map((p) => [p.date, p.affected_pct]));
   // The marker carries the real disclosure date even when it falls outside
   // the window: LineChart only draws it when visible, and the tooltip
   // computes days-since from the real date.
@@ -172,49 +186,53 @@ function CveExposureCard() {
   return (
     <ChartCard
       title="cve exposure (reachable core)"
-      loading={isLoading}
-      error={error}
+      loading={catalogLoading || isLoading}
+      error={catalogError ?? error}
       empty={dates.length < 2 || exposure?.matchable === false}
       emptyHint={
         exposure?.matchable === false
           ? "no usable affected ranges for this CVE"
-          : undefined
+          : !cve
+            ? "no advisory CVEs in the catalog"
+            : undefined
+      }
+      actions={
+        <div className="flex items-center gap-[8px]">
+          <label htmlFor="cve-select" className="text-meta text-dim uppercase">
+            cve
+          </label>
+          <select
+            id="cve-select"
+            data-testid="cve-select"
+            className="bg-surface-2 border border-border text-text text-meta px-[6px] py-[2px]"
+            value={cve ?? ""}
+            onChange={(e) => setSelected(e.target.value)}
+          >
+            {advisoryItems.map((item) => (
+              <option key={item.cve_id} value={item.cve_id}>
+                {item.cve_id}
+              </option>
+            ))}
+          </select>
+          {exposure?.warning && (
+            <span className="text-meta text-warn" data-testid="cve-warning">
+              {exposure.warning}
+            </span>
+          )}
+        </div>
       }
     >
-      <div className="flex items-center gap-[8px] mb-[6px]">
-        <label htmlFor="cve-select" className="text-meta text-dim uppercase">
-          cve
-        </label>
-        <select
-          id="cve-select"
-          data-testid="cve-select"
-          className="bg-surface-2 border border-border text-text text-meta px-[6px] py-[2px]"
-          value={cve ?? ""}
-          onChange={(e) => setSelected(e.target.value)}
-        >
-          {(catalog?.items ?? []).map((item) => (
-            <option key={item.cve_id} value={item.cve_id}>
-              {item.cve_id}
-            </option>
-          ))}
-        </select>
-        {exposure?.warning && (
-          <span className="text-meta text-warn" data-testid="cve-warning">
-            {exposure.warning}
-          </span>
-        )}
-      </div>
       <LineChart
         dates={dates}
         series={[
           {
             label: "affected %",
             color: "var(--alert)",
-            values: exposure?.points.map((p) => p.affected_pct) ?? [],
+            values: dates.map((d) => pctByDate.get(d) ?? null),
           },
         ]}
         marker={marker}
-        formatValue={(v) => `${v}%`}
+        formatValue={(v) => `${Math.round(v * 10) / 10}%`}
         ariaLabel={`Share of reachable Core nodes affected by ${cve ?? "the selected CVE"} over time`}
       />
       <div className="text-[10px] text-dim mt-[4px]">

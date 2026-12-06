@@ -256,6 +256,16 @@ class TestCveExposure:
         resp = client.get("/api/v1/stats/series/cve-exposure?cve=CVE-2025-62861")
         assert resp.status_code == 200
 
+    def test_legacy_cpe_string_ranges_do_not_500(self, client, db_session):
+        # Catalog rows cached before the structured format hold raw CPE 2.3
+        # strings; the response model accepts both representations.
+        _seed_cve(db_session, affected='["cpe:2.3:a:bitcoin:bitcoin:0.21.0:*"]')
+        resp = client.get("/api/v1/stats/series/cve-exposure?cve=CVE-2025-62861")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["matchable"] is True
+        assert body["affected_ranges"] == ["cpe:2.3:a:bitcoin:bitcoin:0.21.0:*"]
+
 
 class TestSnapshotsExport:
     def test_anonymous_full_rows_with_attribution(self, client, db_session):
