@@ -8,88 +8,88 @@ Manages the database schema lifecycle and data loading: an Alembic-based migrati
 
 ### Requirement: Schema migration system
 
-El sistema SHALL usar Alembic para gestionar migraciones de esquema de base de datos.
+The system SHALL use Alembic to manage database schema migrations.
 
-#### Scenario: Inicializar sistema de migraciones
-- **WHEN** se ejecuta `alembic init` por primera vez
-- **THEN** se crea directorio `migrations/` con configuración de Alembic
+#### Scenario: Initialize the migration system
+- **WHEN** `alembic init` runs for the first time
+- **THEN** a `migrations/` directory is created with the Alembic configuration
 
-#### Scenario: Crear migración automática
-- **WHEN** se modifican modelos SQLAlchemy
-- **THEN** `alembic revision --autogenerate` crea script de migración con cambios detectados
+#### Scenario: Create an automatic migration
+- **WHEN** SQLAlchemy models are modified
+- **THEN** `alembic revision --autogenerate` creates a migration script with the detected changes
 
-#### Scenario: Aplicar migraciones pendientes
-- **WHEN** se ejecuta `alembic upgrade head`
-- **THEN** se aplican todas las migraciones pendientes en orden cronológico
+#### Scenario: Apply pending migrations
+- **WHEN** `alembic upgrade head` runs
+- **THEN** all pending migrations are applied in chronological order
 
-#### Scenario: Revertir migración
-- **WHEN** se ejecuta `alembic downgrade -1`
-- **THEN** se revierte la última migración aplicada
+#### Scenario: Revert a migration
+- **WHEN** `alembic downgrade -1` runs
+- **THEN** the last applied migration is reverted
 
 ### Requirement: Initial schema creation
 
-El sistema SHALL crear el esquema inicial de base de datos mediante migración.
+The system SHALL create the initial database schema via a migration.
 
-#### Scenario: Crear tablas iniciales
-- **WHEN** se aplica migración inicial en base de datos vacía
-- **THEN** se crean tablas: nodes, scans, scan_nodes, vulnerabilities, node_vulnerabilities
+#### Scenario: Create initial tables
+- **WHEN** the initial migration is applied to an empty database
+- **THEN** the following tables are created: nodes, scans, scan_nodes, vulnerabilities, node_vulnerabilities
 
-#### Scenario: Crear índices de rendimiento
-- **WHEN** se crean tablas
-- **THEN** se crean índices en: nodes.ip, nodes.last_seen, nodes.country_code, scans.timestamp
+#### Scenario: Create performance indexes
+- **WHEN** tables are created
+- **THEN** indexes are created on: nodes.ip, nodes.last_seen, nodes.country_code, scans.timestamp
 
-#### Scenario: Verificar integridad referencial
-- **WHEN** se crean tablas
-- **THEN** se definen foreign keys con ON DELETE CASCADE donde apropiado
+#### Scenario: Verify referential integrity
+- **WHEN** tables are created
+- **THEN** foreign keys are defined with ON DELETE CASCADE where appropriate
 
 ### Requirement: JSON data import
 
-El sistema SHALL permitir importar datos históricos de archivos JSON existentes.
+The system SHALL allow importing historical data from existing JSON files.
 
-#### Scenario: Importar archivo de nodos JSON
-- **WHEN** se ejecuta `python -m src.database import path/to/nodes.json`
-- **THEN** se parsean nodos del JSON y se insertan en base de datos con deduplicación
+#### Scenario: Import a JSON node file
+- **WHEN** `python -m src.database import path/to/nodes.json` runs
+- **THEN** nodes are parsed from the JSON and inserted into the database with deduplication
 
-#### Scenario: Importar directorio de escaneos
-- **WHEN** se ejecuta `python -m src.database import-dir output/`
-- **THEN** se procesan todos los archivos JSON del directorio creando sesiones de escaneo
+#### Scenario: Import a scans directory
+- **WHEN** `python -m src.database import-dir output/` runs
+- **THEN** every JSON file in the directory is processed, creating scan sessions
 
-#### Scenario: Manejar duplicados en importación
-- **WHEN** se importa JSON con nodos que ya existen
-- **THEN** se actualizan campos cambiantes y se preserva first_seen original
+#### Scenario: Handle duplicates on import
+- **WHEN** JSON is imported with nodes that already exist
+- **THEN** mutable fields are updated and the original first_seen is preserved
 
-#### Scenario: Reportar progreso de importación
-- **WHEN** se ejecuta importación de datos
-- **THEN** se muestra barra de progreso y estadísticas finales (imported, updated, errors)
+#### Scenario: Report import progress
+- **WHEN** a data import runs
+- **THEN** a progress bar and final statistics are shown (imported, updated, errors)
 
 ### Requirement: Migration safety
 
-El sistema SHALL garantizar seguridad en migraciones de producción.
+The system SHALL guarantee safety in production migrations.
 
-#### Scenario: Migración con verificación previa
-- **WHEN** se ejecuta migración en producción
-- **THEN** se verifica backup reciente existe antes de proceder
+#### Scenario: Migration with prior verification
+- **WHEN** a migration runs in production
+- **THEN** a recent backup is verified to exist before proceeding
 
-#### Scenario: Migración transaccional
-- **WHEN** falla una migración a mitad de ejecución
-- **THEN** se hace rollback automático dejando base de datos en estado anterior
+#### Scenario: Transactional migration
+- **WHEN** a migration fails mid-run
+- **THEN** an automatic rollback leaves the database in its previous state
 
-#### Scenario: Registro de migraciones
-- **WHEN** se aplica una migración
-- **THEN** se registra en tabla alembic_version con timestamp y checksum
+#### Scenario: Migration logging
+- **WHEN** a migration is applied
+- **THEN** it is recorded in the alembic_version table with timestamp and checksum
 
 ### Requirement: Schema version tracking
 
-El sistema SHALL rastrear versión actual del esquema.
+The system SHALL track the current schema version.
 
-#### Scenario: Consultar versión de esquema
-- **WHEN** se ejecuta `alembic current`
-- **THEN** se muestra identificador de la migración actualmente aplicada
+#### Scenario: Query schema version
+- **WHEN** `alembic current` runs
+- **THEN** the identifier of the currently applied migration is shown
 
-#### Scenario: Verificar migraciones pendientes
-- **WHEN** se inicia la aplicación
-- **THEN** se verifica si hay migraciones pendientes y se muestra advertencia si las hay
+#### Scenario: Check for pending migrations
+- **WHEN** the application starts
+- **THEN** pending migrations are checked for and a warning is shown if any exist
 
-#### Scenario: Historial de migraciones
-- **WHEN** se ejecuta `alembic history`
-- **THEN** se muestra lista completa de migraciones con estado (aplicada/pendiente)
+#### Scenario: Migration history
+- **WHEN** `alembic history` runs
+- **THEN** the full migration list is shown with status (applied/pending)

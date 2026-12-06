@@ -8,80 +8,80 @@ Provides longitudinal analytics over persisted scans: vulnerability trends, vers
 
 ### Requirement: Vulnerability trend analysis
 
-El sistema SHALL permitir analizar tendencias de vulnerabilidades a lo largo del tiempo.
+The system SHALL allow analyzing vulnerability trends over time.
 
-#### Scenario: Tendencia de vulnerabilidades por período
-- **WHEN** se solicita análisis de vulnerabilidades para rango de fechas
-- **THEN** se retorna conteo de nodos vulnerables agrupados por día/semana/mes
+#### Scenario: Vulnerability trend per period
+- **WHEN** a vulnerability analysis is requested for a date range
+- **THEN** a count of vulnerable nodes grouped by day/week/month is returned
 
-#### Scenario: Comparación entre períodos
-- **WHEN** se comparan dos períodos de tiempo
-- **THEN** se muestra diferencia porcentual en nodos vulnerables, nuevos CVEs detectados, y nodos remediados
+#### Scenario: Period comparison
+- **WHEN** two time periods are compared
+- **THEN** the percentage difference in vulnerable nodes, newly detected CVEs, and remediated nodes is shown
 
-#### Scenario: Top vulnerabilidades activas
-- **WHEN** se solicitan vulnerabilidades más comunes
-- **THEN** se retorna lista ordenada por cantidad de nodos afectados con CVE_id, count, y severity
+#### Scenario: Top active vulnerabilities
+- **WHEN** the most common vulnerabilities are requested
+- **THEN** a list ordered by affected-node count is returned with CVE_id, count, and severity
 
 ### Requirement: Version distribution history
 
-El sistema SHALL rastrear la distribución de versiones de Bitcoin Core a lo largo del tiempo.
+The system SHALL track the Bitcoin Core version distribution over time.
 
-#### Scenario: Distribución de versiones en fecha específica
-- **WHEN** se solicita distribución de versiones para una fecha
-- **THEN** se retorna porcentaje de nodos por versión mayor (0.21.x, 0.22.x, etc.) en esa fecha
+#### Scenario: Version distribution on a specific date
+- **WHEN** the version distribution is requested for a date
+- **THEN** the percentage of nodes per major version (0.21.x, 0.22.x, etc.) on that date is returned
 
-#### Scenario: Evolución de adopción de versiones
-- **WHEN** se solicita evolución de versión específica
-- **THEN** se muestra gráfico de adopción (porcentaje de nodos) desde primera detección hasta ahora
+#### Scenario: Version adoption evolution
+- **WHEN** the evolution of a specific version is requested
+- **THEN** an adoption chart (percentage of nodes) from first detection to now is shown
 
-#### Scenario: Tiempo promedio de actualización
-- **WHEN** se analiza comportamiento de actualización
-- **THEN** se calcula tiempo promedio que tardan nodos en actualizar a versiones nuevas
+#### Scenario: Average upgrade time
+- **WHEN** upgrade behavior is analyzed
+- **THEN** the average time nodes take to upgrade to new versions is computed
 
 ### Requirement: Geographic distribution tracking
 
-El sistema SHALL mantener histórico de distribución geográfica de nodos.
+The system SHALL keep a history of the nodes' geographic distribution.
 
-#### Scenario: Mapa histórico por país
-- **WHEN** se solicita distribución por país para rango de fechas
-- **THEN** se retorna conteo de nodos por país con cambio respecto a período anterior
+#### Scenario: Historical map by country
+- **WHEN** the country distribution is requested for a date range
+- **THEN** the node count per country is returned with the change vs the previous period
 
-#### Scenario: Concentración por ASN
-- **WHEN** se analiza concentración de infraestructura
-- **THEN** se identifican ASNs con mayor cantidad de nodos y su evolución temporal
+#### Scenario: ASN concentration
+- **WHEN** infrastructure concentration is analyzed
+- **THEN** the ASNs with the most nodes and their evolution over time are identified
 
-#### Scenario: Nuevos nodos por región
-- **WHEN** se solicitan nodos nuevos por región
-- **THEN** se listan nodos detectados por primera vez en período, agrupados por país
+#### Scenario: New nodes per region
+- **WHEN** new nodes per region are requested
+- **THEN** nodes first detected in the period are listed, grouped by country
 
 ### Requirement: Node lifecycle tracking
 
-El sistema SHALL rastrear el ciclo de vida de nodos individuales.
+The system SHALL track individual nodes' lifecycle.
 
-#### Scenario: Historial de nodo específico
-- **WHEN** se consulta historial de una IP
-- **THEN** se muestra timeline con first_seen, cambios de versión, vulnerabilidades detectadas, last_seen
+#### Scenario: Specific node history
+- **WHEN** the history of an IP is queried
+- **THEN** a timeline is shown with first_seen, version changes, detected vulnerabilities, last_seen
 
-#### Scenario: Nodos desaparecidos
-- **WHEN** se solicitan nodos no vistos en X días
-- **THEN** se listan nodos con last_seen anterior a threshold configurado
+#### Scenario: Disappeared nodes
+- **WHEN** nodes not seen in X days are requested
+- **THEN** nodes with last_seen older than the configured threshold are listed
 
-#### Scenario: Tasa de churn
-- **WHEN** se analiza estabilidad de la red
-- **THEN** se calcula porcentaje de nodos nuevos vs desaparecidos por período
+#### Scenario: Churn rate
+- **WHEN** network stability is analyzed
+- **THEN** the percentage of new vs disappeared nodes per period is computed
 
 ### Requirement: Statistical queries
 
-El sistema SHALL proveer queries estadísticas agregadas para dashboards y reportes.
+The system SHALL provide aggregate statistical queries for dashboards and reports.
 
-#### Scenario: Resumen ejecutivo
-- **WHEN** se solicita resumen de período
-- **THEN** se retorna: total_nodes, vulnerable_nodes, critical_nodes, new_nodes, updated_nodes, countries, top_asns
+#### Scenario: Executive summary
+- **WHEN** a period summary is requested
+- **THEN** the following is returned: total_nodes, vulnerable_nodes, critical_nodes, new_nodes, updated_nodes, countries, top_asns
 
-#### Scenario: Métricas de seguridad
-- **WHEN** se calculan métricas de seguridad
-- **THEN** se incluye: vulnerability_rate, exposed_rpc_rate, dev_version_rate, average_node_age
+#### Scenario: Security metrics
+- **WHEN** security metrics are computed
+- **THEN** the following is included: vulnerability_rate, exposed_rpc_rate, dev_version_rate, average_node_age
 
-#### Scenario: Exportar datos históricos
-- **WHEN** se solicita exportación de datos históricos
-- **THEN** se genera CSV/JSON con datos filtrados por rango de fechas y criterios
+#### Scenario: Export historical data
+- **WHEN** a historical data export is requested
+- **THEN** a CSV/JSON is generated with data filtered by date range and criteria
