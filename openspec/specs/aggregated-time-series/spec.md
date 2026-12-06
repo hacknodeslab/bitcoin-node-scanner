@@ -1,131 +1,133 @@
 # aggregated-time-series Specification
 
 ## Purpose
-TBD - created by archiving change add-aggregated-time-series. Update Purpose after archive.
+
+Daily aggregate snapshots (`daily_snapshot`) and the public series API built on them: one row per UTC day with the counter catalog and aggregate payload maps, computed at the end of the ingestion run. Aggregates only — no addresses or per-node identifiers (docs/data-policy.md).
+
 ## Requirements
+
 ### Requirement: Daily aggregate snapshot persistence
 
-El sistema SHALL guardar una fila agregada por día UTC en la tabla `daily_snapshot`, conteniendo los contadores del catálogo: totales de nodos (`nodes_total`, `fresh_7d`, `reachable_48h`), reparto por red (`net_ipv4`, `net_ipv6`, `net_onion`, `net_i2p`, `net_cjdns`), niveles de riesgo (`risk_critical/high/medium/low`), `vulnerable_count`, `rpc_verified_count`, `dev_version_count`, `blocklisted_count`, `churn_new`, y un `payload_json` con los mapas crudos (distribución de versiones de Core sobre nodos alcanzables, ASN top-10, país top-10, delta de alcanzables vs día anterior).
+The system SHALL store one aggregate row per UTC day in the `daily_snapshot` table, containing the catalog counters: node totals (`nodes_total`, `fresh_7d`, `reachable_48h`), network split (`net_ipv4`, `net_ipv6`, `net_onion`, `net_i2p`, `net_cjdns`), risk levels (`risk_critical/high/medium/low`), `vulnerable_count`, `rpc_verified_count`, `dev_version_count`, `blocklisted_count`, `churn_new`, and a `payload_json` with the raw maps (Core version distribution over reachable nodes, ASN top-10, country top-10, reachable delta vs the previous day).
 
-La fila SHALL reflejar el estado de la base de datos al final del run de ingesta del día y SHALL ser idempotente: re-ejecutar el cómputo el mismo día sobrescribe la fila con el estado más reciente.
+The row SHALL reflect the database state at the end of the day's ingestion run and SHALL be idempotent: re-running the computation on the same day overwrites the row with the latest state.
 
-El registro SHALL contener únicamente agregados: ninguna fila, columna ni entrada del payload puede contener direcciones IP, onion/I2P, ni identificadores por nodo.
+The record SHALL contain aggregates only: no row, column or payload entry may contain IP addresses, onion/I2P addresses, or per-node identifiers.
 
-#### Scenario: Escritura tras el run diario
-- **WHEN** el pipeline de ingesta completa sus stages para el día D
-- **THEN** existe exactamente una fila en `daily_snapshot` con `date = D` y los contadores poblados desde el estado final de la base de datos
+#### Scenario: Write after the daily run
+- **WHEN** the ingestion pipeline completes its stages for day D
+- **THEN** exactly one row exists in `daily_snapshot` with `date = D` and the counters populated from the final database state
 
-#### Scenario: Re-ejecución el mismo día
-- **WHEN** el cómputo se ejecuta dos veces el mismo día UTC
-- **THEN** la segunda ejecución sobrescribe la fila de ese día sin duplicados ni errores
+#### Scenario: Same-day re-run
+- **WHEN** the computation runs twice on the same UTC day
+- **THEN** the second run overwrites that day's row without duplicates or errors
 
-#### Scenario: Sin datos por nodo
-- **WHEN** se inspecciona cualquier fila de `daily_snapshot`
-- **THEN** no contiene direcciones ni identificadores de nodos individuales, solo conteos y mapas agregados
+#### Scenario: No per-node data
+- **WHEN** any `daily_snapshot` row is inspected
+- **THEN** it contains no addresses or individual node identifiers, only counts and aggregate maps
 
-### Requirement: Snapshot computable para una fecha pasada (backfill)
+### Requirement: Snapshot computable for a past date (backfill)
 
-El sistema SHALL poder recomputar la fila de una fecha pasada a partir de una base de datos de backup (`db-snapshot --date <fecha> --from-db <path>`) usando la misma función de cómputo, y SHALL poder reconstruir todas las fechas disponibles en un directorio de backups (`db-snapshot --backfill <dir>`) insertando solo las fechas ausentes, sin sobrescribir filas existentes.
+The system SHALL be able to recompute the row for a past date from a database backup (`db-snapshot --date <date> --from-db <path>`) using the same computation function, and SHALL be able to rebuild every available date in a backups directory (`db-snapshot --backfill <dir>`) inserting only missing dates, without overwriting existing rows.
 
-#### Scenario: Backfill aditivo
-- **WHEN** se ejecuta `db-snapshot --backfill backups/` y alguna fecha ya existe en `daily_snapshot`
-- **THEN** esa fecha se omite y las fechas nuevas se insertan abiertas en modo solo-lectura sobre el backup
+#### Scenario: Additive backfill
+- **WHEN** `db-snapshot --backfill backups/` runs and a date already exists in `daily_snapshot`
+- **THEN** that date is skipped and new dates are inserted with the backup opened read-only
 
-#### Scenario: Backup ilegible
-- **WHEN** un fichero de backup no abre o no tiene esquema compatible
-- **THEN** se reporta el error para ese fichero y el backfill continúa con el resto
+#### Scenario: Unreadable backup
+- **WHEN** a backup file cannot be opened or has an incompatible schema
+- **THEN** the error is reported for that file and the backfill continues with the rest
 
-### Requirement: Distribución de versiones para curvas de adopción
+### Requirement: Version distribution for adoption curves
 
-El payload SHALL incluir la distribución de versiones de Bitcoin Core (`core_version(user_agent, banner)`, mismas reglas de evidencia que la clasificación) calculada sobre los nodos alcanzables en la ventana de frescura, con bucket explícito `unknown` para los sin versión derivable. Esto SHALL permitir derivar, para cualquier `cve_entries` (NVD o bitcoincore), el porcentaje de red alcanzable parcheada por día.
+The payload SHALL include the Bitcoin Core version distribution (`core_version(user_agent, banner)`, same evidence rules as the classification) computed over nodes reachable in the freshness window, with an explicit `unknown` bucket for those without a derivable version. This SHALL make it possible to derive, for any `cve_entries` row (NVD or bitcoincore), the share of the reachable network on patched versions per day.
 
-#### Scenario: Distribución solo sobre alcanzables
-- **WHEN** se calcula el payload de un día
-- **THEN** la distribución de versiones cuenta únicamente nodos alcanzables en la ventana y suma `net_*` coherentemente con `reachable_48h`
+#### Scenario: Distribution over reachable nodes only
+- **WHEN** a day's payload is computed
+- **THEN** the version distribution counts only nodes reachable in the window and sums consistently with `reachable_48h` across `net_*`
 
-#### Scenario: Adopción de parche derivable
-- **WHEN** existe una serie de días con distribución y un advisory con `published_at`
-- **THEN** puede computarse para cada día posterior al advisory el porcentaje de nodos alcanzables en versiones no afectadas
+#### Scenario: Patch adoption derivable
+- **WHEN** a series of days with a distribution exists and an advisory with `published_at`
+- **THEN** the percentage of reachable nodes on unaffected versions can be computed for each day after the advisory
 
 ### Requirement: Public aggregated series API
 
-El sistema SHALL exponer `GET /api/v1/stats/series?metric=<name>&days=<n>` público (sin API key ni token de riesgo), donde `metric` se valida contra el catálogo de métricas tipadas y `days` por defecto es 90 con máximo 365. La respuesta SHALL ser `{metric, days, points: [{date, value}]}` ordenada por fecha ascendente. Métricas desconocidas SHALL devolver 400 con la lista de métricas disponibles. El endpoint SHALL devolver solo agregados, por lo que queda fuera del gating de per-IP.
+The system SHALL expose `GET /api/v1/stats/series?metric=<name>&days=<n>` publicly (no API key, no risk token), where `metric` is validated against the typed metric catalog and `days` defaults to 90 with a maximum of 365. The response SHALL be `{metric, days, points: [{date, value}]}` ordered ascending by date. Unknown metrics SHALL return 400 with the list of available metrics. The endpoint SHALL return aggregates only, so it stays outside the per-IP gate.
 
-#### Scenario: Serie de una métrica válida
-- **WHEN** se solicita `metric=net_onion&days=30`
-- **THEN** se devuelven hasta 30 puntos `{date, value}` ordenados por fecha, omitiendo días sin fila
+#### Scenario: Series for a valid metric
+- **WHEN** `metric=net_onion&days=30` is requested
+- **THEN** up to 30 `{date, value}` points are returned, ordered by date, omitting days without a row
 
-#### Scenario: Métrica desconocida
-- **WHEN** se solicita `metric=foo`
-- **THEN** se responde 400 con el listado de métricas del catálogo
+#### Scenario: Unknown metric
+- **WHEN** `metric=foo` is requested
+- **THEN** the response is 400 with the metric catalog listed
 
-#### Scenario: Acceso anónimo
-- **WHEN** un cliente sin `X-API-Key` solicita el endpoint
-- **THEN** recibe la serie completa (los agregados son públicos por data-policy)
+#### Scenario: Anonymous access
+- **WHEN** a client without `X-API-Key` requests the endpoint
+- **THEN** it receives the full series (aggregates are public per data-policy)
 
+### Requirement: Per-network version distribution in the snapshot
 
-### Requirement: Distribución de versiones por red en el snapshot
+The daily snapshot computation SHALL include the `version_dist_by_net` key in `payload_json`: a map `{network: {version: count}}` with the Core-family version distribution over nodes reachable in the freshness window, broken down by network (`ipv4`, `ipv6`, `onion`, `i2p`, `cjdns`), using the same evidence rules (`core_version(user_agent, banner)`) as `version_dist`. Nodes with NULL `network` SHALL be counted under the `unknown` key (`COALESCE(network, 'unknown')`), and both distributions SHALL be computed in the same loop of `compute_snapshot_values`, so the equality between the per-network sums and `version_dist` holds by construction. The key SHALL be added without a schema migration; rows older than its introduction simply do not contain it.
 
-El cómputo del snapshot diario SHALL incluir en `payload_json` la clave `version_dist_by_net`: un mapa `{network: {version: count}}` con la distribución de versiones de la familia Core sobre los nodos alcanzables en la ventana de frescura, desglosada por red (`ipv4`, `ipv6`, `onion`, `i2p`, `cjdns`), usando las mismas reglas de evidencia (`core_version(user_agent, banner)`) que `version_dist`. Los nodos con `network` NULL SHALL contarse bajo la clave `unknown` (`COALESCE(network, 'unknown')`), y ambas distribuciones SHALL calcularse en el mismo bucle de `compute_snapshot_values`, de modo que la igualdad entre la suma por redes y `version_dist` se cumpla por construcción. La clave SHALL añadirse sin migración de esquema; las filas anteriores a su introducción simplemente no la contienen.
+#### Scenario: Breakdown consistent with the total
+- **WHEN** a day's snapshot is computed
+- **THEN** for each version, the sum of `version_dist_by_net` across all networks (including `unknown`) equals that day's `version_dist`
 
-#### Scenario: Desglose coherente con el total
-- **WHEN** se calcula el snapshot de un día
-- **THEN** para cada versión, la suma de `version_dist_by_net` sobre todas las redes (incluida `unknown`) es igual a `version_dist` de ese día
+#### Scenario: Reachable node without a network
+- **WHEN** a reachable node has NULL `network`
+- **THEN** it is counted in the `unknown` bucket of `version_dist_by_net` and the equality with `version_dist` still holds
 
-#### Scenario: Nodo alcanzable sin red
-- **WHEN** un nodo alcanzable tiene `network` NULL
-- **THEN** se cuenta en el bucket `unknown` de `version_dist_by_net` y la igualdad con `version_dist` se mantiene
+#### Scenario: Old row without the key
+- **WHEN** the payload of a row older than the introduction of `version_dist_by_net` is read
+- **THEN** the key is absent and consumers treat the breakdown as "no data" for that day, without error
 
-#### Scenario: Fila antigua sin la clave
-- **WHEN** se lee el payload de una fila anterior a la introducción de `version_dist_by_net`
-- **THEN** la clave está ausente y los consumidores tratan el desglose como "sin datos" para ese día, sin error
+### Requirement: Concentration maps over reachable nodes, no unknown key, marked base
 
-### Requirement: Mapas de concentración sobre alcanzables, sin unknown y con base marcada
+The payload maps `asn_top10` and `country_top10` SHALL be computed over nodes reachable in the freshness window (the same base as `version_dist`) **and only with known values**: `asn_top10` filters `asn_name IS NOT NULL` and `country_top10` excludes rows with neither `geo_country_code` nor `country_code`. No concentration map SHALL contain the `unknown` key — most reachable nodes are onion/I2P with no geo or ASN, and an `unknown` key would dominate the map without adding information.
 
-Los mapas `asn_top10` y `country_top10` del payload SHALL calcularse sobre los nodos alcanzables en la ventana de frescura (la misma base que `version_dist`) **y solo con valor conocido**: `asn_top10` filtra `asn_name IS NOT NULL` y `country_top10` excluye las filas sin `geo_country_code` ni `country_code`. Ningún mapa de concentración SHALL contener la clave `unknown` — la mayoría de los nodos alcanzables son onion/I2P sin geo ni ASN, y una clave `unknown` dominaría el mapa sin aportar información.
+The payload SHALL also include the `concentration_base: "reachable"` key to mark the base change: snapshots older than this change have the maps computed over all nodes, and consumers SHALL omit days without that key from concentration series (no artificial jump on the changeover day).
 
-El payload SHALL incluir además la clave `concentration_base: "reachable"` para marcar el cambio de base: los snapshots anteriores a este cambio tienen los mapas calculados sobre todos los nodos, y los consumidores SHALL omitir los días sin esa clave en las series de concentración (no mostrar un salto artificial el día del cambio).
+An ASN or country that leaves a day's top-10 SHALL leave a gap in its series — not a zero — and consumers SHALL treat a missing key as "out of the top-10", never as 0 nodes.
 
-Un ASN o país que sale del top-10 de un día SHALL dejar un hueco en la serie de ese ASN o país — no un cero — y los consumidores SHALL tratar la ausencia de una clave como "fuera del top-10", nunca como 0 nodos.
+#### Scenario: Base consistent with version_dist
+- **WHEN** a day's snapshot is computed
+- **THEN** `asn_top10` and `country_top10` derive from the same reachable node set as `version_dist` (no stale nodes, no Shodan-only nodes) and the payload includes `concentration_base: "reachable"`
 
-#### Scenario: Base coherente con version_dist
-- **WHEN** se calcula el snapshot de un día
-- **THEN** `asn_top10` y `country_top10` se derivan del mismo conjunto de nodos alcanzables que `version_dist` (sin nodos stale ni nodos conocidos solo por Shodan) y el payload incluye `concentration_base: "reachable"`
+#### Scenario: No unknown key
+- **WHEN** `asn_top10` or `country_top10` of any new snapshot is inspected
+- **THEN** neither map contains the `unknown` key
 
-#### Scenario: Sin clave unknown
-- **WHEN** se inspecciona `asn_top10` o `country_top10` de cualquier snapshot nuevo
-- **THEN** ninguno de los dos mapas contiene la clave `unknown`
+#### Scenario: Entry leaves the top-10
+- **WHEN** an ASN is in the top-10 on day D but not on day D+1
+- **THEN** that ASN's series has a point on D and no point on D+1
 
-#### Scenario: Entrada que sale del top-10
-- **WHEN** un ASN está en el top-10 del día D y no en el del día D+1
-- **THEN** la serie de ese ASN tiene punto en D y ningún punto en D+1
+#### Scenario: Days with the old base are omitted
+- **WHEN** a concentration series covers days older than the introduction of `concentration_base`
+- **THEN** those days do not appear in the series
 
-#### Scenario: Días con la base antigua se omiten
-- **WHEN** una serie de concentración cubre días anteriores a la introducción de `concentration_base`
-- **THEN** esos días no aparecen en la serie
+### Requirement: Per-CVE exposure derivable from the series
 
-### Requirement: Exposición por CVE derivable de la serie
+For any CVE present in `cve_entries` it SHALL be possible to derive, for each day with a snapshot, the percentage of reachable Core nodes whose version falls in the CVE's affected ranges, walking `payload_json.version_dist` with the same matching semantics as the CVE linker (`src/nvd/matcher.py`). The denominator SHALL be the total of reachable Core nodes with a known version: the `unknown` bucket is excluded from numerator and denominator (that bucket mixes non-Core nodes, e.g. btcd, with Core nodes whose version cannot be derived). With the network parameter, the derivation SHALL use `version_dist_by_net` for that network and omit days without the key.
 
-Para cualquier CVE presente en `cve_entries` SHALL poder derivarse, para cada día con snapshot, el porcentaje de nodos Core alcanzables cuya versión cae en los rangos afectados del CVE, recorriendo `payload_json.version_dist` con la misma semántica de matching que el enlazador de CVEs (`src/nvd/matcher.py`). El denominador SHALL ser el total de nodos Core alcanzables con versión conocida: el bucket `unknown` se excluye del numerador y del denominador (ese bucket mezcla nodos que no son Core, p.ej. btcd, con nodos Core sin versión derivable). Con el parámetro de red, la derivación SHALL usar `version_dist_by_net` para esa red y omitir los días sin la clave.
+The derivation SHALL behave as follows on edge cases: denominator 0 → the point is returned with `affected_pct: null` (not omitted); CVE with empty or unparseable `affected_versions` → `affected_ranges: []`, `matchable: false` and `points: []`, without inventing a 0%.
 
-La derivación SHALL comportarse así en los casos límite: denominador 0 → el punto se devuelve con `affected_pct: null` (no se omite); CVE con `affected_versions` vacío o no parseable → `affected_ranges: []`, `matchable: false` y `points: []`, sin inventar un 0%.
+#### Scenario: Parity with the linker
+- **WHEN** the exposure of the latest snapshot is derived and compared with the count of active `node_vulnerabilities` for that CVE over reachable nodes, with a fixed `now` and the same window on both sides
+- **THEN** both percentages match except for rounding
 
-#### Scenario: Paridad con el enlazador
-- **WHEN** se deriva la exposición del último snapshot y se compara con el recuento de `node_vulnerabilities` activas para ese CVE sobre nodos alcanzables, con `now` fijo y la misma ventana en ambos lados
-- **THEN** ambos porcentajes coinciden salvo redondeo
+#### Scenario: Reference with hand-written data
+- **WHEN** the exposure is derived over a fixed `version_dist` and ranges covering per-series backports, a lower bound (e.g. 62861: 28.0–28.2), an exact-version entry and an unparseable version
+- **THEN** the resulting percentages are exactly the expected ones for each case
 
-#### Scenario: Referencia con datos escritos a mano
-- **WHEN** se deriva la exposición sobre un `version_dist` y unos rangos fijos que cubren backport por serie, límite inferior (p.ej. 62861: 28.0–28.2), entrada de versión exacta y versión no parseable
-- **THEN** los porcentajes resultantes son exactamente los esperados para cada caso
+#### Scenario: Zero denominator
+- **WHEN** a day (or a network, e.g. cjdns) has no reachable Core node with a known version
+- **THEN** that day's point is returned with `affected_pct: null` and `reachable_core: 0`
 
-#### Scenario: Denominador cero
-- **WHEN** un día (o una red, p.ej. cjdns) no tiene ningún nodo Core alcanzable con versión conocida
-- **THEN** el punto de ese día se devuelve con `affected_pct: null` y `reachable_core: 0`
+#### Scenario: CVE without usable ranges
+- **WHEN** the CVE has empty or unparseable `affected_versions`
+- **THEN** the derivation reports `affected_ranges: []`, `matchable: false` and `points: []`
 
-#### Scenario: CVE sin rangos utilizables
-- **WHEN** el CVE tiene `affected_versions` vacío o no parseable
-- **THEN** la derivación reporta `affected_ranges: []`, `matchable: false` y `points: []`
-
-#### Scenario: Serie por red con historia parcial
-- **WHEN** se deriva la exposición para `network=onion` en un rango que incluye días anteriores a `version_dist_by_net`
-- **THEN** los días sin la clave se omiten de la serie y los demás se calculan con el denominador de esa red
+#### Scenario: Per-network series with partial history
+- **WHEN** the exposure is derived for `network=onion` over a range that includes days older than `version_dist_by_net`
+- **THEN** days without the key are omitted from the series and the rest are computed with that network's denominator

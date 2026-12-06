@@ -6,50 +6,50 @@ The public /trends view of the Next.js dashboard: hand-rolled SVG charts over th
 
 ## Requirements
 
-### Requirement: Vista Trends con gráficos de series
+### Requirement: Trends view with series charts
 
-El dashboard SHALL tener una vista `/trends`, accesible desde el TopNav, que renderice gráficos de las series agregadas públicas: reparto por red (área apilada de `net_*`), adopción de versiones de Core (líneas del top-N de `version_dist` con el resto agrupado en "other"), alcanzables vs total, % vulnerable y RPC verificado, churn diario (barras), concentración por ASN y país, y exposición por CVE seleccionable. Los gráficos SHALL ser componentes SVG propios que usen los design tokens (variables CSS), de forma que cambien correctamente entre tema oscuro y claro sin lógica adicional. Cada gráfico SHALL tener un `aria-label` descriptivo o una tabla alternativa con los mismos datos (accesibilidad). Los días sin snapshot SHALL aparecer como huecos en la línea, sin interpolación. Toda serie mostrada SHALL ser un agregado: la vista no consume ningún endpoint gated ni dato por nodo.
+The dashboard SHALL have a `/trends` view, reachable from the TopNav, rendering charts of the public aggregated series: network split (stacked area of `net_*`), Core version adoption (lines of the top-N of `version_dist` with the rest grouped into "other"), reachable vs total, % vulnerable and verified RPC, daily churn (bars), ASN and country concentration, and selectable per-CVE exposure. The charts SHALL be hand-rolled SVG components using the design tokens (CSS custom properties), so they switch correctly between dark and light themes with no extra logic. Each chart SHALL have a descriptive `aria-label` or an alternative table with the same data (accessibility). Days without a snapshot SHALL appear as gaps in the line, without interpolation. Every rendered series SHALL be an aggregate: the view consumes no gated endpoint or per-node data.
 
-#### Scenario: Renderizado con historia
-- **WHEN** un visitante abre `/trends` y existen snapshots
-- **THEN** ve los gráficos poblados con las series públicas, sin necesidad de API key
+#### Scenario: Rendering with history
+- **WHEN** a visitor opens `/trends` and snapshots exist
+- **THEN** they see the charts populated with the public series, with no API key required
 
-#### Scenario: Sin historia suficiente
-- **WHEN** una métrica tiene 0 o 1 puntos en el rango
-- **THEN** su tarjeta muestra un estado vacío explícito (con la fecha de inicio de la historia, 2026-12-05) en lugar de un gráfico roto
+#### Scenario: Not enough history
+- **WHEN** a metric has 0 or 1 points in the range
+- **THEN** its card shows an explicit empty state (with the history start date, 2026-12-05) instead of a broken chart
 
-#### Scenario: Días sin snapshot
-- **WHEN** una serie tiene días sin fila en el rango mostrado
-- **THEN** la línea se corta en esos días (hueco visible), sin interpolar valores
+#### Scenario: Days without a snapshot
+- **WHEN** a series has days without a row in the displayed range
+- **THEN** the line breaks on those days (a visible gap), with no interpolation
 
-#### Scenario: Cambio de tema
-- **WHEN** el usuario alterna entre tema oscuro y claro con `/trends` abierta
-- **THEN** los gráficos adoptan la paleta activa sin recargar la página
+#### Scenario: Theme switch
+- **WHEN** the user switches between dark and light theme with `/trends` open
+- **THEN** the charts adopt the active palette without reloading the page
 
-#### Scenario: Accesibilidad
-- **WHEN** un lector de pantalla recorre una tarjeta de gráfico
-- **THEN** encuentra un `aria-label` descriptivo o una tabla alternativa con los puntos de la serie
+#### Scenario: Accessibility
+- **WHEN** a screen reader walks a chart card
+- **THEN** it finds a descriptive `aria-label` or an alternative table with the series points
 
-### Requirement: Tarjeta de exposición por CVE con marcador de divulgación
+### Requirement: CVE exposure card with disclosure marker
 
-La tarjeta de exposición SHALL permitir elegir un CVE del catálogo y mostrar su serie `affected_pct` con un marcador vertical en la fecha `published` etiquetado como **"disclosure"** (no "fix": Core divulga los fallos después de publicar el parche, y la curva desde la divulgación subestima la adopción real). El tooltip de cada punto SHALL mostrar los días transcurridos desde la divulgación. La tarjeta SHALL indicar que la historia empieza el 2026-12-05 y que las curvas solo son representativas para advisories publicados a partir de esa fecha.
+The exposure card SHALL let the user pick a CVE from the catalog and show its `affected_pct` series with a vertical marker at the `published` date labelled **"disclosure"** (not "fix": Core discloses issues after shipping the patch, and the curve measured from disclosure understates real adoption). Each point's tooltip SHALL show the days elapsed since disclosure. The card SHALL state that history starts 2026-12-05 and that curves are only representative for advisories published after that date.
 
-#### Scenario: Marcador y tooltip
-- **WHEN** el usuario elige un CVE con advisory y sitúa el cursor sobre un punto de la serie
-- **THEN** ve el marcador "disclosure" en `published` y, en el tooltip, los días transcurridos desde esa fecha
+#### Scenario: Marker and tooltip
+- **WHEN** the user picks a CVE with an advisory and hovers a point in the series
+- **THEN** they see the "disclosure" marker at `published` and, in the tooltip, the days elapsed since that date
 
-### Requirement: Atribución visible en las tarjetas
+### Requirement: Visible attribution on the cards
 
-Las tarjetas que muestran datos geográficos (ASN/país) SHALL incluir el crédito a MaxMind GeoLite2, y las que muestran distribución de versiones SHALL acreditar a bitnod.es y las peer sources, tomando el texto del campo `attribution` de la respuesta de la API.
+Cards showing geographic data (ASN/country) SHALL include the MaxMind GeoLite2 credit, and those showing version distribution SHALL credit bitnod.es and the peer sources, taking the text from the API response's `attribution` field.
 
-#### Scenario: Atribución geográfica
-- **WHEN** se renderiza la tarjeta de concentración por país
-- **THEN** al pie de la tarjeta aparece la atribución a MaxMind GeoLite2
+#### Scenario: Geographic attribution
+- **WHEN** the country concentration card is rendered
+- **THEN** the MaxMind GeoLite2 attribution appears at the card's footer
 
-### Requirement: Consistencia de datos de la vista
+### Requirement: View data consistency
 
-Los datos de cada tarjeta SHALL obtenerse de los endpoints públicos de series (`/api/v1/stats/series`, `/api/v1/stats/series/maps`, `/api/v1/stats/series/cve-exposure`) vía SWR, con estado de carga por tarjeta y sin bloquear el resto de la vista si una serie falla.
+Each card's data SHALL be fetched from the public series endpoints (`/api/v1/stats/series`, `/api/v1/stats/series/maps`, `/api/v1/stats/series/cve-exposure`) via SWR, with a loading state per card and without blocking the rest of the view if one series fails.
 
-#### Scenario: Fallo parcial
-- **WHEN** una petición de serie falla o devuelve error
-- **THEN** esa tarjeta muestra estado de error y las demás cargan con normalidad
+#### Scenario: Partial failure
+- **WHEN** one series request fails or returns an error
+- **THEN** that card shows an error state and the others load normally

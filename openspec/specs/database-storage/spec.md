@@ -6,127 +6,128 @@ Defines the SQLAlchemy persistence layer: connection management across SQLite/Po
 ## Requirements
 ### Requirement: Database connection management
 
-El sistema SHALL soportar conexión a PostgreSQL y SQLite mediante URL de conexión estándar. La conexión SHALL usar connection pooling para optimizar rendimiento.
+The system SHALL support connections to PostgreSQL and SQLite via a standard connection URL. The connection SHALL use connection pooling to optimise performance.
 
-#### Scenario: Conexión exitosa a PostgreSQL
-- **WHEN** DATABASE_URL está configurado con `postgresql://user:pass@host:port/dbname`
-- **THEN** el sistema establece conexión con pool de conexiones activo
+#### Scenario: Successful PostgreSQL connection
+- **WHEN** DATABASE_URL is configured as `postgresql://user:pass@host:port/dbname`
+- **THEN** the system establishes a connection with an active connection pool
 
-#### Scenario: Conexión exitosa a SQLite
-- **WHEN** DATABASE_URL está configurado con `sqlite:///path/to/database.db`
-- **THEN** el sistema crea o abre el archivo de base de datos SQLite
+#### Scenario: Successful SQLite connection
+- **WHEN** DATABASE_URL is configured as `sqlite:///path/to/database.db`
+- **THEN** the system creates or opens the SQLite database file
 
-#### Scenario: Base de datos no configurada
-- **WHEN** DATABASE_URL no está definido
-- **THEN** el sistema funciona en modo archivo-only sin intentar conexión a base de datos
+#### Scenario: Database not configured
+- **WHEN** DATABASE_URL is not set
+- **THEN** the system runs in file-only mode without attempting a database connection
 
-#### Scenario: Conexión fallida
-- **WHEN** DATABASE_URL está configurado pero la conexión falla
-- **THEN** el sistema registra error en log y continúa en modo archivo-only con advertencia
+#### Scenario: Failed connection
+- **WHEN** DATABASE_URL is configured but the connection fails
+- **THEN** the system logs the error and continues in file-only mode with a warning
 
 ### Requirement: Node persistence
 
-El sistema SHALL persistir información de nodos Bitcoin escaneados con deduplicación por IP y puerto.
+The system SHALL persist scanned Bitcoin node information with deduplication by IP and port.
 
-#### Scenario: Guardar nodo nuevo
-- **WHEN** se escanea un nodo con IP que no existe en la base de datos
-- **THEN** se crea registro con IP, puerto, país, ASN, versión, banner, first_seen=now, last_seen=now
+#### Scenario: Save a new node
+- **WHEN** a node is scanned whose IP does not exist in the database
+- **THEN** a record is created with IP, port, country, ASN, version, banner, first_seen=now, last_seen=now
 
-#### Scenario: Actualizar nodo existente
-- **WHEN** se escanea un nodo con IP que ya existe en la base de datos
-- **THEN** se actualiza last_seen, versión, y otros campos cambiantes; first_seen permanece intacto
+#### Scenario: Update an existing node
+- **WHEN** a node is scanned whose IP already exists in the database
+- **THEN** last_seen, version and other mutable fields are updated; first_seen stays untouched
 
-#### Scenario: Persistir metadatos geográficos
-- **WHEN** se guarda un nodo
-- **THEN** se almacena country_code, country_name, city, latitude, longitude, asn, asn_name
+#### Scenario: Persist geographic metadata
+- **WHEN** a node is saved
+- **THEN** country_code, country_name, city, latitude, longitude, asn and asn_name are stored
 
 ### Requirement: Scan session tracking
 
-El sistema SHALL crear un registro de sesión de escaneo que agrupa todos los nodos encontrados en una ejecución.
+The system SHALL create a scan session record grouping all nodes found in one run.
 
-#### Scenario: Crear sesión de escaneo
-- **WHEN** se inicia un nuevo escaneo
-- **THEN** se crea registro de scan con timestamp, queries ejecutadas, y metadatos de configuración
+#### Scenario: Create a scan session
+- **WHEN** a new scan starts
+- **THEN** a scan record is created with timestamp, executed queries and configuration metadata
 
-#### Scenario: Asociar nodos a sesión
-- **WHEN** se encuentran nodos durante un escaneo
-- **THEN** cada nodo se vincula a la sesión mediante tabla de relación scan_nodes
+#### Scenario: Associate nodes to the session
+- **WHEN** nodes are found during a scan
+- **THEN** each node is linked to the session via the scan_nodes relation table
 
-#### Scenario: Registrar estadísticas de sesión
-- **WHEN** finaliza un escaneo
-- **THEN** se actualiza la sesión con total_nodes, critical_nodes, credits_used, duration_seconds
+#### Scenario: Record session statistics
+- **WHEN** a scan finishes
+- **THEN** the session is updated with total_nodes, critical_nodes, credits_used, duration_seconds
 
 ### Requirement: Vulnerability tracking
 
-El sistema SHALL registrar vulnerabilidades detectadas en cada nodo enlazándolas a entradas del catálogo (`cve_entries`, fuentes NVD y avisos de Bitcoin Core). El enlace se materializa en la tabla `node_vulnerabilities` mediante la columna `cve_id` (FK a `cve_entries.cve_id`). El enlace SHALL crearse solo para nodos de la familia Bitcoin Core (user-agent `/Satoshi:X.Y[.Z]…`), usando la versión Core extraída del user-agent, cuando esa versión esté cubierta por el rango `affected_versions` de alguna entrada. Los nodos sin user-agent Core (servicios no Bitcoin, user-agent vacío) SHALL NOT recibir enlaces, aunque su campo `version` caiga en un rango. Si la versión deja de estar cubierta entre escaneos, o el nodo deja de ser familia Core, el enlace correspondiente SHALL marcarse como resuelto (`resolved_at = now`).
+The system SHALL record vulnerabilities detected on each node by linking them to catalog entries (`cve_entries`, from NVD and Bitcoin Core advisories). The link materialises in the `node_vulnerabilities` table via the `cve_id` column (FK to `cve_entries.cve_id`). The link SHALL be created only for Bitcoin Core-family nodes (user-agent `/Satoshi:X.Y[.Z]…`), using the Core version extracted from the user-agent, when that version is covered by some entry's `affected_versions` range. Nodes without a Core user-agent (non-Bitcoin services, empty user-agent) SHALL NOT receive links, even if their `version` field falls in a range. If the version stops being covered between scans, or the node stops being Core-family, the corresponding link SHALL be marked as resolved (`resolved_at = now`).
 
-#### Scenario: Registrar vulnerabilidad detectada durante upsert de nodo
-- **WHEN** se persiste un nodo con user-agent `/Satoshi:0.21.0/` y existe un CVE en `cve_entries` cuyo rango cubre `0.21.0`
-- **THEN** se crea (o se mantiene activa) una fila en `node_vulnerabilities` con `node_id`, `cve_id`, `detected_at = now`, `detected_version = "0.21.0"`, `resolved_at = NULL`
+#### Scenario: Record a vulnerability detected during node upsert
+- **WHEN** a node with user-agent `/Satoshi:0.21.0/` is persisted and a CVE exists in `cve_entries` whose range covers `0.21.0`
+- **THEN** a row is created (or kept active) in `node_vulnerabilities` with `node_id`, `cve_id`, `detected_at = now`, `detected_version = "0.21.0"`, `resolved_at = NULL`
 
-#### Scenario: Servicio no Bitcoin no recibe CVEs de Core
-- **WHEN** se persiste un nodo con user-agent `SimpleHTTPServer` y `version = "0.6"`
-- **THEN** no se crean filas en `node_vulnerabilities` y `is_vulnerable` es `False`
+#### Scenario: Non-Bitcoin service receives no Core CVEs
+- **WHEN** a node with user-agent `SimpleHTTPServer` and `version = "0.6"` is persisted
+- **THEN** no rows are created in `node_vulnerabilities` and `is_vulnerable` is `False`
 
-#### Scenario: Resolver vulnerabilidad cuando el nodo se actualiza
-- **WHEN** un nodo previamente enlazado a una CVE se reescanea con una versión Core que ya no entra en el rango de afectación, o con un user-agent que ya no es familia Core
-- **THEN** la fila correspondiente en `node_vulnerabilities` recibe `resolved_at = now` y no se duplica
+#### Scenario: Resolve a vulnerability when the node upgrades
+- **WHEN** a node previously linked to a CVE is rescanned with a Core version no longer in the affected range, or with a user-agent that is no longer Core-family
+- **THEN** the corresponding `node_vulnerabilities` row gets `resolved_at = now` and is not duplicated
 
-#### Scenario: Consultar vulnerabilidades activas de un nodo
-- **WHEN** se solicitan las vulnerabilidades activas de un nodo
-- **THEN** se devuelven las CVEs cuyas filas en `node_vulnerabilities` tienen `resolved_at IS NULL`, ordenadas por `cve_entries.cvss_score DESC` (NULLs al final)
+#### Scenario: Query a node's active vulnerabilities
+- **WHEN** a node's active vulnerabilities are requested
+- **THEN** the CVEs whose `node_vulnerabilities` rows have `resolved_at IS NULL` are returned, ordered by `cve_entries.cvss_score DESC` (NULLs last)
 
-#### Scenario: Versión no parseable no genera enlaces
-- **WHEN** se persiste un nodo con user-agent `/Satoshi:dev-build/` (sin versión extraíble)
-- **THEN** no se crean filas en `node_vulnerabilities` y no se levanta error
+#### Scenario: Unparseable version produces no links
+- **WHEN** a node with user-agent `/Satoshi:dev-build/` (no extractable version) is persisted
+- **THEN** no rows are created in `node_vulnerabilities` and no error is raised
 
 ### Requirement: NVD CVE catalog with structured affected versions
 
-El catálogo `cve_entries` SHALL almacenar, para cada entrada, la lista de versiones afectadas como JSON estructurado. Cada elemento tendrá opcionalmente `cpe` (string CPE 2.3 original, solo entradas NVD), `version` (versión exacta), `start_inc`, `start_exc`, `end_inc`, `end_exc` (límites del rango). Cada fila SHALL registrar `source` (`nvd`, `bitcoincore` o `both`) y, si procede, `advisory_url`. De NVD solo SHALL conservarse entradas cuyo CPE product sea Bitcoin Core (`bitcoin:bitcoin`, `bitcoin:bitcoin_core`, `bitcoincore:bitcoin_core`). Las entradas pure catch-all (CPE con `version=*` o `-` y sin bounds de rango) SHALL descartarse para evitar falsos positivos masivos.
+The `cve_entries` catalog SHALL store, for each entry, the affected version list as structured JSON. Each item optionally carries `cpe` (original CPE 2.3 string, NVD entries only), `version` (exact version), `start_inc`, `start_exc`, `end_inc`, `end_exc` (range bounds). Each row SHALL record a `source` (`nvd`, `bitcoincore` or `both`) and, when applicable, `advisory_url`. From NVD only entries whose CPE product is Bitcoin Core (`bitcoin:bitcoin`, `bitcoin:bitcoin_core`, `bitcoincore:bitcoin_core`) SHALL be kept. Pure catch-all entries (CPE with `version=*` or `-` and no range bounds) SHALL be discarded to avoid massive false positives.
 
-#### Scenario: Refresh almacena rango estructurado
-- **WHEN** `NVDService._refresh()` recibe un CVE con `cpeMatch.versionStartIncluding = "0.20.0"` y `versionEndExcluding = "0.21.2"`
-- **THEN** la entrada en `cve_entries.affected_versions` incluye un objeto con `start_inc = "0.20.0"` y `end_exc = "0.21.2"`
+#### Scenario: Refresh stores a structured range
+- **WHEN** `NVDService._refresh()` receives a CVE with `cpeMatch.versionStartIncluding = "0.20.0"` and `versionEndExcluding = "0.21.2"`
+- **THEN** the entry in `cve_entries.affected_versions` includes an object with `start_inc = "0.20.0"` and `end_exc = "0.21.2"`
 
-#### Scenario: Refresh descarta CPEs ajenos a Bitcoin Core
-- **WHEN** un CVE devuelve `cpe:2.3:a:copay:copay_bitcoin_wallet:*` como única entrada
-- **THEN** la CVE se omite del catálogo (no se inserta fila en `cve_entries`)
+#### Scenario: Refresh discards non-Bitcoin-Core CPEs
+- **WHEN** a CVE returns `cpe:2.3:a:copay:copay_bitcoin_wallet:*` as its only entry
+- **THEN** the CVE is omitted from the catalog (no row is inserted in `cve_entries`)
 
-#### Scenario: Refresh descarta entradas pure catch-all
-- **WHEN** un CVE devuelve `cpe:2.3:a:bitcoin:bitcoin_core:*:*:*:*:*:*:*:*` sin `versionStart*` ni `versionEnd*`
-- **THEN** esa entrada se descarta y, si la CVE no tiene otras entradas válidas, se omite del catálogo
+#### Scenario: Refresh discards pure catch-all entries
+- **WHEN** a CVE returns `cpe:2.3:a:bitcoin:bitcoin_core:*:*:*:*:*:*:*:*` with no `versionStart*` or `versionEnd*`
+- **THEN** that entry is discarded and, if the CVE has no other valid entries, it is omitted from the catalog
 
-#### Scenario: Filas existentes tras la migración
-- **WHEN** se aplica la migración que añade `source` y `advisory_url`
-- **THEN** las filas existentes quedan con `source = "nvd"` y `advisory_url = NULL`
+#### Scenario: Existing rows after the migration
+- **WHEN** the migration adding `source` and `advisory_url` is applied
+- **THEN** existing rows keep `source = "nvd"` and `advisory_url = NULL`
 
 ### Requirement: Backfill command for CVE linking
 
-El sistema SHALL exponer el subcomando CLI `python -m src.db.cli db-link-cves` que recorre todos los nodos persistidos y aplica el matcher CVE, con la misma regla de familia Core que el upsert, para crear/resolver enlaces en `node_vulnerabilities` y recalcular `is_vulnerable`.
+The system SHALL expose the CLI subcommand `python -m src.db.cli db-link-cves`, which walks all persisted nodes and applies the CVE matcher — with the same Core-family rule as the upsert — to create/resolve links in `node_vulnerabilities` and recompute `is_vulnerable`.
 
-#### Scenario: Backfill puebla nodos existentes
-- **WHEN** la BD contiene nodos Core sin enlaces y `cve_entries` poblado, y se ejecuta `db-link-cves`
-- **THEN** se crean filas en `node_vulnerabilities` para todos los pares (nodo, CVE) cuya versión Core esté cubierta, y el comando reporta el conteo de enlaces creados y resueltos
+#### Scenario: Backfill populates existing nodes
+- **WHEN** the DB holds Core nodes without links and a populated `cve_entries`, and `db-link-cves` runs
+- **THEN** rows are created in `node_vulnerabilities` for every (node, CVE) pair whose Core version is covered, and the command reports the counts of created and resolved links
 
-#### Scenario: Backfill resuelve enlaces de nodos no Core
-- **WHEN** la BD contiene un nodo `OpenSSH` con enlaces activos a CVEs de Bitcoin Core y se ejecuta `db-link-cves`
-- **THEN** esos enlaces reciben `resolved_at = now` y el nodo queda con `is_vulnerable = False`
+#### Scenario: Backfill resolves links on non-Core nodes
+- **WHEN** the DB holds an `OpenSSH` node with active links to Bitcoin Core CVEs and `db-link-cves` runs
+- **THEN** those links get `resolved_at = now` and the node is left with `is_vulnerable = False`
 
-#### Scenario: Backfill limitado a un scan
-- **WHEN** se invoca `db-link-cves --scan-id 5`
-- **THEN** solo se procesan los nodos asociados al scan 5 (vía `scan_nodes`)
+#### Scenario: Backfill scoped to one scan
+- **WHEN** `db-link-cves --scan-id 5` is invoked
+- **THEN** only the nodes associated with scan 5 are processed (via `scan_nodes`)
 
 ### Requirement: Bulk operations
 
-El sistema SHALL soportar operaciones bulk para inserción eficiente de grandes volúmenes de datos.
+The system SHALL support bulk operations for efficient insertion of large data volumes.
 
-#### Scenario: Inserción bulk de nodos
-- **WHEN** se procesan más de 100 nodos en un escaneo
-- **THEN** se usa bulk insert en batches de 100 registros para optimizar rendimiento
+#### Scenario: Bulk node insert
+- **WHEN** more than 100 nodes are processed in a scan
+- **THEN** bulk insert is used in batches of 100 records to optimise performance
 
-#### Scenario: Transacciones atómicas
-- **WHEN** ocurre error durante inserción bulk
-- **THEN** se hace rollback de toda la transacción y se registra error
+#### Scenario: Atomic transactions
+- **WHEN** an error occurs during a bulk insert
+- **THEN** the whole transaction is rolled back and the error is logged
+
 
 ### Requirement: Example node flag column
 The `nodes` table SHALL include an `is_example` column of type `BOOLEAN`, `NOT NULL`, with default `FALSE`, and SHALL be indexed to support efficient `WHERE is_example = ?` filtering.
