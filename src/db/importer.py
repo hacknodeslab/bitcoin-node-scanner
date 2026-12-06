@@ -170,6 +170,15 @@ def import_node(
     # Check if node exists
     existing = node_repo.find_by_ip_port(ip, port)
 
+    # Shodan per-host enrichment: all_services from `enrichment` (ip-list
+    # host lookups and enriched query scans), per-banner vulns/cpe otherwise.
+    # None means "absent from this dump" and — on update — keeps the stored
+    # value (the setattr loop below skips Nones).
+    enrichment = node_data.get("enrichment") or {}
+    all_services = enrichment.get("all_services") or []
+    vulns = node_data.get("vulns") or enrichment.get("vulns") or []
+    cpe = node_data.get("cpe") or []
+
     # Prepare data
     db_data = {
         "ip": ip,
@@ -186,6 +195,12 @@ def import_node(
         # row carries the same evidence the classification used.
         "user_agent": node_data.get("product") or node_data.get("user_agent"),
         "banner": node_data.get("banner"),
+        "isp": node_data.get("isp") or None,
+        "org": node_data.get("organization") or None,
+        "os_info": enrichment.get("os") or node_data.get("os") or None,
+        "open_ports_json": json.dumps(all_services) if all_services else None,
+        "vulns_json": json.dumps(vulns) if vulns else None,
+        "cpe_json": json.dumps(cpe) if cpe else None,
     }
 
     banner_at = _parse_ts(node_data.get("timestamp_shodan")) if db_data["banner"] else None

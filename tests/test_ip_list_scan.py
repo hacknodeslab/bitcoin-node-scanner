@@ -36,7 +36,12 @@ HOSTS = {
     # found via caller-supplied non-default port 9333
     "4.4.4.4": {"data": [_bitcoin_banner("4.4.4.4", 9333, "24.0")]},
     # found: Bitcoin 8333 + unrelated 22 → only 8333 kept
-    "5.5.5.5": {"data": [_bitcoin_banner("5.5.5.5", 8333), {"ip_str": "5.5.5.5", "port": 22, "product": "OpenSSH"}]},
+    "5.5.5.5": {
+        "data": [_bitcoin_banner("5.5.5.5", 8333), {"ip_str": "5.5.5.5", "port": 22, "product": "OpenSSH"}],
+        "vulns": ["CVE-2099-0001"],
+        "os": "Linux",
+        "tags": ["ssh"],
+    },
     # in Shodan but no Bitcoin-relevant service
     "3.3.3.3": {"data": [{"ip_str": "3.3.3.3", "port": 80, "product": "nginx"}]},
 }
@@ -75,6 +80,19 @@ class TestScanFromIpList:
         scanner.scan_from_ip_list(path, rate=0)
         ports = [n["port"] for n in scanner.results]
         assert ports == [8333]              # the :22 OpenSSH banner is dropped
+
+    def test_host_enrichment_attached(self, scanner, tmp_path):
+        """The host object is already paid for: every service and the
+        host-level vulns ride along as enrichment for db-import to persist."""
+        scanner.api.host.side_effect = _host_side_effect
+        path = _write(tmp_path, ["5.5.5.5:8333"])
+        scanner.scan_from_ip_list(path, rate=0)
+        node = scanner.results[0]
+        enr = node["enrichment"]
+        assert enr["all_ports"] == [8333, 22]     # non-Bitcoin services kept here
+        assert [s["port"] for s in enr["all_services"]] == [8333, 22]
+        assert enr["vulns"] == ["CVE-2099-0001"]
+        assert enr["os"] == "Linux"
 
     def test_caller_supplied_port_honored(self, scanner, tmp_path):
         scanner.api.host.side_effect = _host_side_effect
