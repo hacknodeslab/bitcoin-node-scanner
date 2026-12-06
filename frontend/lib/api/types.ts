@@ -327,7 +327,8 @@ export interface CveExposureOut {
   published: string | null;
   source: string;
   advisory_url: string | null;
-  affected_ranges: Record<string, unknown>[];
+  /** Structured ranges; legacy catalog rows may hold raw CPE 2.3 strings. */
+  affected_ranges: (Record<string, unknown> | string)[];
   matchable: boolean;
   /** max(cve_entries.fetched_at): pins the catalog the series derives from. */
   catalog_version: string | null;
