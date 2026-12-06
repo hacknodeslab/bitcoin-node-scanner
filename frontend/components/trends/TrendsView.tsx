@@ -215,7 +215,6 @@ function CveExposureCard() {
     .filter((i) => i.source !== "nvd")
     .sort((a, b) => (b.published ?? "").localeCompare(a.published ?? ""));
   const cve = selected ?? advisoryItems[0]?.cve_id ?? null;
-  const catalogItem = advisoryItems.find((i) => i.cve_id === cve) ?? null;
 
   // Four fixed hook calls (hooks rules): the total feeds the headline, the
   // three network lines are the per-net breakdown the endpoint already serves.
@@ -225,20 +224,31 @@ function CveExposureCard() {
   const i2p = useCveExposure(cve, 90, "i2p");
   const exposure = total.exposure;
 
+  // keepPreviousData can retain the PREVIOUS CVE in any hook while the new
+  // one loads. Everything on screen must describe a single CVE: the one in
+  // the loaded exposure, not the one in the selector. Lines whose data still
+  // belongs to another CVE are dropped until their request catches up, and
+  // the header (severity, ranges, advisory) follows the displayed CVE.
+  const displayedCve = exposure?.cve ?? null;
+  const switching = !!cve && !!displayedCve && cve !== displayedCve;
+  const catalogItem = advisoryItems.find((i) => i.cve_id === displayedCve) ?? null;
+
   const lines = [
-    { label: "all networks", color: "var(--color-alert)", points: exposure?.points },
-    { label: "clearnet", color: "var(--color-ok)", points: clearnet.exposure?.points },
-    { label: "onion", color: "var(--color-accent)", points: onion.exposure?.points },
-    { label: "i2p", color: "var(--color-warn)", points: i2p.exposure?.points },
-  ];
+    { label: "all networks", color: "var(--color-alert)", exp: exposure },
+    { label: "clearnet", color: "var(--color-ok)", exp: clearnet.exposure },
+    { label: "onion", color: "var(--color-accent)", exp: onion.exposure },
+    { label: "i2p", color: "var(--color-warn)", exp: i2p.exposure },
+  ].filter((l): l is { label: string; color: string; exp: CveExposureOut } =>
+    !!l.exp && l.exp.cve === displayedCve,
+  );
   // Union axis: network series omit days whose snapshot lacks the per-net
   // breakdown, so each line has its own dates; the chart aligns them all.
   const allDates = [
-    ...new Set(lines.flatMap((l) => (l.points ?? []).map((p) => p.date))),
+    ...new Set(lines.flatMap((l) => l.exp.points.map((p) => p.date))),
   ].sort();
   const dates = allDates.length ? dayAxis(allDates[0], allDates[allDates.length - 1]) : [];
   const series = lines.map((l) => {
-    const byDate = new Map((l.points ?? []).map((p) => [p.date, p.affected_pct]));
+    const byDate = new Map(l.exp.points.map((p) => [p.date, p.affected_pct]));
     return { label: l.label, color: l.color, values: dates.map((d) => byDate.get(d) ?? null) };
   });
   const netUnavailable = [
@@ -308,6 +318,11 @@ function CveExposureCard() {
               {exposure.warning}
             </span>
           )}
+          {switching && (
+            <span className="text-meta text-dim" data-testid="cve-switching">
+              loading {cve}…
+            </span>
+          )}
         </div>
       }
     >
@@ -333,6 +348,11 @@ function CveExposureCard() {
         <div className="text-meta text-dim text-right">
           <div className="flex items-center justify-end gap-[8px]">
             {severity && <Pill kind="CVE" severity={severity} />}
+            {catalogItem && (
+              <span className="uppercase" data-testid="cve-severity">
+                {catalogItem.severity}
+              </span>
+            )}
             {catalogItem?.cvss_score != null && <span>cvss {catalogItem.cvss_score}</span>}
             {exposure && <span>{exposure.source}</span>}
             {exposure?.published && <span>disclosed {exposure.published.slice(0, 10)}</span>}
@@ -360,7 +380,7 @@ function CveExposureCard() {
         marker={marker}
         height={220}
         formatValue={(v) => `${Math.round(v * 10) / 10}%`}
-        ariaLabel={`Share of reachable Core nodes affected by ${cve ?? "the selected CVE"} over time, total and per network`}
+        ariaLabel={`Share of reachable Core nodes affected by ${displayedCve ?? cve ?? "the selected CVE"} over time, total and per network`}
       />
       {netUnavailable.length > 0 && (
         <div className="text-meta text-warn mt-[4px]" data-testid="cve-net-error">

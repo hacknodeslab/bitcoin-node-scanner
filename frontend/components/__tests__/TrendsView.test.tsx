@@ -5,7 +5,7 @@
  * advisory-served CVEs. Hooks are mocked (same pattern as VulnerabilitiesView).
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, within, fireEvent } from "@testing-library/react";
 
 import { formatRanges, TrendsView } from "../trends/TrendsView";
 import type { CVEEntryOut, CveExposureOut, MapsSeriesOut, SeriesOut } from "@/lib/api/types";
@@ -69,6 +69,12 @@ let netResults: Record<
   string,
   { exposure?: CveExposureOut; error?: Error | null; isLoading?: boolean }
 >;
+// Per-CVE overrides for the total hook — simulates keepPreviousData retaining
+// one CVE's data under another CVE's key during a selector switch.
+let cveResults: Record<
+  string,
+  { exposure?: CveExposureOut; error?: Error | null; isLoading?: boolean }
+>;
 let catalogItems: CVEEntryOut[];
 let catalogError: Error | null;
 let catalogLoading: boolean;
@@ -82,10 +88,10 @@ vi.mock("@/lib/hooks", () => ({
   },
   useMapsSeries: () => ({ maps: mapsOut, error: null, isLoading: false }),
   // The card calls the hook four times: total (no network) + one per network.
-  useCveExposure: (_cve: string | null, _days?: number, network?: string) =>
+  useCveExposure: (cve: string | null, _days?: number, network?: string) =>
     network
       ? (netResults[network] ?? { exposure: undefined, error: null, isLoading: false })
-      : exposureResult,
+      : ((cve && cveResults[cve]) || exposureResult),
   useVulnerabilities: () => ({
     catalog: { total: catalogItems.length, items: catalogItems },
     error: catalogError,
@@ -98,6 +104,7 @@ describe("TrendsView", () => {
     failingMetric = null;
     exposureResult = { exposure: exposureOut, error: null, isLoading: false };
     netResults = {};
+    cveResults = {};
     catalogItems = [cveItem("CVE-2025-62861", "bitcoincore")];
     catalogError = null;
     catalogLoading = false;
@@ -178,6 +185,8 @@ describe("TrendsView", () => {
     render(<TrendsView />);
     const card = screen.getByTestId("chart-card-cve exposure (reachable core)");
     expect(card.querySelector('[data-pill-kind="CVE"]')).not.toBeNull();
+    // The pill only carries the tone; the severity must also be readable text.
+    expect(screen.getByTestId("cve-severity").textContent).toBe("HIGH");
     expect(card.textContent).toContain("cvss 7.5");
     expect(card.textContent).toContain("bitcoincore");
     expect(card.textContent).toContain("disclosed 2026-11-06");
@@ -237,6 +246,51 @@ describe("TrendsView", () => {
     const card = screen.getByTestId("chart-card-cve exposure (reachable core)");
     expect(card.querySelector('[data-testid="line-chart"]')).not.toBeNull();
     expect(screen.getByTestId("cve-net-error").textContent).toContain("onion");
+  });
+
+  it("identifies retained data while the newly selected CVE loads", () => {
+    catalogItems = [
+      cveItem("CVE-2025-62861", "bitcoincore"),
+      cveItem("CVE-2025-46598", "both"),
+    ];
+    render(<TrendsView />);
+    // Switch to the second CVE; every hook still returns A's data (what
+    // keepPreviousData does while B's requests are in flight).
+    fireEvent.change(screen.getByTestId("cve-select"), {
+      target: { value: "CVE-2025-46598" },
+    });
+    expect(screen.getByTestId("cve-switching").textContent).toContain("CVE-2025-46598");
+    // The header keeps identifying the CVE the retained data belongs to.
+    const card = screen.getByTestId("chart-card-cve exposure (reachable core)");
+    expect(
+      card.querySelector("a[href='https://bitcoincore.org/en/2026/11/06/disclose-cve-2025-62861/']"),
+    ).not.toBeNull();
+    expect(screen.getByTestId("cve-ranges").textContent).toContain("28.0–28.2");
+  });
+
+  it("drops network lines that still belong to the previous CVE", () => {
+    catalogItems = [
+      cveItem("CVE-2025-62861", "bitcoincore"),
+      cveItem("CVE-2025-46598", "both"),
+    ];
+    // B's total arrives first; the network hooks still hold A's data.
+    cveResults = {
+      "CVE-2025-46598": {
+        exposure: { ...exposureOut, cve: "CVE-2025-46598" },
+        error: null,
+        isLoading: false,
+      },
+    };
+    const netA = { exposure: exposureOut, error: null, isLoading: false };
+    netResults = { clearnet: netA, onion: netA, i2p: netA };
+    render(<TrendsView />);
+    fireEvent.change(screen.getByTestId("cve-select"), {
+      target: { value: "CVE-2025-46598" },
+    });
+    const card = screen.getByTestId("chart-card-cve exposure (reachable core)");
+    expect(within(card).getByRole("columnheader", { name: "all networks" })).not.toBeNull();
+    expect(within(card).queryByRole("columnheader", { name: "clearnet" })).toBeNull();
+    expect(within(card).queryByRole("columnheader", { name: "onion" })).toBeNull();
   });
 });
 
