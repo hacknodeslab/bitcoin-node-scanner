@@ -390,6 +390,57 @@ class TestImportNode:
         assert result == "imported"
         assert risk_level == "MEDIUM"   # the multiple-services factor alone
 
+    def test_banner_vulns_dict_normalized_to_id_list(self, db_setup):
+        """Shodan banner `vulns` is an object keyed by CVE id; storing it
+        raw would break NodeOut.vulns (List[str]) on authorized reads."""
+        importer = JSONImporter(verbose=False)
+        from src.db.connection import get_db_session
+        node_data = make_node_dict(
+            "8.8.8.11",
+            vulns={"CVE-2099-0002": {"cvss": 7.5}, "CVE-2099-0001": {"cvss": 5.0}},
+        )
+        with get_db_session() as session:
+            importer._import_node(NodeRepository(session), node_data)
+        with get_db_session() as session:
+            node = NodeRepository(session).find_by_ip_port("8.8.8.11", 8333)
+            assert json.loads(node.vulns_json) == ["CVE-2099-0001", "CVE-2099-0002"]
+
+    def test_older_replay_keeps_vulns_and_cpe_of_newer_banner(self, db_setup):
+        """The freshness guard keeps banner+identity on old replays; the
+        per-banner vulns/cpe must stay with the stored banner too."""
+        importer = JSONImporter(verbose=False)
+        from src.db.connection import get_db_session
+        newer = make_node_dict("8.8.8.12", timestamp_shodan="2026-12-07T00:00:00",
+                               vulns=["CVE-2099-0003"], cpe=["cpe:2.3:a:bitcoin:bitcoin_core:30.0.0:*:*:*:*:*:*:*"])
+        older = make_node_dict("8.8.8.12", timestamp_shodan="2026-12-01T00:00:00",
+                               vulns=["CVE-2099-0099"], cpe=["cpe:2.3:a:old:old:1:*:*:*:*:*:*:*"])
+        with get_db_session() as session:
+            importer._import_node(NodeRepository(session), newer)
+        with get_db_session() as session:
+            importer._import_node(NodeRepository(session), older)
+        with get_db_session() as session:
+            node = NodeRepository(session).find_by_ip_port("8.8.8.12", 8333)
+            assert json.loads(node.vulns_json) == ["CVE-2099-0003"]
+            assert json.loads(node.cpe_json) == ["cpe:2.3:a:bitcoin:bitcoin_core:30.0.0:*:*:*:*:*:*:*"]
+
+    def test_update_without_enrichment_keeps_stored_risk_level(self, db_setup):
+        """An enrichment-free update reclassifies with the stored services:
+        the row keeps its open_ports_json, so the level must not drop."""
+        importer = JSONImporter(verbose=False)
+        from src.db.connection import get_db_session
+        enriched = make_node_dict("8.8.8.13", enrichment={
+            "all_ports": [8333, 22, 80, 443],
+            "all_services": [{"port": p, "transport": "tcp", "service": "", "product": "",
+                              "version": ""} for p in (8333, 22, 80, 443)],
+        })
+        with get_db_session() as session:
+            _, risk_level, _ = importer._import_node(NodeRepository(session), enriched)
+        assert risk_level == "MEDIUM"
+        with get_db_session() as session:
+            _, risk_level, _ = importer._import_node(
+                NodeRepository(session), make_node_dict("8.8.8.13"))
+        assert risk_level == "MEDIUM"
+
     def test_non_core_service_version_is_not_vulnerable(self):
         node = {"port": 8080, "product": "SimpleHTTPServer", "version": "0.6"}
         assert db_importer.is_vulnerable_node(node) is False
