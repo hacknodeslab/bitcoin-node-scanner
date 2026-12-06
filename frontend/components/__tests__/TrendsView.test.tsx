@@ -268,6 +268,23 @@ describe("TrendsView", () => {
     expect(screen.getByTestId("cve-ranges").textContent).toContain("28.0–28.2");
   });
 
+  it("hides the switching hint when the new CVE's request fails", () => {
+    catalogItems = [
+      cveItem("CVE-2025-62861", "bitcoincore"),
+      cveItem("CVE-2025-46598", "both"),
+    ];
+    // B's request fails while A's retained data is still on screen.
+    cveResults = {
+      "CVE-2025-46598": { exposure: exposureOut, error: new Error("404"), isLoading: false },
+    };
+    render(<TrendsView />);
+    fireEvent.change(screen.getByTestId("cve-select"), {
+      target: { value: "CVE-2025-46598" },
+    });
+    expect(screen.queryByTestId("cve-switching")).toBeNull();
+    expect(screen.getByTestId("chart-error")).not.toBeNull();
+  });
+
   it("drops network lines that still belong to the previous CVE", () => {
     catalogItems = [
       cveItem("CVE-2025-62861", "bitcoincore"),

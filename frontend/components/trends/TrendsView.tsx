@@ -230,7 +230,9 @@ function CveExposureCard() {
   // belongs to another CVE are dropped until their request catches up, and
   // the header (severity, ranges, advisory) follows the displayed CVE.
   const displayedCve = exposure?.cve ?? null;
-  const switching = !!cve && !!displayedCve && cve !== displayedCve;
+  // No hint when the new CVE's request already failed: the card shows the
+  // error, not a switch in progress.
+  const switching = !!cve && !!displayedCve && cve !== displayedCve && !total.error;
   const catalogItem = advisoryItems.find((i) => i.cve_id === displayedCve) ?? null;
 
   const lines = [
