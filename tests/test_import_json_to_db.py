@@ -324,6 +324,123 @@ class TestImportNode:
             assert node.has_exposed_rpc is False
             assert node.is_vulnerable is False
 
+    def test_enrichment_fields_persisted(self, db_setup):
+        """Shodan per-host enrichment rides through db-import into the gated
+        columns (previously dropped: open_ports/vulns/cpe/isp/org stayed null)."""
+        importer = JSONImporter(verbose=False)
+        from src.db.connection import get_db_session
+        node_data = make_node_dict(
+            "8.8.8.8",
+            isp="Example ISP",
+            cpe=["cpe:2.3:a:bitcoin:bitcoin_core:30.0.0:*:*:*:*:*:*:*"],
+            enrichment={
+                "all_ports": [8333, 22, 80],
+                "all_services": [
+                    {"port": 8333, "transport": "tcp", "service": "bitcoin",
+                     "product": "Bitcoin", "version": "30.0.0"},
+                    {"port": 22, "transport": "tcp", "service": "ssh",
+                     "product": "OpenSSH", "version": ""},
+                    {"port": 80, "transport": "tcp", "service": "http",
+                     "product": "Apache", "version": ""},
+                ],
+                "vulns": ["CVE-2099-0001"],
+                "os": "Linux",
+            },
+        )
+        with get_db_session() as session:
+            result, _, _ = importer._import_node(NodeRepository(session), node_data)
+        assert result == "imported"
+        with get_db_session() as session:
+            node = NodeRepository(session).find_by_ip_port("8.8.8.8", 8333)
+            assert node.isp == "Example ISP"
+            assert node.org == "Example Corp"          # from `organization`
+            assert node.os_info == "Linux"
+            assert json.loads(node.vulns_json) == ["CVE-2099-0001"]
+            assert json.loads(node.cpe_json) == ["cpe:2.3:a:bitcoin:bitcoin_core:30.0.0:*:*:*:*:*:*:*"]
+            services = json.loads(node.open_ports_json)
+            assert [s["port"] for s in services] == [8333, 22, 80]
+
+    def test_update_without_enrichment_keeps_stored_fields(self, db_setup):
+        """A later dump without enrichment must not wipe the stored columns."""
+        importer = JSONImporter(verbose=False)
+        from src.db.connection import get_db_session
+        enriched = make_node_dict("8.8.8.9", enrichment={
+            "all_ports": [8333],
+            "all_services": [{"port": 8333, "transport": "tcp", "service": "bitcoin",
+                              "product": "Bitcoin", "version": "30.0.0"}],
+            "vulns": ["CVE-2099-0002"],
+        })
+        with get_db_session() as session:
+            importer._import_node(NodeRepository(session), enriched)
+        with get_db_session() as session:
+            importer._import_node(NodeRepository(session), make_node_dict("8.8.8.9"))
+        with get_db_session() as session:
+            node = NodeRepository(session).find_by_ip_port("8.8.8.9", 8333)
+            assert json.loads(node.vulns_json) == ["CVE-2099-0002"]
+            assert node.open_ports_json is not None
+
+    def test_enrichment_multiple_high_risk_services_raise_risk(self, db_setup):
+        """all_ports feeds the classifier: >2 high-risk services = one factor."""
+        importer = JSONImporter(verbose=False)
+        from src.db.connection import get_db_session
+        node_data = make_node_dict("8.8.8.10",
+                                   enrichment={"all_ports": [8333, 22, 80, 443]})
+        with get_db_session() as session:
+            result, risk_level, _ = importer._import_node(NodeRepository(session), node_data)
+        assert result == "imported"
+        assert risk_level == "MEDIUM"   # the multiple-services factor alone
+
+    def test_banner_vulns_dict_normalized_to_id_list(self, db_setup):
+        """Shodan banner `vulns` is an object keyed by CVE id; storing it
+        raw would break NodeOut.vulns (List[str]) on authorized reads."""
+        importer = JSONImporter(verbose=False)
+        from src.db.connection import get_db_session
+        node_data = make_node_dict(
+            "8.8.8.11",
+            vulns={"CVE-2099-0002": {"cvss": 7.5}, "CVE-2099-0001": {"cvss": 5.0}},
+        )
+        with get_db_session() as session:
+            importer._import_node(NodeRepository(session), node_data)
+        with get_db_session() as session:
+            node = NodeRepository(session).find_by_ip_port("8.8.8.11", 8333)
+            assert json.loads(node.vulns_json) == ["CVE-2099-0001", "CVE-2099-0002"]
+
+    def test_older_replay_keeps_vulns_and_cpe_of_newer_banner(self, db_setup):
+        """The freshness guard keeps banner+identity on old replays; the
+        per-banner vulns/cpe must stay with the stored banner too."""
+        importer = JSONImporter(verbose=False)
+        from src.db.connection import get_db_session
+        newer = make_node_dict("8.8.8.12", timestamp_shodan="2026-12-07T00:00:00",
+                               vulns=["CVE-2099-0003"], cpe=["cpe:2.3:a:bitcoin:bitcoin_core:30.0.0:*:*:*:*:*:*:*"])
+        older = make_node_dict("8.8.8.12", timestamp_shodan="2026-12-01T00:00:00",
+                               vulns=["CVE-2099-0099"], cpe=["cpe:2.3:a:old:old:1:*:*:*:*:*:*:*"])
+        with get_db_session() as session:
+            importer._import_node(NodeRepository(session), newer)
+        with get_db_session() as session:
+            importer._import_node(NodeRepository(session), older)
+        with get_db_session() as session:
+            node = NodeRepository(session).find_by_ip_port("8.8.8.12", 8333)
+            assert json.loads(node.vulns_json) == ["CVE-2099-0003"]
+            assert json.loads(node.cpe_json) == ["cpe:2.3:a:bitcoin:bitcoin_core:30.0.0:*:*:*:*:*:*:*"]
+
+    def test_update_without_enrichment_keeps_stored_risk_level(self, db_setup):
+        """An enrichment-free update reclassifies with the stored services:
+        the row keeps its open_ports_json, so the level must not drop."""
+        importer = JSONImporter(verbose=False)
+        from src.db.connection import get_db_session
+        enriched = make_node_dict("8.8.8.13", enrichment={
+            "all_ports": [8333, 22, 80, 443],
+            "all_services": [{"port": p, "transport": "tcp", "service": "", "product": "",
+                              "version": ""} for p in (8333, 22, 80, 443)],
+        })
+        with get_db_session() as session:
+            _, risk_level, _ = importer._import_node(NodeRepository(session), enriched)
+        assert risk_level == "MEDIUM"
+        with get_db_session() as session:
+            _, risk_level, _ = importer._import_node(
+                NodeRepository(session), make_node_dict("8.8.8.13"))
+        assert risk_level == "MEDIUM"
+
     def test_non_core_service_version_is_not_vulnerable(self):
         node = {"port": 8080, "product": "SimpleHTTPServer", "version": "0.6"}
         assert db_importer.is_vulnerable_node(node) is False

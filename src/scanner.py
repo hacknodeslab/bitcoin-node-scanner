@@ -329,27 +329,36 @@ class BitcoinNodeScanner:
         self.log(f"\nTotal results: {len(self.results)}")
         self.log(f"Unique IPs: {len(self.unique_ips)}")
 
+    @staticmethod
+    def _host_enrichment(host: Dict) -> Dict:
+        """Shape a Shodan host object into the enrichment payload.
+
+        Shared by enrich_with_host_scan (query path) and scan_from_ip_list:
+        the latter already paid for the host object, so keeping every
+        service and the host-level vulns costs no extra credits.
+        """
+        return {
+            'all_ports': [service['port'] for service in host.get('data', [])],
+            'all_services': [
+                {
+                    'port': service.get('port'),
+                    'transport': service.get('transport', 'tcp'),
+                    'service': service.get('_shodan', {}).get('module', ''),
+                    'product': service.get('product', ''),
+                    'version': service.get('version', ''),
+                }
+                for service in host.get('data', [])
+            ],
+            'tags': host.get('tags', []),
+            'vulns': host.get('vulns', []),
+            'os': host.get('os', ''),
+            'last_update': host.get('last_update', ''),
+        }
+
     def enrich_with_host_scan(self, ip: str) -> Dict:
         """Get complete host information"""
         try:
-            host = self.api.host(ip)
-            return {
-                'all_ports': [service['port'] for service in host.get('data', [])],
-                'all_services': [
-                    {
-                        'port': service.get('port'),
-                        'transport': service.get('transport', 'tcp'),
-                        'service': service.get('_shodan', {}).get('module', ''),
-                        'product': service.get('product', ''),
-                        'version': service.get('version', ''),
-                    }
-                    for service in host.get('data', [])
-                ],
-                'tags': host.get('tags', []),
-                'vulns': host.get('vulns', []),
-                'os': host.get('os', ''),
-                'last_update': host.get('last_update', ''),
-            }
+            return self._host_enrichment(self.api.host(ip))
         except Exception as e:
             self.log(f"Error enriching {ip}: {e}", 'WARNING')
             return {}
@@ -726,6 +735,10 @@ class BitcoinNodeScanner:
             checked(ip)
             accept = accept_default | set(expected_ports)
             matched = 0
+            # The host object is already paid for: keep every service and the
+            # host-level vulns as enrichment (db-import persists them, and the
+            # risk classifier reads all_ports from it).
+            enrichment = self._host_enrichment(host)
             for banner in host.get('data', []):
                 if banner.get('port') not in accept:
                     continue
@@ -742,6 +755,7 @@ class BitcoinNodeScanner:
                     }
                 node = self.parse_node_data(merged, f"ip-list:{os.path.basename(path)}")
                 node['source_tag'] = source_tag
+                node['enrichment'] = enrichment
                 self.results.append(node)
                 self.unique_ips.add(ip)
                 matched += 1

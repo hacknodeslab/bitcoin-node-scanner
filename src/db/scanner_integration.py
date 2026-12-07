@@ -18,6 +18,7 @@ from ..analyzer import is_dev_core_version, node_has_exposed_rpc
 from ..example_ips import is_example_ip
 from ..peers.sightings import network_of
 from .connection import get_db_session, is_database_configured, init_db
+from .importer import vuln_id_list
 from .repositories import NodeRepository, ScanRepository, VulnerabilityRepository
 from .models import CVEEntry, Node, Scan
 
@@ -122,7 +123,7 @@ class DatabaseScannerMixin:
 
         # JSON-serialise list fields; None if empty/missing
         hostnames = node_data.get("hostnames") or []
-        vulns = node_data.get("vulns") or []
+        vulns = vuln_id_list(node_data.get("vulns"))
         cpe = node_data.get("cpe") or []
         tags = node_data.get("tags") or []
 

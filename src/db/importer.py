@@ -35,6 +35,30 @@ logger = logging.getLogger(__name__)
 _SOURCE_TAG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
 
 
+def vuln_id_list(value: Any) -> List[str]:
+    """CVE ids from Shodan's two vulns shapes: banner-level `vulns` is an
+    object keyed by CVE id, host-level vulns and our own dumps are lists.
+    Always returns a plain list of id strings — NodeOut.vulns is List[str],
+    so storing a dict would break reads of the row."""
+    if isinstance(value, dict):
+        return sorted(str(k) for k in value)
+    if isinstance(value, list):
+        return [str(v) for v in value]
+    return []
+
+
+def _ports_from_open_ports_json(open_ports_json: Optional[str]) -> List[int]:
+    """Port numbers from a stored open_ports_json ([] when absent/unparseable)."""
+    try:
+        services = json.loads(open_ports_json) if open_ports_json else []
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(services, list):
+        return []
+    return [s.get("port") for s in services
+            if isinstance(s, dict) and s.get("port") is not None]
+
+
 def merge_tag(tags_json: Optional[str], tag: str) -> str:
     """Return tags_json with `tag` added (idempotent, preserves existing)."""
     try:
@@ -170,6 +194,15 @@ def import_node(
     # Check if node exists
     existing = node_repo.find_by_ip_port(ip, port)
 
+    # Shodan per-host enrichment: all_services from `enrichment` (ip-list
+    # host lookups and enriched query scans), per-banner vulns/cpe otherwise.
+    # None means "absent from this dump" and — on update — keeps the stored
+    # value (the setattr loop below skips Nones).
+    enrichment = node_data.get("enrichment") or {}
+    all_services = enrichment.get("all_services") or []
+    vulns = vuln_id_list(node_data.get("vulns") or enrichment.get("vulns"))
+    cpe = node_data.get("cpe") or []
+
     # Prepare data
     db_data = {
         "ip": ip,
@@ -186,6 +219,12 @@ def import_node(
         # row carries the same evidence the classification used.
         "user_agent": node_data.get("product") or node_data.get("user_agent"),
         "banner": node_data.get("banner"),
+        "isp": node_data.get("isp") or None,
+        "org": node_data.get("organization") or None,
+        "os_info": enrichment.get("os") or node_data.get("os") or None,
+        "open_ports_json": json.dumps(all_services) if all_services else None,
+        "vulns_json": json.dumps(vulns) if vulns else None,
+        "cpe_json": json.dumps(cpe) if cpe else None,
     }
 
     banner_at = _parse_ts(node_data.get("timestamp_shodan")) if db_data["banner"] else None
@@ -194,7 +233,9 @@ def import_node(
             and banner_at is not None and banner_at < existing.banner_seen_at):
         # Replaying an older capture: keep the stored banner and the identity
         # read from it together with their timestamp (None = keep stored).
-        for key in ("banner", "banner_seen_at", "user_agent", "version"):
+        # vulns/cpe are per-banner data: they stay with the stored banner too.
+        for key in ("banner", "banner_seen_at", "user_agent", "version",
+                    "vulns_json", "cpe_json"):
             db_data[key] = None
     if _p2p_user_agent_is_fresher(existing, node_data):
         # The P2P handshake is the newer identity evidence: keep its
@@ -215,6 +256,13 @@ def import_node(
         for key in ("version", "user_agent", "banner"):
             if evidence[key] is None:
                 evidence[key] = getattr(existing, key)
+        # The row keeps the stored open_ports_json when the dump carries no
+        # enrichment: classify on the services the row will actually hold.
+        enr = evidence["enrichment"]
+        if not (isinstance(enr, dict) and enr.get("all_ports")):
+            stored_ports = _ports_from_open_ports_json(existing.open_ports_json)
+            if stored_ports:
+                evidence["enrichment"] = {"all_ports": stored_ports}
     db_data["risk_level"] = analyze_risk_level(evidence)
     db_data["is_vulnerable"] = is_vulnerable_node(evidence)
     db_data["has_exposed_rpc"] = node_has_exposed_rpc(evidence)
