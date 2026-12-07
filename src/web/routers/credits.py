@@ -74,7 +74,7 @@ class CreditsOut(BaseModel):
     month: CreditMonthUsage
     query_credits: CreditUsageBucket
     scan_credits: CreditUsageBucket
-    last_entry_at: Optional[str]
+    last_entry_at: Optional[str] = None
 
 
 @router.get("/credits", response_model=CreditsOut, dependencies=[Depends(require_api_key)])

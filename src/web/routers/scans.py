@@ -21,9 +21,9 @@ class ScanJobOut(BaseModel):
     job_id: str
     job_type: str = "scan"
     status: str
-    started_at: Optional[str]
-    finished_at: Optional[str]
-    result_summary: Optional[dict]
+    started_at: Optional[str] = None
+    finished_at: Optional[str] = None
+    result_summary: Optional[dict] = None
 
 
 @router.post(

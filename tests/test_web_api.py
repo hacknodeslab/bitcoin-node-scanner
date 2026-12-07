@@ -1935,3 +1935,50 @@ class TestShodanFieldGating:
         assert body["open_ports"] == [{"port": 8333}]
         assert body["vulns"] == ["CVE-2023-0001"]
         assert body["banner"] == "Bitcoin ABC"
+
+
+class TestNodePublicFieldsAlwaysPresent:
+    """/nodes and /nodes/{id} use response_model_exclude_unset: an absent key
+    means "gated" to the dashboard, null means "no data". Public fields must
+    therefore always be emitted, even when null — their `= None` defaults
+    (SonarCloud python:S8396) must never turn a forgotten kwarg into a
+    silently missing key."""
+
+    PUBLIC = {
+        "id", "ip", "port", "network", "version", "user_agent", "protocol_version",
+        "services", "risk_level", "is_vulnerable", "is_dev_version", "is_example",
+        "country_code", "country_name", "city", "subdivision", "asn", "asn_name",
+        "geo_country_code", "geo_country_name", "latitude", "longitude",
+        "first_seen", "last_seen", "last_reachable_at", "hostname", "tags",
+    }
+    GATED = {
+        "banner", "os_info", "isp", "org", "open_ports", "vulns", "cpe",
+        "has_exposed_rpc", "cve_count", "top_cve",
+        "risk_flags", "risk_score", "risk_details", "risk_updated_at",
+    }
+
+    def _bare_node(self, db_session):
+        node = Node(ip="10.9.0.1", port=8333, is_vulnerable=False,
+                    has_exposed_rpc=False, is_example=False)
+        db_session.add(node)
+        db_session.commit()
+        return node
+
+    def test_list_emits_every_public_field_even_when_null(self, client, db_session, monkeypatch):
+        monkeypatch.delenv("RISK_ACCESS_TOKENS", raising=False)
+        self._bare_node(db_session)
+        r = client.get("/api/v1/nodes", headers=HEADERS)
+        assert r.status_code == 200
+        node = r.json()[0]
+        assert self.PUBLIC <= set(node), self.PUBLIC - set(node)
+        assert not (self.GATED & set(node)), self.GATED & set(node)
+        assert node["version"] is None and node["country_code"] is None
+
+    def test_detail_emits_every_public_field_even_when_null(self, client, db_session, monkeypatch):
+        monkeypatch.delenv("RISK_ACCESS_TOKENS", raising=False)
+        node = self._bare_node(db_session)
+        r = client.get(f"/api/v1/nodes/{node.id}", headers=HEADERS)
+        assert r.status_code == 200
+        body = r.json()
+        assert self.PUBLIC <= set(body), self.PUBLIC - set(body)
+        assert not (self.GATED & set(body)), self.GATED & set(body)
