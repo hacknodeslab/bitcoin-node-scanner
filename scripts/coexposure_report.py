@@ -1,7 +1,16 @@
-"""Read-only, aggregate-only co-exposure report over nodes.open_ports_json.
+"""Read-only, aggregate-only infrastructure co-exposure report.
 
-Usage: python3 - path/to/bitcoin_scanner.db < coexposure.py
-Prints counts only; never prints IPs.
+What else do clearnet Bitcoin nodes expose on the same IP? Reads
+nodes.open_ports_json / vulns_json / os_info (Shodan host enrichment,
+persisted since #72) and prints counts only, never IPs.
+
+Usage (stdlib only, opens the SQLite DB read-only):
+    python3 scripts/coexposure_report.py bitcoin_scanner.db
+    ssh <ct> 'cd ~/bitcoin-node-scanner && python3 - bitcoin_scanner.db' < scripts/coexposure_report.py
+
+Caveats: Shodan vulns and OpenSSH versions are matched on upstream version
+strings, so distro backports (Debian/Ubuntu) show up as false positives; and
+behind NAT the extra services may belong to the router, not the node host.
 """
 import json
 import re
