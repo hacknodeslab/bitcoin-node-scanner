@@ -17,9 +17,19 @@ import re
 import sqlite3
 import sys
 from collections import Counter
+from pathlib import Path
 
-db = sys.argv[1] if len(sys.argv) > 1 else "bitcoin_scanner.db"
-con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+# Bounded quantifiers: the input is a Shodan banner string, so keep the
+# match linear (unbounded \d+\.\d+ under search() can backtrack badly).
+OPENSSH_VER = re.compile(r"(?<!\d)(\d{1,2}\.\d{1,2})p\d")
+
+db_arg = sys.argv[1] if len(sys.argv) > 1 else "bitcoin_scanner.db"
+db_path = Path(db_arg).resolve(strict=True)  # must exist: never create a DB
+if not db_path.is_file():
+    sys.exit(f"not a file: {db_path}")
+# as_uri() percent-encodes '?' and '#', so the path cannot smuggle URI
+# parameters (e.g. "x.db?mode=rwc") past the read-only mode set here.
+con = sqlite3.connect(f"{db_path.as_uri()}?mode=ro", uri=True)
 
 rows = con.execute(
     "select port, user_agent, open_ports_json, vulns_json, os_info, shodan_checked_at, last_reachable_at "
@@ -117,7 +127,7 @@ for v, c in osc.most_common(10):
 # OpenSSH upstream version buckets (distro backports NOT accounted for)
 buckets = Counter()
 for v, c in ssh_ver.items():
-    m = re.search(r"(\d+\.\d+)p\d", v)
+    m = OPENSSH_VER.search(v)
     buckets[m.group(1) if m else "other"] += c
 print("\nOpenSSH upstream versions (services):")
 for v, c in sorted(buckets.items(), key=lambda x: -x[1])[:20]:
