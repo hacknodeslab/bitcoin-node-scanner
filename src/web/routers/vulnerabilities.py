@@ -20,12 +20,12 @@ router = APIRouter()
 
 class CVEEntryOut(BaseModel):
     cve_id: str
-    published: Optional[str]
-    last_modified: Optional[str]
+    published: Optional[str] = None
+    last_modified: Optional[str] = None
     severity: str
-    cvss_score: Optional[float]
-    description: Optional[str]
-    affected_versions: Optional[List[Any]]
+    cvss_score: Optional[float] = None
+    description: Optional[str] = None
+    affected_versions: Optional[List[Any]] = None
     fetched_at: str
     affected_node_count: int
     # nvd | bitcoincore | both — lets clients match the cve-exposure
@@ -42,10 +42,10 @@ class AffectedNodeOut(BaseModel):
     id: int
     ip: str
     port: int
-    version: Optional[str]
-    risk_level: Optional[str]
-    country_name: Optional[str]
-    last_seen: Optional[str]
+    version: Optional[str] = None
+    risk_level: Optional[str] = None
+    country_name: Optional[str] = None
+    last_seen: Optional[str] = None
 
 
 class AffectedNodesOut(BaseModel):

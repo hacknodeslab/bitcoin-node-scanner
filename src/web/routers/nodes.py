@@ -73,31 +73,31 @@ class NodeOut(BaseModel):
     port: int
     # ipv4 | ipv6 | onion | i2p | cjdns
     network: Optional[str] = None
-    version: Optional[str]
-    user_agent: Optional[str]
-    protocol_version: Optional[int]
-    services: Optional[str]
-    risk_level: Optional[str]
+    version: Optional[str] = None
+    user_agent: Optional[str] = None
+    protocol_version: Optional[int] = None
+    services: Optional[str] = None
+    risk_level: Optional[str] = None
     is_vulnerable: bool
     is_dev_version: bool
     is_example: bool = False
-    country_code: Optional[str]
-    country_name: Optional[str]
-    city: Optional[str]
-    subdivision: Optional[str]
-    asn: Optional[str]
-    asn_name: Optional[str]
-    geo_country_code: Optional[str]
-    geo_country_name: Optional[str]
+    country_code: Optional[str] = None
+    country_name: Optional[str] = None
+    city: Optional[str] = None
+    subdivision: Optional[str] = None
+    asn: Optional[str] = None
+    asn_name: Optional[str] = None
+    geo_country_code: Optional[str] = None
+    geo_country_name: Optional[str] = None
     latitude: Optional[float] = None
     longitude: Optional[float] = None
-    first_seen: Optional[str]
-    last_seen: Optional[str]
+    first_seen: Optional[str] = None
+    last_seen: Optional[str] = None
     # Newest P2P handshake seen by any peer source (alt-bitnodes, bitnod.es,
     # peer-observer). Null when only Shodan has seen the node.
     last_reachable_at: Optional[str] = None
-    hostname: Optional[str]
-    tags: Optional[List[str]]
+    hostname: Optional[str] = None
+    tags: Optional[List[str]] = None
     # Shodan enrichment (gated — unset unless X-API-Key ∈ RISK_ACCESS_TOKENS)
     banner: Optional[str] = None
     os_info: Optional[str] = None
@@ -148,16 +148,16 @@ class NodeGeoOut(BaseModel):
 
     id: int
     ip: str
-    country_code: Optional[str]
-    country_name: Optional[str]
-    geo_country_code: Optional[str]
-    geo_country_name: Optional[str]
-    city: Optional[str]
-    subdivision: Optional[str]
-    latitude: Optional[float]
-    longitude: Optional[float]
-    asn: Optional[str]
-    asn_name: Optional[str]
+    country_code: Optional[str] = None
+    country_name: Optional[str] = None
+    geo_country_code: Optional[str] = None
+    geo_country_name: Optional[str] = None
+    city: Optional[str] = None
+    subdivision: Optional[str] = None
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    asn: Optional[str] = None
+    asn_name: Optional[str] = None
 
 
 def get_db() -> Session:

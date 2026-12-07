@@ -55,7 +55,7 @@ _COMMIT = _resolve_commit()
 
 
 class TopAsn(BaseModel):
-    asn: Optional[str]
+    asn: Optional[str] = None
     count: int
 
 
@@ -84,11 +84,11 @@ class FreshnessOut(BaseModel):
     File-based sources map filename → mtime.
     """
 
-    last_scan_at: Optional[str]
+    last_scan_at: Optional[str] = None
     nodes_total: int
     nodes_fresh_7d: int
-    cve_catalog_at: Optional[str]
-    ip_reputation_at: Optional[str]
+    cve_catalog_at: Optional[str] = None
+    ip_reputation_at: Optional[str] = None
     geoip_dbs: Dict[str, str]
     blocklist_cache: Dict[str, str]
 
@@ -123,8 +123,8 @@ class StatsOut(BaseModel):
     by_network: Dict[str, int] = {}
     reachable_count: int = 0
     reachable_window_hours: int = 48
-    last_scan_at: Optional[str]
-    commit: Optional[str]
+    last_scan_at: Optional[str] = None
+    commit: Optional[str] = None
     # CLI db-stats parity: period-scoped metrics over the last `days` days.
     # Note the counts above (total_nodes, vulnerable_nodes_count, ...) are
     # all-time; the same-named fields inside period_stats are period-scoped.
@@ -316,7 +316,7 @@ def get_series_maps(
 class CveExposurePoint(BaseModel):
     date: str
     # None when the day has no reachable Core node with a known version.
-    affected_pct: Optional[float]
+    affected_pct: Optional[float] = None
     reachable_core: int
 
 
@@ -329,13 +329,13 @@ class CveExposureOut(BaseModel):
     """
 
     cve: str
-    published: Optional[str]
+    published: Optional[str] = None
     source: str
-    advisory_url: Optional[str]
+    advisory_url: Optional[str] = None
     affected_ranges: List[Union[Dict, str]]  # dicts; legacy rows may hold raw CPE strings
     matchable: bool
-    catalog_version: Optional[str]
-    warning: Optional[str]
+    catalog_version: Optional[str] = None
+    warning: Optional[str] = None
     points: List[CveExposurePoint]
 
 
