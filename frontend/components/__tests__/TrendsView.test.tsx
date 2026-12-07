@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within, fireEvent } from "@testing-library/react";
 
 import { formatRanges, TrendsView } from "../trends/TrendsView";
+import { buildCompareCsv, buildExposureCsv } from "../trends/csv";
 import type { CVEEntryOut, CveExposureOut, MapsSeriesOut, SeriesOut } from "@/lib/api/types";
 
 const twoDays = [
@@ -118,6 +119,7 @@ vi.mock("@/lib/hooks", () => ({
 
 describe("TrendsView", () => {
   beforeEach(() => {
+    window.history.replaceState(null, "", "/");
     failingMetric = null;
     exposureResult = { exposure: exposureOut, error: null, isLoading: false };
     netResults = {};
@@ -329,10 +331,60 @@ describe("TrendsView", () => {
     expect(within(card).queryByRole("columnheader", { name: "clearnet" })).toBeNull();
     expect(within(card).queryByRole("columnheader", { name: "onion" })).toBeNull();
   });
+
+  it("shows patch velocity with a fragile-estimate hint on short history", () => {
+    render(<TrendsView />);
+    const v = screen.getByTestId("cve-velocity").textContent;
+    expect(v).toContain("pp/week");
+    expect(v).toContain("2 days of history");
+    expect(v).toContain("fragile");
+  });
+
+  it("draws denominator bars and a fixed 0-100 y scale", () => {
+    render(<TrendsView />);
+    const card = screen.getByTestId("chart-card-cve exposure (reachable core)");
+    expect(within(card).getByTestId("denominator-bars")).not.toBeNull();
+    expect(within(card).getByRole("columnheader", { name: "reachable core" })).not.toBeNull();
+    expect(within(card).getByText("100%")).not.toBeNull();
+  });
+
+  it("offers a csv download", () => {
+    render(<TrendsView />);
+    expect(screen.getByTestId("cve-csv")).not.toBeNull();
+  });
+
+  it("preselects the CVE from the ?cve= URL param", () => {
+    catalogItems = [
+      cveItem("CVE-2025-62861", "bitcoincore"),
+      cveItem("CVE-2025-46598", "both"),
+    ];
+    window.history.replaceState(null, "", "/trends?cve=CVE-2025-46598");
+    render(<TrendsView />);
+    expect((screen.getByTestId("cve-select") as HTMLSelectElement).value).toBe("CVE-2025-46598");
+  });
+
+  it("writes the selection to the URL on change", () => {
+    catalogItems = [
+      cveItem("CVE-2025-62861", "bitcoincore"),
+      cveItem("CVE-2025-46598", "both"),
+    ];
+    render(<TrendsView />);
+    fireEvent.change(screen.getByTestId("cve-select"), {
+      target: { value: "CVE-2025-46598" },
+    });
+    expect(new URL(window.location.href).searchParams.get("cve")).toBe("CVE-2025-46598");
+  });
+
+  it("ignores a ?cve= param outside the advisory catalog", () => {
+    window.history.replaceState(null, "", "/trends?cve=CVE-1999-9999");
+    render(<TrendsView />);
+    expect((screen.getByTestId("cve-select") as HTMLSelectElement).value).toBe("CVE-2025-62861");
+  });
 });
 
 describe("compare advisories card", () => {
   beforeEach(() => {
+    window.history.replaceState(null, "", "/");
     catalogItems = [cveItem("CVE-2025-62861", "bitcoincore")];
     compareUnavailable = [];
     lastCompareCves = null;
@@ -408,6 +460,76 @@ describe("compare advisories card", () => {
     expect(screen.getByTestId("compare-unavailable").textContent).toContain("CVE-2025-46598");
     expect(card.querySelector('[data-testid="line-chart"]')).not.toBeNull();
     expect(within(card).getByRole("columnheader", { name: "CVE-2025-62861" })).not.toBeNull();
+  });
+
+  it("offers a csv download", () => {
+    render(<TrendsView />);
+    expect(screen.getByTestId("compare-csv")).not.toBeNull();
+  });
+
+  it("preselects from the ?cves= URL param", () => {
+    catalogItems = [
+      cveItem("CVE-2025-62861", "bitcoincore"),
+      cveItem("CVE-2025-46598", "both"),
+    ];
+    window.history.replaceState(null, "", "/trends?cves=CVE-2025-46598");
+    render(<TrendsView />);
+    expect(lastCompareCves).toEqual(["CVE-2025-46598"]);
+    expect((screen.getByTestId("compare-CVE-2025-62861") as HTMLInputElement).checked).toBe(false);
+  });
+
+  it("an empty ?cves= param means explicitly nothing selected", () => {
+    window.history.replaceState(null, "", "/trends?cves=");
+    render(<TrendsView />);
+    const card = screen.getByTestId("chart-card-compare advisories");
+    expect(within(card).getByTestId("chart-empty").textContent).toContain(
+      "select at least one advisory",
+    );
+  });
+});
+
+describe("csv builders", () => {
+  const dates = ["2026-12-04", "2026-12-05"];
+  const totalLine = { label: "all networks", exp: exposureOut };
+  const clearnetLine = {
+    label: "clearnet",
+    exp: {
+      ...exposureOut,
+      points: [
+        { date: "2026-12-04", affected_pct: 50.0, reachable_core: 60 },
+        { date: "2026-12-05", affected_pct: 45.0, reachable_core: 66 },
+      ],
+    },
+  };
+
+  it("builds the exposure csv with pct columns and denominator", () => {
+    expect(buildExposureCsv([totalLine, clearnetLine], dates)).toBe(
+      "date,all_networks_pct,clearnet_pct,reachable_core\n" +
+        "2026-12-04,40,50,100\n" +
+        "2026-12-05,35,45,110",
+    );
+  });
+
+  it("builds the compare csv with one column per cve", () => {
+    expect(
+      buildCompareCsv(
+        [
+          { cve: "CVE-1", exp: exposureOut },
+          { cve: "CVE-2", exp: exposureOut },
+        ],
+        dates,
+      ),
+    ).toBe("date,CVE-1,CVE-2\n2026-12-04,40,40\n2026-12-05,35,35");
+  });
+
+  it("leaves gaps empty instead of inventing zeros", () => {
+    const sparse = {
+      label: "onion",
+      exp: { ...exposureOut, points: [exposureOut.points[0]] },
+    };
+    expect(buildExposureCsv([sparse], dates)).toBe(
+      "date,onion_pct,reachable_core\n2026-12-04,40,100\n2026-12-05,,",
+    );
   });
 });
 

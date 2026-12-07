@@ -1,6 +1,5 @@
 "use client";
 
-import { useState } from "react";
 import {
   useCveExposure,
   useMapsSeries,
@@ -9,13 +8,15 @@ import {
 } from "@/lib/hooks";
 import { Pill, type CveSeverity } from "@/components/ui/Pill";
 import type { CveExposureOut } from "@/lib/api/types";
-import { alignMaps, alignSeries, dayAxis } from "./align";
+import { alignMaps, alignSeries, dayAxis, daysBetween } from "./align";
 import { BarChart } from "./BarChart";
 import { ChartCard } from "./ChartCard";
 import { SERIES_COLORS } from "./colors";
+import { buildExposureCsv, downloadCsv } from "./csv";
 import { CveCompareCard } from "./CveCompareCard";
 import { LineChart } from "./LineChart";
 import { StackedAreaChart } from "./StackedAreaChart";
+import { useUrlParam } from "./use-url-param";
 
 /**
  * /trends — public aggregate time series (openspec time-series-phase-2).
@@ -197,7 +198,8 @@ export function formatRanges(ranges: CveExposureOut["affected_ranges"]): string 
 
 function CveExposureCard() {
   const { catalog, error: catalogError, isLoading: catalogLoading } = useVulnerabilities();
-  const [selected, setSelected] = useState<string | null>(null);
+  // Selection is backed by the URL (?cve=…), so a chart view is shareable.
+  const [urlCve, setUrlCve] = useUrlParam("cve");
   // The exposure endpoint serves advisories (bitcoincore/both) by default;
   // the selector matches that policy, so no option can 404. Sorted by
   // disclosure date descending, so the default selection is the most recent
@@ -205,7 +207,9 @@ function CveExposureCard() {
   const advisoryItems = (catalog?.items ?? [])
     .filter((i) => i.source !== "nvd")
     .sort((a, b) => (b.published ?? "").localeCompare(a.published ?? ""));
-  const cve = selected ?? advisoryItems[0]?.cve_id ?? null;
+  // A param naming a CVE outside the advisory catalog falls back to default.
+  const paramValid = urlCve && advisoryItems.some((i) => i.cve_id === urlCve) ? urlCve : null;
+  const cve = paramValid ?? advisoryItems[0]?.cve_id ?? null;
 
   // Four fixed hook calls (hooks rules): the total feeds the headline, the
   // three network lines are the per-net breakdown the endpoint already serves.
@@ -260,6 +264,20 @@ function CveExposureCard() {
     latest && prev
       ? Math.round(((latest.affected_pct as number) - (prev.affected_pct as number)) * 10) / 10
       : null;
+  // Patch velocity: pp/week slope across the whole window (less noisy than
+  // the day-over-day delta); fragile while the window is short.
+  const firstPt = validPts[0];
+  const daySpan = latest && firstPt ? Math.max(0, daysBetween(firstPt.date, latest.date)) : 0;
+  const velocity =
+    daySpan > 0 && latest && firstPt
+      ? Math.round(
+          (((latest.affected_pct as number) - (firstPt.affected_pct as number)) / daySpan) * 7 * 10,
+        ) / 10
+      : null;
+
+  // Denominator bars: a falling % can be patching or a growing denominator.
+  const denomByDate = new Map((exposure?.points ?? []).map((p) => [p.date, p.reachable_core]));
+  const bars = { label: "reachable core", values: dates.map((d) => denomByDate.get(d) ?? null) };
 
   // The marker carries the real disclosure date even when it falls outside
   // the window: LineChart only draws it when visible, and the tooltip
@@ -298,7 +316,7 @@ function CveExposureCard() {
             data-testid="cve-select"
             className="bg-surface-2 border border-border text-text text-meta px-[6px] py-[2px]"
             value={cve ?? ""}
-            onChange={(e) => setSelected(e.target.value)}
+            onChange={(e) => setUrlCve(e.target.value)}
           >
             {advisoryItems.map((item) => (
               <option key={item.cve_id} value={item.cve_id}>
@@ -337,6 +355,18 @@ function CveExposureCard() {
               )}
             </div>
           )}
+          {velocity !== null && (
+            <div className="text-meta text-dim pt-[2px]" data-testid="cve-velocity">
+              patch velocity: {velocity > 0 ? "+" : ""}
+              {velocity} pp/week
+              {validPts.length < 14 && (
+                <span className="text-warn">
+                  {" "}
+                  · {validPts.length} days of history — estimate is fragile
+                </span>
+              )}
+            </div>
+          )}
         </div>
         <div className="text-meta text-dim text-right">
           <div className="flex items-center justify-end gap-[8px]">
@@ -359,6 +389,19 @@ function CveExposureCard() {
                 advisory ↗
               </a>
             )}
+            <button
+              type="button"
+              data-testid="cve-csv"
+              className="bg-surface-2 border border-border text-text-dim text-meta px-[6px] py-[2px] hover:text-text"
+              onClick={() =>
+                downloadCsv(
+                  `${(displayedCve ?? "cve").toLowerCase()}-exposure.csv`,
+                  buildExposureCsv(lines, dates),
+                )
+              }
+            >
+              csv ↓
+            </button>
           </div>
           {rangesText && (
             <div className="pt-[2px]" data-testid="cve-ranges">
@@ -372,6 +415,8 @@ function CveExposureCard() {
         series={series}
         marker={marker}
         height={220}
+        yMax={100}
+        bars={bars}
         formatValue={(v) => `${Math.round(v * 10) / 10}%`}
         ariaLabel={`Share of reachable Core nodes affected by ${displayedCve ?? cve ?? "the selected CVE"} over time, total and per network`}
       />
@@ -381,9 +426,9 @@ function CveExposureCard() {
         </div>
       )}
       <div className="text-[10px] text-dim mt-[4px]">
-        marker = disclosure date (the fix ships earlier); curves are
-        representative for advisories published after 2026-12-05. catalog:{" "}
-        {exposure?.catalog_version ?? "—"}
+        bars = reachable core (denominator); marker = disclosure date (the fix
+        ships earlier); curves are representative for advisories published
+        after 2026-12-05. catalog: {exposure?.catalog_version ?? "—"}
       </div>
     </ChartCard>
   );

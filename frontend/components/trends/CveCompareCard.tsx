@@ -1,12 +1,13 @@
 "use client";
 
-import { useState } from "react";
 import { useCveExposureList, useVulnerabilities } from "@/lib/hooks";
 import type { CveExposureOut } from "@/lib/api/types";
 import { dayAxis } from "./align";
 import { ChartCard } from "./ChartCard";
 import { SERIES_COLORS } from "./colors";
+import { buildCompareCsv, downloadCsv } from "./csv";
 import { LineChart } from "./LineChart";
+import { useUrlParam } from "./use-url-param";
 
 const MAX_SELECTED = 6;
 const DEFAULT_SELECTED = 4;
@@ -24,7 +25,10 @@ export function CveCompareCard() {
   const advisoryItems = (catalog?.items ?? [])
     .filter((i) => i.source !== "nvd")
     .sort((a, b) => (b.published ?? "").localeCompare(a.published ?? ""));
-  const [selected, setSelected] = useState<string[] | null>(null);
+  // Selection is backed by the URL (?cves=a,b,c), so a view is shareable.
+  // Param present but empty = explicit "nothing selected"; absent = default.
+  const [cvesParam, setCvesParam] = useUrlParam("cves");
+  const selected = cvesParam === null ? null : cvesParam.split(",").filter(Boolean);
   const cves = selected ?? advisoryItems.slice(0, DEFAULT_SELECTED).map((i) => i.cve_id);
   // Sorted before fetching: stable SWR key and stable colors regardless of
   // the order the checkboxes were toggled in.
@@ -34,7 +38,7 @@ export function CveCompareCard() {
   const toggle = (id: string) => {
     const next = cves.includes(id) ? cves.filter((c) => c !== id) : [...cves, id];
     if (next.length > MAX_SELECTED) return;
-    setSelected(next);
+    setCvesParam(next.join(","));
   };
 
   const lines = sorted
@@ -96,6 +100,14 @@ export function CveCompareCard() {
             );
           })}
           {atCap && <span className="text-meta text-dim">max {MAX_SELECTED}</span>}
+          <button
+            type="button"
+            data-testid="compare-csv"
+            className="bg-surface-2 border border-border text-text-dim text-meta px-[6px] py-[2px] hover:text-text"
+            onClick={() => downloadCsv("advisory-comparison.csv", buildCompareCsv(lines, dates))}
+          >
+            csv ↓
+          </button>
         </div>
       }
     >

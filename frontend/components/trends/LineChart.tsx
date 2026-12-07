@@ -11,6 +11,11 @@ export interface SeriesMarker {
   label: string;
 }
 
+export interface SeriesBars {
+  label: string;
+  values: (number | null)[];
+}
+
 /**
  * Multi-series line chart over a day axis (openspec time-series-phase-2).
  * Hand-rolled SVG (design D1: no chart dependency); colours come from CSS
@@ -25,6 +30,8 @@ export function LineChart({
   ariaLabel,
   marker,
   formatValue = (v) => String(v),
+  yMax,
+  bars,
 }: {
   dates: string[];
   series: AlignedSeries[];
@@ -32,16 +39,25 @@ export function LineChart({
   ariaLabel: string;
   marker?: SeriesMarker;
   formatValue?: (v: number) => string;
+  /** Fixed top of the y-axis (percent charts pass 100). Default: data max. */
+  yMax?: number;
+  /** Denominator bars behind the lines, scaled to their own max (never part
+      of the line scale). Rendered as muted, semi-transparent blocks. */
+  bars?: SeriesBars;
 }) {
   const [hover, setHover] = useState<number | null>(null);
 
   const innerW = W - PADDING.left - PADDING.right;
   const innerH = height - PADDING.top - PADDING.bottom;
   const n = dates.length;
-  const max = Math.max(1, ...series.flatMap((s) => s.values.map((v) => v ?? 0)));
+  const max = yMax ?? Math.max(1, ...series.flatMap((s) => s.values.map((v) => v ?? 0)));
+  const barMax = bars ? Math.max(1, ...bars.values.map((v) => v ?? 0)) : 1;
 
   const x = (i: number) => PADDING.left + (n <= 1 ? innerW / 2 : (i / (n - 1)) * innerW);
   const y = (v: number) => PADDING.top + innerH - (v / max) * innerH;
+  const barY = (v: number) => PADDING.top + innerH - (v / barMax) * innerH;
+  const barBaseline = PADDING.top + innerH;
+  const barW = n > 1 ? Math.max(4, (innerW / (n - 1)) * 0.4) : 8;
 
   const markerIdx = marker ? dates.indexOf(marker.date) : -1;
 
@@ -119,6 +135,25 @@ export function LineChart({
                 {dates[n - 1]}
               </text>
             </>
+          )}
+          {bars && (
+            <g data-testid="denominator-bars">
+              {dates.map((d, i) => {
+                const v = bars.values[i];
+                if (v == null) return null;
+                return (
+                  <rect
+                    key={d}
+                    x={x(i) - barW / 2}
+                    y={barY(v)}
+                    width={barW}
+                    height={barBaseline - barY(v)}
+                    fill="var(--color-muted)"
+                    opacity={0.25}
+                  />
+                );
+              })}
+            </g>
           )}
           {markerIdx >= 0 && (
             <g data-testid="series-marker">
@@ -198,6 +233,15 @@ export function LineChart({
               </span>
             </div>
           ))}
+          {bars && (
+            <div className="flex items-center gap-[6px]" data-testid="tooltip-bars">
+              <span className="inline-block w-[8px] h-[8px]" style={{ background: "var(--color-muted)" }} />
+              <span className="text-text-dim">{bars.label}</span>
+              <span className="text-text ml-auto pl-[8px]">
+                {bars.values[hover] == null ? "—" : String(Math.round(bars.values[hover] as number))}
+              </span>
+            </div>
+          )}
         </div>
       )}
       {/* accessible data table */}
@@ -208,6 +252,7 @@ export function LineChart({
             {series.map((s) => (
               <th key={s.label}>{s.label}</th>
             ))}
+            {bars && <th>{bars.label}</th>}
           </tr>
         </thead>
         <tbody>
@@ -217,6 +262,7 @@ export function LineChart({
               {series.map((s) => (
                 <td key={s.label}>{s.values[i] ?? ""}</td>
               ))}
+              {bars && <td>{bars.values[i] ?? ""}</td>}
             </tr>
           ))}
         </tbody>
