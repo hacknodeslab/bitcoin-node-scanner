@@ -68,8 +68,13 @@ def db_file(tmp_path):
 def test_openssh_bucket():
     assert cr.openssh_bucket("OpenSSH 8.9p1 Ubuntu-3ubuntu0.10") == "8.9"
     assert cr.openssh_bucket("OpenSSH 10.0p2") == "10.0"
-    assert cr.openssh_bucket("OpenSSH 7.4") == "other"
-    assert cr.openssh_bucket("1" * 100_000) == "other"
+    assert cr.openssh_bucket("OpenSSH 7.4") == "7.4"          # no portable suffix
+    assert cr.openssh_bucket("OpenSSH 8.9.1") == "other"      # longer dotted number
+    assert cr.openssh_bucket("OpenSSH 1.8.9p1") == "other"
+    assert cr.openssh_bucket("OpenSSH") == "other"
+    assert cr.openssh_bucket("Dropbear sshd 2022.83") == "non-OpenSSH"
+    assert cr.openssh_bucket("(no banner)") == "non-OpenSSH"
+    assert cr.openssh_bucket("OpenSSH " + "1" * 100_000) == "other"
 
 
 def test_open_readonly_refuses_writes(db_file):
@@ -105,7 +110,7 @@ def test_summarise(db_file):
     assert s["svc_nodes"] == {"ssh": 2, "http": 1, "https": 1}
     assert s["port_nodes"] == {22: 2, 80: 1, 443: 1}
     assert s["ssh_ver"] == {"OpenSSH 8.9p1 Ubuntu-3ubuntu0.10": 1, "(no banner)": 1}
-    assert s["openssh"] == {"8.9": 1, "other": 1}
+    assert s["openssh"] == {"8.9": 1, "non-OpenSSH": 1}
     assert s["http_prod"] == {"Apache httpd": 1, "nginx": 1}
     assert s["vuln_nodes"] == 2
     assert s["vulns"] == {"CVE-2024-6387": 2, "CVE-2023-38408": 1}
@@ -118,8 +123,17 @@ def test_summarise_empty():
     assert "clearnet nodes: 0" in cr.render(s)  # no division by zero
 
 
-def test_main_prints_aggregates_only(db_file, capsys):
-    assert cr.main(["coexposure_report.py", str(db_file)]) == 0
+@pytest.fixture
+def no_db_env(monkeypatch, tmp_path):
+    """Run from an empty cwd with no DATABASE_URL in the environment."""
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.chdir(tmp_path)
+    return tmp_path
+
+
+def test_main_prints_aggregates_only(db_file, capsys, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_file}")
+    assert cr.main(["coexposure_report.py"]) == 0
     out = capsys.readouterr().out
     assert "clearnet nodes: 5" in out
     assert "shodan_checked_at range: 2026-12-01 .. 2026-12-05" in out
@@ -127,6 +141,41 @@ def test_main_prints_aggregates_only(db_file, capsys):
     assert TEST_IP_PREFIX not in out  # never prints IPs
 
 
-def test_main_missing_db(tmp_path, capsys):
-    assert cr.main(["coexposure_report.py", str(tmp_path / "missing.db")]) == 1
+def test_main_rejects_path_arguments(db_file, capsys):
+    assert cr.main(["coexposure_report.py", str(db_file)]) == 2
+    assert "no arguments" in capsys.readouterr().err
+
+
+def test_main_missing_db(no_db_env, capsys):
+    assert cr.main(["coexposure_report.py"]) == 1     # default ./bitcoin_scanner.db absent
     assert "error:" in capsys.readouterr().err
+    assert list(no_db_env.iterdir()) == []            # nothing created
+
+
+def test_main_rejects_non_sqlite(capsys, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:secret@db/scanner")
+    assert cr.main(["coexposure_report.py"]) == 1
+    err = capsys.readouterr().err
+    assert "only SQLite" in err and "secret" not in err  # never echoes credentials
+
+
+def test_database_url_precedence(no_db_env, monkeypatch):
+    assert cr.database_url() == cr.DEFAULT_DATABASE_URL
+    (no_db_env / ".env").write_text(
+        "# comment\nOTHER=1\nexport DATABASE_URL='sqlite:///./from_env_file.db'\n")
+    assert cr.database_url() == "sqlite:///./from_env_file.db"
+    monkeypatch.setenv("DATABASE_URL", "sqlite:///./from_environ.db")
+    assert cr.database_url() == "sqlite:///./from_environ.db"
+
+
+def test_sqlite_path(tmp_path):
+    assert cr.sqlite_path("sqlite:///./x.db", cwd=tmp_path) == tmp_path / "x.db"
+    assert cr.sqlite_path("sqlite:////abs/x.db?timeout=5") == Path("/abs/x.db")
+    with pytest.raises(ValueError):
+        cr.sqlite_path("mysql://h/db")
+
+
+def test_main_reads_dotenv_in_cwd(db_file, no_db_env, capsys):
+    (no_db_env / ".env").write_text(f"DATABASE_URL=sqlite:///{db_file}\n")
+    assert cr.main(["coexposure_report.py"]) == 0
+    assert "clearnet nodes: 5" in capsys.readouterr().out

@@ -4,15 +4,21 @@ What else do clearnet Bitcoin nodes expose on the same IP? Reads
 nodes.open_ports_json / vulns_json / os_info (Shodan host enrichment,
 persisted since #72) and prints counts only, never IPs.
 
-Usage (stdlib only, opens the SQLite DB read-only):
-    python3 scripts/coexposure_report.py bitcoin_scanner.db
-    ssh <ct> 'cd ~/bitcoin-node-scanner && python3 - bitcoin_scanner.db' < scripts/coexposure_report.py
+Usage (stdlib only; run from the repo root):
+    python3 scripts/coexposure_report.py
+    ssh <ct> 'cd ~/bitcoin-node-scanner && python3 -' < scripts/coexposure_report.py
+
+The database is the app's own: DATABASE_URL from the environment, else from
+./.env, else the documented default sqlite:///./bitcoin_scanner.db. It takes
+no file path on the command line (CLI path confinement, src/safe_paths.py),
+only supports SQLite, and opens it read-only.
 
 Caveats: Shodan vulns and OpenSSH versions are matched on upstream version
 strings, so distro backports (Debian/Ubuntu) show up as false positives; and
 behind NAT the extra services may belong to the router, not the node host.
 """
 import json
+import os
 import re
 import sqlite3
 import sys
@@ -22,7 +28,12 @@ from typing import Iterable, List, Optional
 
 # Bounded quantifiers: the input is a Shodan banner string, so keep the
 # match linear (unbounded \d+\.\d+ under search() can backtrack badly).
-OPENSSH_VER = re.compile(r"(?<!\d)(\d{1,2}\.\d{1,2})p\d")
+# The portable suffix is optional (Shodan may store "7.4" or "8.9p1 ..."),
+# but longer dotted numbers such as "1.8.9" or "8.9.1" are not versions.
+OPENSSH_VER = re.compile(r"(?<![\d.])(\d{1,2}\.\d{1,2})(?:p\d|(?![\d.]))")
+
+DEFAULT_DATABASE_URL = "sqlite:///./bitcoin_scanner.db"
+SQLITE_PREFIX = "sqlite:///"
 
 EXTRA_CAP = 10  # "10" in the per-node histogram means 10 or more
 
@@ -33,7 +44,38 @@ QUERY = (
 )
 
 
-def open_readonly(db_arg: str) -> sqlite3.Connection:
+def _dotenv_value(name: str, env_file: Path) -> Optional[str]:
+    """Minimal .env lookup (stdlib only; no expansion, last assignment wins)."""
+    if not env_file.is_file():
+        return None
+    value = None
+    for line in env_file.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line.startswith("export "):
+            line = line[len("export "):].lstrip()
+        key, sep, raw = line.partition("=")
+        if sep and key.strip() == name:
+            value = raw.strip().strip("'\"")
+    return value
+
+
+def database_url(cwd: Optional[Path] = None) -> str:
+    cwd = cwd or Path.cwd()
+    return (os.environ.get("DATABASE_URL")
+            or _dotenv_value("DATABASE_URL", cwd / ".env")
+            or DEFAULT_DATABASE_URL)
+
+
+def sqlite_path(url: str, cwd: Optional[Path] = None) -> Path:
+    """Path of a sqlite:/// URL (relative paths are relative to cwd)."""
+    if not url.startswith(SQLITE_PREFIX):
+        scheme = url.split(":", 1)[0]
+        raise ValueError(f"only SQLite is supported (DATABASE_URL scheme is {scheme!r})")
+    path = Path(url[len(SQLITE_PREFIX):].split("?", 1)[0])
+    return path if path.is_absolute() else (cwd or Path.cwd()) / path
+
+
+def open_readonly(db_arg) -> sqlite3.Connection:
     """Open an existing SQLite file read-only; never creates one."""
     db_path = Path(db_arg).resolve(strict=True)
     if not db_path.is_file():
@@ -56,6 +98,9 @@ def _json_list(raw: Optional[str]) -> Optional[list]:
 
 
 def openssh_bucket(product_version: str) -> str:
+    """Upstream OpenSSH version ("8.9"), "non-OpenSSH", or "other"."""
+    if "openssh" not in product_version.lower():
+        return "non-OpenSSH"
     m = OPENSSH_VER.search(product_version)
     return m.group(1) if m else "other"
 
@@ -159,10 +204,13 @@ def render(s: dict) -> str:
 
 
 def main(argv: List[str]) -> int:
-    db_arg = argv[1] if len(argv) > 1 else "bitcoin_scanner.db"
+    if len(argv) > 1:
+        print("usage: coexposure_report.py  (no arguments; the DB comes from DATABASE_URL)",
+              file=sys.stderr)
+        return 2
     try:
-        con = open_readonly(db_arg)
-    except (FileNotFoundError, OSError) as exc:
+        con = open_readonly(sqlite_path(database_url()))
+    except (ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     try:
