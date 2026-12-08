@@ -164,7 +164,7 @@ bash scripts/deploy.sh            # or --no-pull to deploy the tree as-is
 ```
 
 `deploy.sh` does, in order: `git pull --ff-only origin main` → venv +
-`pip install -r requirements.txt` → `alembic upgrade head` → restart backend →
+`pip install --require-hashes -r requirements.txt` → `alembic upgrade head` → restart backend →
 `pnpm install --frozen-lockfile` + `pnpm build` with
 `NEXT_PUBLIC_API_BASE_URL=/api/v1` and `NEXT_PUBLIC_WEB_API_KEY=$WEB_API_KEY`
 → assemble the standalone artifact → `rsync --delete` into

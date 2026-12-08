@@ -11,7 +11,7 @@ The scanner supports optional database persistence using SQLAlchemy with Postgre
 ### 1. Install Dependencies
 
 ```bash
-pip install -r requirements.txt
+pip install --require-hashes -r requirements.txt
 ```
 
 This includes:

@@ -40,8 +40,8 @@ echo ""
 echo "Installing dependencies..."
 # Wheels only, so no package's setup.py runs at install time. Exception:
 # shodan ships only an sdist (no wheel on PyPI), so it is built from source.
-pip install --only-binary :all: --upgrade pip
-pip install --only-binary :all: --no-binary shodan -r requirements.txt
+# requirements.txt is the hash-locked file; do not install from requirements.in.
+pip install --only-binary :all: --no-binary shodan --require-hashes -r requirements.txt
 
 # Create .env file if it doesn't exist
 if [[ ! -f .env ]]; then
