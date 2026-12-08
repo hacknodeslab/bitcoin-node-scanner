@@ -65,6 +65,7 @@ function cveItem(
     fetched_at: "2026-12-03T06:00:00",
     affected_node_count: 100,
     source,
+    advisory_url: null,
   };
 }
 

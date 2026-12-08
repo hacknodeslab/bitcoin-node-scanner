@@ -68,6 +68,7 @@ const FIXTURE: CVEEntryOut[] = [
     fetched_at: "2026-01-01T00:00:00Z",
     affected_node_count: 3,
     source: "nvd",
+    advisory_url: null,
   },
   {
     cve_id: "CVE-2023-BBBB",
@@ -80,6 +81,7 @@ const FIXTURE: CVEEntryOut[] = [
     fetched_at: "2026-01-01T00:00:00Z",
     affected_node_count: 25,
     source: "nvd",
+    advisory_url: null,
   },
   {
     cve_id: "CVE-2023-CCCC",
@@ -92,8 +94,29 @@ const FIXTURE: CVEEntryOut[] = [
     fetched_at: "2026-01-01T00:00:00Z",
     affected_node_count: 0,
     source: "nvd",
+    advisory_url: null,
   },
 ];
+
+function cveEntry(
+  cve_id: string,
+  source: string,
+  advisory_url: string | null,
+): CVEEntryOut {
+  return {
+    cve_id,
+    published: "2026-11-10T00:00:00Z",
+    last_modified: null,
+    severity: "HIGH",
+    cvss_score: 7.5,
+    description: null,
+    affected_versions: null,
+    fetched_at: "2026-01-01T00:00:00Z",
+    affected_node_count: 0,
+    source,
+    advisory_url,
+  };
+}
 
 describe("VulnerabilitiesView", () => {
   it("renders one row per CVE in the catalog", () => {
@@ -129,5 +152,29 @@ describe("VulnerabilitiesView", () => {
 
     const link = within(list).getByTestId("affected-node-10.0.0.1") as HTMLAnchorElement;
     expect(link.getAttribute("href")).toBe("/?ip=10.0.0.1");
+  });
+
+  it("links advisory-sourced CVEs to the advisory, never to a dead NVD page", () => {
+    const items = [
+      cveEntry("CVE-2025-62860", "bitcoincore",
+               "https://bitcoincore.org/en/2026/11/10/disclose-cve-2025-62860/"),
+      cveEntry("CVE-2026-117348", "both",
+               "https://bitcoincore.org/en/2026/11/10/disclose-cve-2026-117348/"),
+      cveEntry("CVE-2018-17144", "nvd", null),
+    ];
+    render(<VulnerabilitiesView items={items} />);
+
+    const advisoryOnly = screen.getByTestId("cve-link-CVE-2025-62860") as HTMLAnchorElement;
+    expect(advisoryOnly.href).toContain("bitcoincore.org");
+    expect(screen.queryByTestId("cve-nvd-link-CVE-2025-62860")).toBeNull();
+
+    // Entries in both sources keep the NVD page as a secondary link.
+    expect((screen.getByTestId("cve-link-CVE-2026-117348") as HTMLAnchorElement).href)
+      .toContain("bitcoincore.org");
+    expect((screen.getByTestId("cve-nvd-link-CVE-2026-117348") as HTMLAnchorElement).href)
+      .toContain("nvd.nist.gov");
+
+    expect((screen.getByTestId("cve-link-CVE-2018-17144") as HTMLAnchorElement).href)
+      .toContain("nvd.nist.gov");
   });
 });
