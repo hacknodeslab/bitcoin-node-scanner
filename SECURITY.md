@@ -36,11 +36,46 @@ report a problem or opt out.
 
 ## Reporting a vulnerability in this project
 
-If you find a security issue in this scanner, API, or dashboard (for example
-a way to bypass the gated tier), please open a private report via GitHub's
-"Report a vulnerability" feature on the repository, or open an issue without
-exploit details and ask to take it private. We aim to acknowledge reports
-within 72 hours.
+If you find a security issue in this scanner, its API, or the dashboard
+(for example a way to bypass the gated tier, read another node's gated data,
+or reach a secret), please report it **privately**:
+
+- **Preferred:** GitHub private vulnerability reporting —
+  <https://github.com/hacknodeslab/bitcoin-node-scanner/security/advisories/new>
+- **Fallback:** open a public issue that says only that you have a security
+  report and asks us to take it private. Do **not** include exploit details,
+  node addresses, or tokens in a public issue.
+
+Please include the affected component (scanner, API endpoint, dashboard page,
+deploy scripts), the commit or deployed version (the dashboard footer shows
+the running commit), steps to reproduce, and the impact you observed.
+
+### What to expect
+
+| Step | Target |
+|---|---|
+| Acknowledge the report | within 72 hours |
+| Triage and severity assessment | within 7 days |
+| Fix released for confirmed issues | within 90 days, sooner for critical ones |
+| Public disclosure | coordinated with the reporter once a fix is deployed; credit given unless you prefer otherwise |
+
+We will keep you informed of progress, and we will not take legal action
+against good-faith research that follows this policy, stays within the
+scope above, and avoids privacy violations, data destruction, and service
+disruption.
+
+### Supported versions
+
+There are no long-term release branches. Security fixes land on `main` and
+are deployed to production from there; the latest tagged release and the
+current `main` are the supported versions.
+
+### Out of scope
+
+Vulnerabilities in **Bitcoin Core** itself must be reported to the Bitcoin
+Core project (<https://bitcoincore.org/en/contact/>), not here. Findings that
+only restate what the public dataset already shows by design (a node's
+version, country or ASN in the aggregate views) are not vulnerabilities.
 
 ## Node operators
 
