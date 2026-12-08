@@ -1,0 +1,7 @@
+# CI-only lint/security tools (ranges). requirements-dev.txt is the pinned +
+# hashed lockfile generated from this file; do not edit it by hand:
+#
+#   uv pip compile requirements-dev.in --generate-hashes --python-version 3.10 --output-file requirements-dev.txt
+pylint>=3.0.0
+flake8>=7.0.0
+bandit>=1.7.0

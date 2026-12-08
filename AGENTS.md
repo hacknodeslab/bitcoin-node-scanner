@@ -10,7 +10,7 @@ A Python-based security reconnaissance tool for discovering and analyzing vulner
 
 ```bash
 # Install dependencies
-pip install -r requirements.txt
+pip install --require-hashes -r requirements.txt
 
 # Run all tests
 python -m pytest tests/ -v

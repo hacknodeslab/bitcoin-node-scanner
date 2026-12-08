@@ -69,8 +69,13 @@ install_node() {
     if command -v pnpm >/dev/null; then
         echo "✓ pnpm already installed ($(pnpm --version))"
     else
-        echo "→ Installing pnpm 10 (frontend/package.json pins pnpm@10.x)..."
-        sudo npm install -g pnpm@10 >/dev/null
+        echo "→ Enabling corepack: pnpm comes from frontend/package.json's pinned packageManager entry..."
+        sudo corepack enable
+        # Warm the deploy user's corepack cache so later deploys don't hit the
+        # interactive download prompt.
+        sudo -u "$DEPLOY_USER" env COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
+            bash -c "cd '$REPO_DIR/frontend' && pnpm --version" >/dev/null
+        echo "✓ pnpm ready ($(sudo -u "$DEPLOY_USER" bash -c "cd '$REPO_DIR/frontend' && pnpm --version"))"
     fi
 }
 

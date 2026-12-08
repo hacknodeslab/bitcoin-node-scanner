@@ -21,7 +21,7 @@ cd bitcoin-node-scanner
 
 python3 -m venv venv
 source venv/bin/activate        # Windows: venv\Scripts\activate
-pip install -r requirements.txt
+pip install --require-hashes -r requirements.txt
 
 cp .env.example .env            # then edit .env
 ```
@@ -91,7 +91,7 @@ The units ship in `scripts/systemd/`, disabled by default; the runbook is in
 ## Troubleshooting
 
 - **"Module not found"** → activate the venv; reinstall with
-  `pip install -r requirements.txt`.
+  `pip install --require-hashes -r requirements.txt`.
 - **"API key not found"** → set `SHODAN_API_KEY` in `.env` or the
   environment.
 - **DB schema errors after pulling** → run `venv/bin/python -m alembic

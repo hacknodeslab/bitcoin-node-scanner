@@ -69,7 +69,7 @@ git clone https://github.com/hacknodeslab/bitcoin-node-scanner.git
 cd bitcoin-node-scanner
 
 # Backend dependencies
-pip install -r requirements.txt
+pip install --require-hashes -r requirements.txt
 ```
 
 ### Run a recon domain

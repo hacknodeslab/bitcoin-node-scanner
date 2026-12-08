@@ -28,7 +28,7 @@ fi
 # Check if dependencies are installed
 if ! python3 -c "import shodan" &> /dev/null; then
     echo "Installing dependencies..."
-    pip3 install --only-binary :all: -r requirements.txt
+    pip3 install --only-binary :all: --require-hashes -r requirements.txt
 fi
 
 # Run the scanner
