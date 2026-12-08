@@ -297,15 +297,30 @@ export function VulnerabilitiesView(props: VulnerabilitiesViewProps = {}) {
                       name="chevron"
                       className={cn("text-dim", isOpen ? "rotate-90" : "")}
                     />
+                    {/* Advisory-sourced CVEs may have no NVD entry yet — link
+                        the advisory, which always has content. */}
                     <a
-                      href={nvdHref(e.cve_id)}
+                      href={e.advisory_url ?? nvdHref(e.cve_id)}
                       target="_blank"
                       rel="noreferrer"
                       onClick={(ev) => ev.stopPropagation()}
                       className="hover:text-text"
+                      data-testid={`cve-link-${e.cve_id}`}
                     >
                       {e.cve_id}
                     </a>
+                    {e.advisory_url && e.source === "both" && (
+                      <a
+                        href={nvdHref(e.cve_id)}
+                        target="_blank"
+                        rel="noreferrer"
+                        onClick={(ev) => ev.stopPropagation()}
+                        className="text-meta text-dim hover:text-text"
+                        data-testid={`cve-nvd-link-${e.cve_id}`}
+                      >
+                        nvd ↗
+                      </a>
+                    )}
                   </span>
                   <span className="text-body-sm text-text">
                     {e.cvss_score !== null ? e.cvss_score.toFixed(1) : "—"}

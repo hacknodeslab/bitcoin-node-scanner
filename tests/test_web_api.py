@@ -762,6 +762,21 @@ class TestVulnerabilitiesCatalog:
         # `source` lets clients match the cve-exposure advisories-only policy.
         assert items["CVE-LINKED"]["source"] == "nvd"
 
+    def test_catalog_exposes_advisory_url(self, client, db_session):
+        """Advisory-sourced CVEs may not exist in NVD: clients need the
+        advisory_url to link somewhere with content."""
+        db_session.add(CVEEntry(
+            cve_id="CVE-ADV", severity="HIGH", affected_versions="[]",
+            source="bitcoincore",
+            advisory_url="https://bitcoincore.org/en/2026/11/10/disclose-cve-adv/",
+        ))
+        db_session.commit()
+        r = client.get("/api/v1/vulnerabilities", headers=HEADERS)
+        assert r.status_code == 200
+        items = {i["cve_id"]: i for i in r.json()["items"]}
+        assert items["CVE-ADV"]["advisory_url"] == \
+            "https://bitcoincore.org/en/2026/11/10/disclose-cve-adv/"
+
 
 class TestNodeDetailReputation:
     """Per-IP reputation is gated: present only with a risk token."""

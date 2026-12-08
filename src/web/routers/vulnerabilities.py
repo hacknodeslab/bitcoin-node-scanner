@@ -31,6 +31,9 @@ class CVEEntryOut(BaseModel):
     # nvd | bitcoincore | both — lets clients match the cve-exposure
     # endpoint's advisories-only default policy.
     source: str
+    # bitcoincore.org advisory page when the entry came from an advisory;
+    # the NVD detail page may not exist for those (link there would be dead).
+    advisory_url: Optional[str] = None
 
 
 class VulnerabilitiesOut(BaseModel):
@@ -92,6 +95,7 @@ def get_vulnerabilities(db: Session = Depends(get_db)):
                 fetched_at=e.fetched_at.isoformat(),
                 affected_node_count=affected_counts.get(e.cve_id, 0),
                 source=e.source,
+                advisory_url=e.advisory_url,
             )
         )
 
