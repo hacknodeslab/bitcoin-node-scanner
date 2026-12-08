@@ -78,6 +78,21 @@ export function splitQuery(input: string): { tokens: QueryToken[]; bareWords: st
   return { tokens, bareWords };
 }
 
+/**
+ * The query split into its raw pieces, as `splitQuery` sees them: each piece
+ * keeps its original text (quotes included) and, for `key=value` tokens, the
+ * key. Lets callers rewrite a query token by token without re-parsing values.
+ */
+export function rawQueryPieces(input: string): Array<{ raw: string; key?: string }> {
+  const pieces: Array<{ raw: string; key?: string }> = [];
+  let m: RegExpExecArray | null;
+  TOKEN_RE.lastIndex = 0;
+  while ((m = TOKEN_RE.exec(input)) !== null) {
+    pieces.push(m[1] !== undefined ? { raw: m[0], key: m[1] } : { raw: m[0] });
+  }
+  return pieces;
+}
+
 export function parseQuery(input: string): QueryToken[] {
   return splitQuery(input).tokens;
 }
