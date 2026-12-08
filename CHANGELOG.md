@@ -1,0 +1,58 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0.0 the
+API and data model may still change between minor versions.
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-08
+
+First tagged release. It covers everything built from January to December
+2026; later entries will list changes per release.
+
+### Added
+
+- **Scanner** — Shodan-based discovery of Bitcoin nodes, with a credit-saving
+  optimized mode, a per-scan query-credit ceiling, and an `--ips` mode that
+  looks up known peer lists through credit-free host lookups.
+- **Peer sources** — fresh-sighting ingestion from our alt-bitnodes crawler,
+  bitnod.es and peer-observer, including onion, I2P and CJDNS nodes, which
+  are stored but never sent to third-party enrichment services.
+- **Node identity and risk** — Bitcoin Core family and version taken only
+  from the P2P user agent (Knots included), JSON-RPC exposure confirmed by
+  its banner signature rather than by port alone, and a single risk rule
+  shared by the scanner, the importers and `db-reclassify`.
+- **Vulnerability catalog** — NVD merged with Bitcoin Core's own security
+  advisories, which are the primary source for affected versions (backports
+  included), and node→CVE links rebuilt automatically on refresh.
+- **IP reputation** — AbuseIPDB and public blocklists (FireHOL level1,
+  Spamhaus DROP, Feodo, Tor exits), with per-source quotas and staleness.
+- **Infrastructure enrichment** — Shodan host services, vulnerabilities,
+  CPE, ISP, organisation and OS persisted for every scanned node, plus
+  `scripts/coexposure_report.py` for aggregate co-exposure statistics.
+- **Database** — SQLAlchemy 2.0 on SQLite or PostgreSQL, Alembic migrations,
+  importers for scanner dumps, peer sightings and Nostr relay data.
+- **Web API** — FastAPI under `/api/v1`: filterable node list and detail,
+  statistics, scans, vulnerabilities, Nostr relays, daily time series and a
+  public bulk export. Per-IP exploitability data is gated behind risk
+  access tokens; aggregates are public.
+- **Dashboard** — Next.js explorer with command palette, node drawer, light
+  and dark themes, vulnerabilities view, Nostr CDN-dependency panel, and a
+  `/trends` view with CVE exposure per network, advisory comparison, patch
+  velocity and CSV export.
+- **Nostr recon** — measurement of how many Nostr relays sit behind a CDN.
+- **Operations** — CI with tests, coverage, SonarCloud, Bandit, ShellCheck
+  and CodeQL; automatic deploy to the production host when CI is green on
+  `main`; OpenSSF Scorecard, SHA-pinned GitHub Actions and Dependabot.
+
+### Security
+
+- Responsible-disclosure policy covering data collection, publication tiers,
+  operator opt-out, and private vulnerability reporting (`SECURITY.md`).
+- CLI file paths confined to `INPUT_DIR` / `OUTPUT_DIR`; ReDoS-safe version
+  parsing; read-only analysis scripts; wheel-only installs in `setup.sh`.
+
+[Unreleased]: https://github.com/hacknodeslab/bitcoin-node-scanner/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/hacknodeslab/bitcoin-node-scanner/releases/tag/v0.1.0
