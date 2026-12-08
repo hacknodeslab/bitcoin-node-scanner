@@ -179,7 +179,7 @@ export function CommandPalette({
         <DialogPrimitive.Content
           className={cn(
             "fixed z-50 left-1/2 top-[80px] -translate-x-1/2",
-            "w-full max-w-[560px] bg-bg border border-border outline-none",
+            "w-full max-w-[560px] bg-bg border border-border outline-hidden",
           )}
           onKeyDown={onKeyDown}
           onEscapeKeyDown={(e) => {
@@ -211,7 +211,7 @@ export function CommandPalette({
                   value={argValue}
                   onChange={(e) => setArgValue(e.target.value)}
                   placeholder={argItem.argPlaceholder ?? "argument…"}
-                  className="flex-1 bg-bg text-text outline-none text-body-sm placeholder:text-dim"
+                  className="flex-1 bg-bg text-text outline-hidden text-body-sm placeholder:text-dim"
                 />
                 <span className="text-meta text-dim">arg</span>
               </>
@@ -225,7 +225,7 @@ export function CommandPalette({
                     setFocusedIndex(0);
                   }}
                   placeholder={placeholder}
-                  className="flex-1 bg-bg text-text outline-none text-body-sm placeholder:text-dim"
+                  className="flex-1 bg-bg text-text outline-hidden text-body-sm placeholder:text-dim"
                 />
                 <span className="text-meta text-dim">{matchCount}</span>
               </>

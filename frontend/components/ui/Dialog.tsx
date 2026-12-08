@@ -40,7 +40,7 @@ export const DialogContent = forwardRef<
       <DialogPrimitive.Content
         ref={ref}
         className={cn(
-          "fixed z-50 bg-bg border border-border outline-none",
+          "fixed z-50 bg-bg border border-border outline-hidden",
           "left-1/2 top-[80px] -translate-x-1/2 w-full max-w-[560px]",
           className,
         )}

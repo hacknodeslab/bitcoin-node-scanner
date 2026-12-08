@@ -1,6 +1,16 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import "tailwindcss";
+/* Tailwind v4 no longer auto-loads the JS config; keep it as the source of
+   the theme (it replaces the default colours/spacing/fonts with our tokens). */
+@config "../tailwind.config.ts";
+
+/* v3 preflight gave buttons a pointer cursor; v4 uses the browser default.
+   Keep the v3 behaviour. */
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+}
 
 /* === BEGIN GENERATED TOKENS === */
 :root {
