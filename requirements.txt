@@ -1,10 +1,10 @@
-setuptools>=68.0.0
+setuptools>=84.1.0
 shodan>=1.31.0
 pyyaml>=6.0
-requests>=2.31.0
-python-dotenv>=1.0.0
-pydantic>=2.0.0
-pytest>=7.4.0
+requests>=2.33.0
+python-dotenv>=1.2.2
+pydantic>=2.4.0
+pytest>=9.0.3
 pytest-mock>=3.11.0
 pytest-cov>=4.1.0
 sqlalchemy>=2.0.0
@@ -15,7 +15,7 @@ fastapi>=0.111.0
 # 1.46.0 made the args keyword-only (upstream breakage). Cap until fastapi fixes it.
 opentelemetry-api>=1.46.1,<1.47.0
 uvicorn[standard]>=0.29.0
-python-multipart>=0.0.9
+python-multipart>=0.0.31
 geoip2>=4.8.0
 boto3>=1.34.0  # peer-observer export (S3), only used when PEER_OBSERVER_S3_PREFIXES is set
 httpx>=0.23.0
