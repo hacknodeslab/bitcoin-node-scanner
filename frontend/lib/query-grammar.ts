@@ -10,7 +10,7 @@
  * dropped — `tokensToFilters` returns a `warnings` array so the UI can
  * surface them inline if it wants.
  */
-import { looksLikeIp, splitQuery, type QueryToken } from "@/components/ui/QueryBar";
+import { looksLikeIp, rawQueryPieces, splitQuery, type QueryToken } from "@/components/ui/QueryBar";
 import type { NodeListParams, RiskLevel } from "@/lib/api/types";
 import { BLOCKLIST_IDS, isBlocklistId } from "@/lib/blocklists";
 
@@ -216,10 +216,13 @@ export function tokensToFilters(tokens: QueryToken[]): ParseResult {
  * is appended for all, nothing for the default fresh scope.
  */
 export function withScope(query: string, scope: Scope): string {
-  const rest = query
-    .replace(/(?<=^|\s|")fresh=("[^"]*"|[^\s"]*)/gi, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+  // Drop `fresh=` tokens using the same tokenizer as the parser, so text that
+  // merely contains "fresh=" inside another token's value (e.g.
+  // `country="a fresh=all"`) is left alone — found by the property tests.
+  const rest = rawQueryPieces(query)
+    .filter((p) => p.key?.toLowerCase() !== "fresh")
+    .map((p) => p.raw)
+    .join(" ");
   if (scope === "fresh") return rest;
   return rest ? `${rest} fresh=all` : "fresh=all";
 }
