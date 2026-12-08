@@ -47,12 +47,12 @@ export function Drawer({
         <DialogPrimitive.Content
           className={cn(
             "fixed z-50 inset-y-0 right-0 w-full max-w-[1200px]",
-            "bg-bg border-l border-border outline-none flex",
+            "bg-bg border-l border-border outline-hidden flex",
             className,
           )}
         >
           {sliverItems && sliverItems.length > 0 ? (
-            <aside className="w-[180px] border-r border-border flex-shrink-0 opacity-100">
+            <aside className="w-[180px] border-r border-border shrink-0 opacity-100">
               <div className="px-[12px] py-[8px] text-label uppercase text-dim border-b border-border tracking-[0.6px]">
                 {sliverLabel}
               </div>
@@ -86,7 +86,7 @@ export function DrawerCloseButton({ className }: { className?: string }) {
   return (
     <DialogPrimitive.Close
       className={cn(
-        "ml-auto text-dim text-meta cursor-pointer hover:text-text outline-none",
+        "ml-auto text-dim text-meta cursor-pointer hover:text-text outline-hidden",
         className,
       )}
       aria-label="Close drawer"

@@ -8,7 +8,7 @@ export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputE
         ref={ref}
         className={cn(
           "bg-bg text-text border border-border placeholder:text-dim",
-          "px-[10px] py-[10px] text-body-sm w-full outline-none",
+          "px-[10px] py-[10px] text-body-sm w-full outline-hidden",
           "focus:border-text-dim",
           className,
         )}
