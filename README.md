@@ -1,5 +1,6 @@
 # HackNodes Recon Platform
 
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17725/badge)](https://www.bestpractices.dev/projects/17725)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/hacknodeslab/bitcoin-node-scanner/badge)](https://scorecard.dev/viewer/?uri=github.com/hacknodeslab/bitcoin-node-scanner)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Python 3.13](https://img.shields.io/badge/python-3.13-blue.svg)](https://www.python.org/downloads/)
