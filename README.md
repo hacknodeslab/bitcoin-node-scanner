@@ -2,7 +2,7 @@
 
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/hacknodeslab/bitcoin-node-scanner/badge)](https://scorecard.dev/viewer/?uri=github.com/hacknodeslab/bitcoin-node-scanner)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
+[![Python 3.13](https://img.shields.io/badge/python-3.13-blue.svg)](https://www.python.org/downloads/)
 
 [![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=hacknodeslab_bitcoin-node-scanner&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=hacknodeslab_bitcoin-node-scanner)
 [![Security Rating](https://sonarcloud.io/api/project_badges/measure?project=hacknodeslab_bitcoin-node-scanner&metric=security_rating)](https://sonarcloud.io/summary/new_code?id=hacknodeslab_bitcoin-node-scanner)
@@ -180,7 +180,7 @@ cd frontend && pnpm typecheck && pnpm test
 
 ## Prerequisites
 
-- Python 3.10+
+- Python 3.13 (what CI and production run; the hash-pinned lockfiles are compiled for it)
 - Node + pnpm (for the dashboard)
 - A Shodan API key for Bitcoin scanning ([shodan.io](https://account.shodan.io/)) —
   not needed for Nostr recon

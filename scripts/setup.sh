@@ -19,7 +19,7 @@ python_version=$(python3 --version 2>&1 | awk '{print $2}')
 echo "Found Python $python_version"
 
 # Check if version is 3.8 or higher
-required_version="3.8"
+required_version="3.11"
 if [[ "$(printf '%s\n' "$required_version" "$python_version" | sort -V | head -n1)" != "$required_version" ]]; then 
     echo "ERROR: Python 3.8 or higher is required" >&2
     exit 1
