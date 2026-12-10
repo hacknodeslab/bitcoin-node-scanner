@@ -57,6 +57,20 @@ def _dist_for_network(payload: Dict, network: str) -> Optional[Dict[str, int]]:
     return by_net.get(network, {})
 
 
+def find_entry(session: Session, cve_id: str) -> Optional[CVEEntry]:
+    """Catalog entry by id, ignoring case.
+
+    CVE ids are upper-case, but synthetic advisory ids end in a lower-case
+    hex hash (BCADV-20241008-f9553), so an upper-cased lookup misses them.
+    """
+    entry = session.get(CVEEntry, cve_id)
+    if entry is not None:
+        return entry
+    return session.scalars(
+        select(CVEEntry).where(func.upper(CVEEntry.cve_id) == cve_id.upper()).limit(1)
+    ).first()
+
+
 def exposure_series(
     session: Session,
     cve_id: str,
@@ -69,7 +83,7 @@ def exposure_series(
     Not servable: unknown id, or NVD-only without include_nvd_only (the router
     maps both to 404).
     """
-    entry = session.get(CVEEntry, cve_id)
+    entry = find_entry(session, cve_id)
     if entry is None:
         return None
     if entry.source not in ADVISORY_SOURCES and not include_nvd_only:

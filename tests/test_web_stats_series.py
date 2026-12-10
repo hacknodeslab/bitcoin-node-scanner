@@ -218,6 +218,24 @@ class TestCveExposure:
         assert resp.status_code == 200
         assert resp.json()["cve"] == "CVE-2025-62861"
 
+    def test_synthetic_advisory_id_with_lowercase_hash(self, client, db_session):
+        """BCADV ids end in a lower-case hash; any casing must find them."""
+        _seed_snapshots(db_session)
+        db_session.add(CVEEntry(
+            cve_id="BCADV-20241008-f9553", source="bitcoincore", severity="MEDIUM",
+            published=datetime(2024, 10, 8), fetched_at=datetime(2026, 12, 3, 6, 0),
+            affected_versions='[{"end_exc": "30.0"}]',
+        ))
+        db_session.commit()
+        for query in ("BCADV-20241008-f9553", "BCADV-20241008-F9553", "bcadv-20241008-f9553"):
+            resp = client.get(f"/api/v1/stats/series/cve-exposure?cve={query}")
+            assert resp.status_code == 200, query
+            assert resp.json()["cve"] == "BCADV-20241008-f9553"
+            assert resp.json()["points"]
+        resp = client.get(
+            "/api/v1/stats/series/cve-exposure?cve=BCADV-20241008-f9553&network=clearnet")
+        assert resp.status_code == 200
+
     def test_nvd_only_gated_behind_flag(self, client, db_session):
         _seed_cve(db_session, source="nvd")
         assert client.get(

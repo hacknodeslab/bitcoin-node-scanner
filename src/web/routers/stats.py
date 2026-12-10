@@ -354,7 +354,7 @@ def get_cve_exposure(
 
     from ...db.cve_exposure import exposure_series
 
-    result = exposure_series(db, cve.strip().upper(), days, network, include_nvd_only)
+    result = exposure_series(db, cve.strip(), days, network, include_nvd_only)
     if result is None:
         raise HTTPException(
             status_code=404,
