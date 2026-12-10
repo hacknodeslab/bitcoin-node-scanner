@@ -1,1 +1,238 @@
-placeholder
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>bns / scanner — trends (propuesta de mejora)</title>
+<style>
+  :root{
+    --color-primary:#F7931A; --color-bg:#0a0a0a; --color-surface:#141414;
+    --color-surface-2:#1a1a1a; --color-border:#2a2a2a; --color-border-dim:#1e1e1e;
+    --color-text:#e0e0e0; --color-text-dim:#aaaaaa; --color-muted:#888888;
+    --color-dim:#555555; --color-ok:#00ff9c; --color-warn:#ffb000;
+    --color-alert:#ff4444; --color-accent:#ff6fb5;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--color-bg);color:var(--color-text);
+       font:13px/1.55 ui-monospace,Menlo,Consolas,monospace}
+  header{padding:14px;border-bottom:1px solid var(--color-border);display:flex;gap:16px;align-items:baseline}
+  header b{color:var(--color-primary)}
+  header span{color:var(--color-dim);text-transform:uppercase;letter-spacing:.6px;font-size:11px}
+  main{padding:14px;max-width:1200px;margin:0 auto}
+  .card{background:var(--color-surface);border:1px solid var(--color-border);
+        padding:12px;margin-bottom:12px}
+  .card h2{margin:0 0 10px;font-size:11px;font-weight:500;letter-spacing:.6px;
+           text-transform:uppercase;color:var(--color-text-dim)}
+  .headline{font-size:22px}
+  .meta{font-size:11px;color:var(--color-dim)}
+  .meta .warn{color:var(--color-warn)}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  @media(max-width:900px){.grid{grid-template-columns:1fr}}
+  .legend{display:flex;flex-wrap:wrap;gap:4px 12px;padding-top:6px;font-size:11px}
+  .legend .item{display:flex;align-items:center;gap:5px;color:var(--color-text-dim)}
+  .legend .sw{width:8px;height:8px;display:inline-block}
+  .legend .val{color:var(--color-text)}
+  button{background:var(--color-surface-2);border:1px solid var(--color-border);
+         color:var(--color-text-dim);font:inherit;font-size:11px;padding:2px 8px;cursor:pointer}
+  button:hover{color:var(--color-text)}
+  .tooltip{position:absolute;top:0;right:0;border:1px solid var(--color-border);
+           background:var(--color-surface);padding:6px 8px;font-size:11px;
+           pointer-events:none;display:none}
+  .tooltip .t-dim{color:var(--color-dim)}
+  .tooltip .t-warn{color:var(--color-warn)}
+  .tooltip .row{display:flex;align-items:center;gap:6px}
+  .tooltip .row .sw{width:8px;height:8px;display:inline-block}
+  .tooltip .row b{margin-left:auto;padding-left:8px;font-weight:400}
+  svg{display:block;width:100%;height:auto}
+  .cardwrap{position:relative}
+  .pill{display:inline-block;border:1px solid var(--color-warn);color:var(--color-warn);
+        padding:0 4px;font-size:10px;letter-spacing:.6px}
+</style>
+</head>
+<body>
+<header>
+  <div><b>bns</b> / scanner</div>
+  <span>propuesta trends — sin dependencias, svg a mano (design D1)</span>
+</header>
+<main>
+
+  <!-- ============ 1. CVE EXPOSURE: leyenda con últimos valores + marker fuera de ventana ============ -->
+  <div class="card">
+    <h2>cve exposure (reachable core) — CVE-2026-117348</h2>
+    <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 16px;padding-bottom:8px">
+      <div>
+        <div class="headline">38.8%</div>
+        <div class="meta">≈9881 of 25466 reachable core nodes (0 pp vs ayer)</div>
+        <div class="meta">patch velocity: <span class="warn">-2.5 pp/week · 4 days of history — estimate is fragile</span></div>
+      </div>
+      <div class="meta" style="text-align:right">
+        <span class="pill">CVE</span> MEDIUM bitcoincore · disclosed 2026-11-20 · <u>advisory ↗</u> · csv ↓
+        <div>affected: 29.0–29.5, 30.0–30.4, 31.0–31.2</div>
+      </div>
+    </div>
+    <div class="cardwrap">
+      <div class="tooltip" id="tip1"></div>
+      <svg id="cve" viewBox="0 0 720 220" role="img"
+           aria-label="Share of reachable Core nodes affected over time"></svg>
+    </div>
+    <div class="legend" id="legend1"></div>
+    <div class="meta" style="margin-top:4px">bars = reachable core (denominator); marker = disclosure date; la línea punteada en el borde izquierdo es el <b>nuevo</b> indicador de marker fuera de ventana</div>
+  </div>
+
+  <div class="grid">
+    <!-- ============ 2. VERSION ADOPTION: stacked 100% con toggle ============ -->
+    <div class="card">
+      <h2>core version adoption — <button id="tgl" style="float:right">%</button></h2>
+      <div class="cardwrap">
+        <svg id="ver" viewBox="0 0 720 180" role="img"
+             aria-label="Core version distribution over reachable nodes"></svg>
+      </div>
+      <div class="legend" id="legend2"></div>
+      <div class="meta" style="margin-top:4px">stacked 100%: de un vistazo se ve quién sigue en releases antiguos — el toggle %/count es <b>nuevo</b></div>
+    </div>
+
+    <!-- ============ 3. NETWORK SPLIT: stacked con leyenda con valores ============ -->
+    <div class="card">
+      <h2>network split</h2>
+      <div class="cardwrap">
+        <svg id="net" viewBox="0 0 720 180" role="img"
+             aria-label="Reachable nodes per network over time"></svg>
+      </div>
+      <div class="legend" id="legend3"></div>
+      <div class="meta" style="margin-top:4px">la leyenda ahora muestra el último valor de cada serie — <b>nuevo</b></div>
+    </div>
+  </div>
+
+</main>
+<script>
+/* ---------- helpers ---------- */
+const NS='http://www.w3.org/2000/svg';
+const el=(t,a={})=>{const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);return e;};
+const txt=(x,y,s,a={})=>{const t=el('text',{x,y,fill:'#555555','font-size':9,...a});t.textContent=s;return t;};
+
+const W=720, H=220, P={t:8,r:8,b:20,l:44};
+
+function axis(svg,dates,max,h,fmt=v=>String(v),pct=false){
+  const ih=h-P.t-P.b, iw=W-P.l-P.r, n=dates.length;
+  [0,.5,1].forEach(f=>{
+    svg.appendChild(el('line',{x1:P.l,x2:W-P.r,y1:P.t+ih*f,y2:P.t+ih*f,stroke:'#1e1e1e'}));
+    svg.appendChild(txt(P.l-6,P.t+ih*f+3,fmt(max*(1-f))+(pct?'%':''),{'text-anchor':'end'}));
+  });
+  if(n>0){
+    svg.appendChild(txt(P.l,h-6,dates[0]));
+    svg.appendChild(txt(W-P.r,h-6,dates[n-1],{'text-anchor':'end'}));
+  }
+  return {ih,iw,n};
+}
+
+/* ---------- 1. CVE exposure ---------- */
+(function(){
+  const svg=document.getElementById('cve');
+  const dates=[]; for(let d=1;d<=30;d++) dates.push(`2026-11-${String(d).padStart(2,'0')}`);
+  for(let d=1;d<=10;d++) dates.push(`2026-12-${String(d).padStart(2,'0')}`);
+  const n=dates.length;
+  // simulated exposure decay after disclosure 2026-11-20
+  const total=dates.map((d,i)=>{const t=Math.max(0,i-19);return i<19?null:Math.max(20,52-1.9*t+Math.sin(i)*0.8);});
+  const onion=total.map(v=>v==null?null:v*0.62);
+  const denom=dates.map((_,i)=>18000+i*140+Math.sin(i/3)*300);
+
+  const {ih,iw}=axis(svg,dates,100,220,v=>Math.round(v*10)/10+'%',true);
+  const x=i=>P.l+(n<=1?iw/2:i/(n-1)*iw);
+  const y=v=>P.t+ih-v/100*ih;
+  const dmax=Math.max(...denom), by=v=>P.t+ih-v/dmax*ih;
+  const bw=Math.max(4,iw/(n-1)*0.4);
+  // denominator bars
+  denom.forEach((v,i)=>svg.appendChild(el('rect',{x:x(i)-bw/2,y:by(v),width:bw,height:P.t+ih-by(v),fill:'#888888',opacity:0.25})));
+  // disclosure marker: outside window → edge indicator on the left
+  const markerDate='2026-10-15';
+  const midx=dates.indexOf(markerDate);
+  if(midx>=0){
+    svg.appendChild(el('line',{x1:x(midx),x2:x(midx),y1:P.t,y2:P.t+ih,stroke:'#ffb000','stroke-dasharray':'4 3'}));
+    svg.appendChild(txt(x(midx)+4,P.t+9,'disclosure',{fill:'#ffb000'}));
+  }else{
+    // edge indicator (nuevo)
+    svg.appendChild(el('line',{x1:P.l,x2:P.l,y1:P.t,y2:P.t+ih,stroke:'#ffb000','stroke-dasharray':'4 3',opacity:.6}));
+    svg.appendChild(txt(P.l+4,P.t+9,'◀ disclosure',{fill:'#ffb000'}));
+  }
+  const line=(vals,color)=>{let d='';vals.forEach((v,i)=>{if(v==null)return;d+=(d?' L':'M')+` ${x(i)} ${y(v)}`;});svg.appendChild(el('path',{d,fill:'none',stroke:color,'stroke-width':1.5}));};
+  line(total,'#F7931A'); line(onion,'#00ff9c');
+
+  // legend with latest values (nuevo)
+  const leg=document.getElementById('legend1');
+  [['total','#F7931A',total],['onion','#00ff9c',onion]].forEach(([l,c,v])=>{
+    let li=n-1; while(li>=0&&v[li]==null)li--;
+    leg.insertAdjacentHTML('beforeend',
+      `<span class="item"><span class="sw" style="background:${c}"></span>${l}<span class="val">${li>=0?v[li].toFixed(1)+'%':'—'}</span></span>`);
+  });
+  leg.insertAdjacentHTML('beforeend',`<span class="item"><span class="sw" style="background:#888;opacity:.4"></span>reachable core<span class="val">${Math.round(denom[n-1])}</span></span>`);
+
+  // hover tooltip
+  const tip=document.getElementById('tip1');
+  svg.addEventListener('mousemove',e=>{
+    const r=svg.getBoundingClientRect();
+    const i=Math.max(0,Math.min(n-1,Math.round(((e.clientX-r.left)/r.width*W-P.l)/iw*(n-1))));
+    let h=`<div class="t-dim">${dates[i]}</div>`;
+    if(total[i]!=null)h+=`<div class="row"><span class="sw" style="background:#F7931A"></span>total<b>${total[i].toFixed(1)}%</b></div>`;
+    if(onion[i]!=null)h+=`<div class="row"><span class="sw" style="background:#00ff9c"></span>onion<b>${onion[i].toFixed(1)}%</b></div>`;
+    h+=`<div class="row"><span class="sw" style="background:#888;opacity:.4"></span>denominator<b>${Math.round(denom[i])}</b></div>`;
+    tip.innerHTML=h; tip.style.display='block';
+    svg.parentNode.querySelectorAll('.guide').forEach(g=>g.remove());
+    svg.appendChild(el('line',{class:'guide',x1:x(i),x2:x(i),y1:P.t,y2:P.t+ih,stroke:'#888888'}));
+  });
+  svg.addEventListener('mouseleave',()=>{tip.style.display='none';svg.querySelectorAll('.guide').forEach(g=>g.remove());});
+})();
+
+/* ---------- 2 & 3. stacked areas ---------- */
+function stacked(id,legId,series,dates,normalize){
+  const svg=document.getElementById(id);
+  const h=180, ih=h-P.t-P.b, iw=W-P.l-P.r, n=dates.length;
+  const totals=dates.map((_,i)=>series.reduce((s,x)=>s+(x.values[i]??0),0));
+  const max=normalize?100:Math.max(1,...totals);
+  axis(svg,dates,max,h,v=>normalize?Math.round(v):Math.round(v),normalize);
+  const x=i=>P.l+i/(n-1)*iw, y=v=>P.t+ih-v/max*ih;
+  const dv=(k,i)=>series[k].values[i]==null?null:(normalize?series[k].values[i]/totals[i]*100:series[k].values[i]);
+  series.forEach((_,k)=>{
+    let run=[];
+    const flush=()=>{ if(!run.length)return;
+      const pts=run.map(i=>[x(i),[...Array(k).keys()].reduce((s,j)=>s+(dv(j,i)??0),0)+(dv(k,i)??0)]);
+      const botp=[...run].reverse().map(i=>[x(i),[...Array(k).keys()].reduce((s,j)=>s+(dv(j,i)??0),0)]);
+      const p=`M ${pts.map(q=>q.join(' ')).join(' L ')} L ${botp.map(q=>q.join(' ')).join(' L ')} Z`;
+      svg.appendChild(el('path',{d:p,fill:series[k].color,opacity:.75}));
+      run=[];
+    };
+    dates.forEach((_,i)=>{ series.every(s=>s.values[i]!=null)?run.push(i):flush(); });
+    flush();
+  });
+  // legend with latest values
+  const leg=document.getElementById(legId);
+  series.forEach((s,k)=>{
+    let li=n-1; while(li>=0&&s.values[li]==null)li--;
+    const v=li>=0?(normalize?(s.values[li]/totals[li]*100).toFixed(1)+'%':Math.round(s.values[li])):'—';
+    leg.insertAdjacentHTML('beforeend',`<span class="item"><span class="sw" style="background:${s.color}"></span>${s.label}<span class="val">${v}</span></span>`);
+  });
+}
+
+const verDates=[]; for(let d=5;d<=30;d++)verDates.push(`2026-11-${String(d).padStart(2,'0')}`);
+for(let d=1;d<=10;d++)verDates.push(`2026-12-${String(d).padStart(2,'0')}`);
+const mk=(label,color,f)=> ({label,color,values:verDates.map((_,i)=>Math.max(0,Math.round(f(i))))});
+let verNormalize=true;
+const verSeries=[
+  mk('28.0.x','#F7931A',i=>520-i*6),
+  mk('28.1.x','#00ff9c',i=>420+Math.sin(i/4)*20),
+  mk('29.0.x','#ff6fb5',i=>380+Math.sin(i/5)*30),
+  mk('30.0.x','#ffb000',i=>300+i*3),
+  mk('31.0.x','#888888',i=>180+i*8),
+];
+function drawVer(){ stacked('ver','legend2',verSeries,verDates,verNormalize); }
+drawVer();
+document.getElementById('tgl').onclick=e=>{verNormalize=!verNormalize;e.target.textContent=verNormalize?'%':'count';drawVer();};
+
+const netSeries=[
+  mk('ipv4','#00ff9c',i=>9000+i*120),
+  mk('ipv6','#F7931A',i=>1400+i*30),
+  mk('onion','#ff6fb5',i=>900+i*12),
+  mk('i2p','#ffb000',()=>60),
+];
+stacked('net','legend3',netSeries,verDates,false);
+</script>
+</body>
+</html>
