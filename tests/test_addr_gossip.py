@@ -165,7 +165,8 @@ def test_prune_observations(db_session):
     db_session.commit()
     assert pruned == 1
     remaining = {o.address for o in db_session.query(AddrGossipObservation).all()}
-    assert "198.51.100.10" in remaining and "198.51.100.9" not in remaining
+    assert "198.51.100.10" in remaining
+    assert "198.51.100.9" not in remaining
 
 
 def test_run_import_from_local_dir(db_session, tmp_path, monkeypatch):
@@ -183,7 +184,8 @@ def test_run_import_from_local_dir(db_session, tmp_path, monkeypatch):
     assert summary["rejected"] == 0
     # second run: same file → 0 new
     summary2 = addr_gossip.run_import(db_session)
-    assert summary2["new"] == 0 and summary2["updated"] == 5
+    assert summary2["new"] == 0
+    assert summary2["updated"] == 5
 
 
 def test_fleet_metrics_window(db_session):
@@ -233,7 +235,8 @@ def test_fleets_endpoint_aggregates_only(client, db_session):
     assert fleets[28333]["label"] == "unknown"
     # no address string anywhere in the payload
     text = json.dumps(payload)
-    assert "198.51.100" not in text and ".onion" not in text
+    assert "198.51.100" not in text
+    assert ".onion" not in text
 
 
 # ---------------------------------------------------------------------------
@@ -260,12 +263,14 @@ def test_retention_and_window_days_env(monkeypatch):
 
 def test_parse_ts_variants():
     epoch = addr_gossip._parse_ts(1765400000)
-    assert epoch is not None and epoch.tzinfo is None
+    assert epoch is not None
+    assert epoch.tzinfo is None
     assert addr_gossip._parse_ts(0) is not None
     assert addr_gossip._parse_ts(10**20) is None  # overflow
     assert addr_gossip._parse_ts(TS1) is not None  # ISO_Z
     aware = addr_gossip._parse_ts("2026-12-10T06:00:00+01:00")
-    assert aware is not None and aware.hour == 5  # converted to naive UTC
+    assert aware is not None
+    assert aware.hour == 5  # converted to naive UTC
     assert addr_gossip._parse_ts("garbage") is None
     assert addr_gossip._parse_ts(None) is None
     assert addr_gossip._parse_ts({"x": 1}) is None

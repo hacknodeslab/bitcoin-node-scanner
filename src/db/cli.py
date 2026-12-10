@@ -34,6 +34,8 @@ from src.db.connection import is_database_configured, init_db, get_db_session
 from src.db.analysis import HistoricalAnalyzer
 from src.db.repositories import NodeRepository, VulnerabilityRepository, NostrRepository
 
+_DRY_RUN_NOTE = "(dry run — nothing written)"
+
 
 def cmd_stats(args):
     """Show database statistics."""
@@ -285,7 +287,7 @@ def cmd_import_sightings(args):
         return ", ".join(f"{k} {v}" for k, v in sorted(counts.items())) or "0"
 
     print("=" * 50)
-    print("IMPORT SIGHTINGS " + ("(dry run — nothing written)" if args.dry_run else "COMPLETE"))
+    print("IMPORT SIGHTINGS " + (_DRY_RUN_NOTE if args.dry_run else "COMPLETE"))
     print("=" * 50)
     print(f"  Sources:             {', '.join(result['sources']) or '-'}")
     print(f"  Addresses:           {result['addresses']}")
@@ -322,7 +324,7 @@ def cmd_import_addr_gossip(args):
         return 1
 
     print("=" * 50)
-    print("IMPORT ADDR GOSSIP " + ("(dry run — nothing written)" if args.dry_run else "COMPLETE"))
+    print("IMPORT ADDR GOSSIP " + (_DRY_RUN_NOTE if args.dry_run else "COMPLETE"))
     print("=" * 50)
     print(f"  Sources:             {', '.join(result['sources']) or '-'}")
     print(f"  Files:               {result['files']}")
@@ -608,7 +610,7 @@ def cmd_reclassify(args):
             session.commit()
 
     print("=" * 50)
-    print("RECLASSIFY " + ("(dry run — nothing written)" if args.dry_run else "COMPLETE"))
+    print("RECLASSIFY " + (_DRY_RUN_NOTE if args.dry_run else "COMPLETE"))
     print("=" * 50)
     print(f"  {'level':<10}{'before':>8}{'after':>8}")
     for level in RISK_LEVELS:

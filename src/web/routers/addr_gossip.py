@@ -7,7 +7,7 @@ and service-flags histogram over a sliding 7-day window. No individual
 address is ever returned, not even behind a risk token — gossip addresses are
 someone else's infrastructure data.
 """
-from typing import Dict, List, Optional
+from typing import Annotated, Dict, List, Optional
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
@@ -41,8 +41,10 @@ class FleetsResponse(BaseModel):
     warning: str = VANTAGE_WARNING
 
 
-@router.get("/addr-gossip/fleets", response_model=FleetsResponse)
-def get_addr_gossip_fleets(db: Session = Depends(get_db)) -> FleetsResponse:
+@router.get("/addr-gossip/fleets")
+def get_addr_gossip_fleets(
+    db: Annotated[Session, Depends(get_db)],
+) -> FleetsResponse:
     """7-day fleet aggregates from addr gossip (aggregates only, public)."""
     summary = fleets_summary(db, window_days(), fleet_ports())
     last_import = summary["last_import"]

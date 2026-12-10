@@ -132,8 +132,8 @@ def compute_snapshot_values(session: Session, now: Optional[datetime] = None) ->
             "last_import": (summary["last_import"].isoformat()
                             if summary["last_import"] else None),
         }
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("addr-gossip fleet summary unavailable: %s", exc)
 
     payload = {
         "version_dist": dict(version_dist.most_common()),
