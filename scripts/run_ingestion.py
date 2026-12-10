@@ -66,6 +66,10 @@ def _now() -> datetime:
 # a scanner stuck outside its lookup loop.
 DEFAULT_SCAN_MINUTES = 100
 SCAN_BACKSTOP_MINUTES = 10
+# Upper bound for INGESTION_SCAN_MINUTES: scan + backstop must leave the stages
+# before the scan (fetch, import-sightings) and after it room inside the
+# unit's 180 minutes.
+MAX_SCAN_MINUTES = 120
 
 
 def scan_minutes_from_env() -> int:
@@ -73,10 +77,15 @@ def scan_minutes_from_env() -> int:
     if not raw:
         return DEFAULT_SCAN_MINUTES
     try:
-        return max(1, int(raw))
+        minutes = max(1, int(raw))
     except ValueError:
         logger.warning("invalid INGESTION_SCAN_MINUTES=%r; using %d", raw, DEFAULT_SCAN_MINUTES)
         return DEFAULT_SCAN_MINUTES
+    if minutes > MAX_SCAN_MINUTES:
+        logger.warning("INGESTION_SCAN_MINUTES=%d exceeds %d; capping (unit timeout is 3h)",
+                       minutes, MAX_SCAN_MINUTES)
+        return MAX_SCAN_MINUTES
+    return minutes
 
 
 def _stage_env() -> dict:
@@ -86,21 +95,20 @@ def _stage_env() -> dict:
 
 
 def _run(cmd: List[str], log_file, timeout: Optional[float] = None) -> subprocess.CompletedProcess:
-    """Run a stage command; stdout/stderr go to the run log (and journal)."""
+    """Run a stage command with stdout/stderr written straight to the run log.
+
+    The child writes into the log file itself, so its progress lines are
+    visible while it runs and survive a timeout or a kill.
+    """
     logger.info("stage cmd: %s", " ".join(cmd))
+    log_file.flush()  # keep our earlier lines ahead of the child's
     try:
-        proc = subprocess.run(
-            cmd, cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        return subprocess.run(
+            cmd, cwd=REPO, stdout=log_file, stderr=subprocess.STDOUT,
             text=True, timeout=timeout, env=_stage_env(),
         )
-    except subprocess.TimeoutExpired as exc:
-        out = exc.stdout or ""
-        log_file.write(out.decode(errors="replace") if isinstance(out, bytes) else out)
+    finally:
         log_file.flush()
-        raise
-    log_file.write(proc.stdout or "")
-    log_file.flush()
-    return proc
 
 
 def _py(*args: str) -> List[str]:

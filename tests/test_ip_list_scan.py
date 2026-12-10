@@ -265,6 +265,18 @@ class TestIpListRobustness:
             scanner._restore_stop_handler(previous)
         assert signal.getsignal(signal.SIGTERM) == before
 
+    def test_dump_is_saved_while_stop_handler_is_installed(self, scanner, tmp_path, monkeypatch):
+        import signal
+        before = signal.getsignal(signal.SIGTERM)
+        seen = []
+        monkeypatch.setattr(scanner, "save_raw_data",
+                            lambda: seen.append(signal.getsignal(signal.SIGTERM)))
+        scanner.api.host.side_effect = _host_side_effect
+        scanner.api.info.return_value = {"query_credits": 1, "scan_credits": 1, "plan": "dev"}
+        scanner.run_ip_list_scan(_write(tmp_path, ["2.2.2.2"]), rate=0)
+        assert len(seen) == 1 and seen[0] != before  # our handler, not the default
+        assert signal.getsignal(signal.SIGTERM) == before  # restored afterwards
+
     def test_progress_line(self, scanner, tmp_path, monkeypatch):
         import src.scanner as mod
         monkeypatch.setattr(mod, "IP_LIST_PROGRESS_EVERY", 1)

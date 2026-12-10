@@ -256,6 +256,35 @@ class TestScanTimeBudget:
         monkeypatch.setenv("INGESTION_SCAN_MINUTES", "soon")
         assert run_ingestion.scan_minutes_from_env() == run_ingestion.DEFAULT_SCAN_MINUTES
 
+    def test_budget_is_capped_below_unit_timeout(self, env, monkeypatch):
+        monkeypatch.setenv("INGESTION_SCAN_MINUTES", "180")
+        assert run_ingestion.scan_minutes_from_env() == run_ingestion.MAX_SCAN_MINUTES
+        assert (run_ingestion.MAX_SCAN_MINUTES + run_ingestion.SCAN_BACKSTOP_MINUTES) * 60 < 3 * 3600
+
+    def test_stage_output_streams_to_log_while_running(self, env, tmp_path):
+        log_path = tmp_path / "run.log"
+        with open(log_path, "w") as log_file:
+            log_file.write("before\n")
+            proc = run_ingestion._run(
+                [sys.executable, "-c",
+                 "import pathlib,sys; print('child'); sys.stdout.flush();"
+                 f" print('seen' if 'child' in pathlib.Path({str(log_path)!r}).read_text() else 'buffered')"],
+                log_file,
+            )
+        assert proc.returncode == 0
+        assert log_path.read_text().splitlines() == ["before", "child", "seen"]
+
+    def test_timed_out_stage_keeps_its_output(self, env, tmp_path):
+        log_path = tmp_path / "run.log"
+        with open(log_path, "w") as log_file:
+            with pytest.raises(run_ingestion.subprocess.TimeoutExpired):
+                run_ingestion._run(
+                    [sys.executable, "-c",
+                     "import time; print('progress', flush=True); time.sleep(30)"],
+                    log_file, timeout=2,
+                )
+        assert "progress" in log_path.read_text()
+
     def test_stage_output_is_unbuffered(self, env, monkeypatch):
         calls, seen = [], []
         monkeypatch.setattr(run_ingestion.subprocess, "run",

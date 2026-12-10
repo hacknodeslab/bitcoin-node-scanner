@@ -881,18 +881,21 @@ class BitcoinNodeScanner:
         self.log("=" * 80)
         self.get_account_info()
 
+        # The handler stays installed until the dump is on disk: a SIGTERM
+        # while it is being written must not lose the lookups already done.
         previous = self._install_stop_handler()
         try:
             summary = self.scan_from_ip_list(
                 path, max_ips=max_ips, rate=rate, source_tag=source_tag,
                 deadline_sec=deadline_sec,
             )
+            # The JSON dump is written even for an empty run (the run
+            # completed; an empty list is its result).
+            self.save_raw_data()
         finally:
             self._restore_stop_handler(previous)
 
-        # The JSON dump is written even for an empty run (the run completed;
-        # an empty list is its result). Stats/report only when there is data.
-        self.save_raw_data()
+        # Stats/report only when there is data.
         if self.results:
             stats = self.generate_statistics()
             self.save_statistics(stats)
