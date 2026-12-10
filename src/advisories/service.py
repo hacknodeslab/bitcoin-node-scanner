@@ -108,8 +108,12 @@ def merge_into_catalog(session: Session, advisories: Dict[str, Advisory]) -> int
         # The advisory's disclosure date wins on update too, not just on
         # insert: it drives the exposure series' "disclosure" marker.
         row.published = datetime(adv.published.year, adv.published.month, adv.published.day)
-        row.source = "bitcoincore" if row.source == "bitcoincore" else "both"
-        if not row.description:
+        advisory_only = row.source == "bitcoincore"
+        row.source = "bitcoincore" if advisory_only else "both"
+        # The advisory is the only description source for advisory-only rows,
+        # so it is rewritten each time (repairs text stored before the UTF-8
+        # decoding fix). Rows NVD also covers keep NVD's description.
+        if advisory_only or not row.description:
             row.description = adv.description
         row.fetched_at = now
     session.commit()

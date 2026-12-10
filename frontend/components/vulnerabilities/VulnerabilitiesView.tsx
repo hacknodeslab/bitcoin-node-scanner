@@ -99,6 +99,34 @@ function formatDate(iso: string | null): string {
   return iso.slice(0, 10);
 }
 
+/** Catalog id we mint for a bitcoincore.org advisory that has no CVE
+    (BCADV-YYYYMMDD-xxxxx, src/advisories/service.py): no NVD page exists. */
+function isSyntheticId(cveId: string): boolean {
+  return cveId.startsWith("BCADV-");
+}
+
+function CveDetails({ entry }: { entry: CVEEntryOut }) {
+  if (!entry.description && !entry.advisory_url) return null;
+  return (
+    <div className="flex flex-col gap-[6px] pb-[10px]" data-testid={`cve-details-${entry.cve_id}`}>
+      {entry.description ? (
+        <p className="text-body-sm text-text-dim">{entry.description}</p>
+      ) : null}
+      {entry.advisory_url ? (
+        <a
+          href={entry.advisory_url}
+          target="_blank"
+          rel="noreferrer"
+          className="text-meta text-dim hover:text-text"
+          data-testid={`cve-advisory-link-${entry.cve_id}`}
+        >
+          Read the advisory on bitcoincore.org ↗
+        </a>
+      ) : null}
+    </div>
+  );
+}
+
 function nvdHref(cveId: string): string {
   return `https://nvd.nist.gov/vuln/detail/${encodeURIComponent(cveId)}`;
 }
@@ -309,6 +337,15 @@ export function VulnerabilitiesView(props: VulnerabilitiesViewProps = {}) {
                     >
                       {e.cve_id}
                     </a>
+                    {isSyntheticId(e.cve_id) && (
+                      <span
+                        className="text-meta text-dim uppercase tracking-[0.3px]"
+                        title="Bitcoin Core security advisory with no CVE assigned. The id is ours; the advisory page on bitcoincore.org describes the issue."
+                        data-testid={`cve-no-cve-${e.cve_id}`}
+                      >
+                        no CVE
+                      </span>
+                    )}
                     {e.advisory_url && e.source === "both" && (
                       <a
                         href={nvdHref(e.cve_id)}
@@ -333,6 +370,7 @@ export function VulnerabilitiesView(props: VulnerabilitiesViewProps = {}) {
                 </TableRow>
                 {isOpen ? (
                   <TableExpandedRow state={SEVERITY_RANK[e.severity?.toUpperCase() ?? ""] >= 3 ? "alert" : "warn"}>
+                    <CveDetails entry={e} />
                     <AffectedNodesPanel cveId={e.cve_id} />
                   </TableExpandedRow>
                 ) : null}

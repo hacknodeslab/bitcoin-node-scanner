@@ -26,6 +26,21 @@ RETRIES = 3
 _SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9_.-]")
 
 
+# UTF-8 bytes that were read as ISO-8859-1: "â\x80\x99" for ’, "Â\xa0" for a
+# no-break space. Pages cached before the decoding fix look like this.
+_MOJIBAKE_MARKERS = ("\u00e2\u0080", "\u00c2\u00a0", "\u00c3")
+
+
+def repair_mojibake(text: str) -> str:
+    """Undo a UTF-8-read-as-Latin-1 decode; return text unchanged otherwise."""
+    if not any(m in text for m in _MOJIBAKE_MARKERS):
+        return text
+    try:
+        return text.encode("latin-1").decode("utf-8")
+    except (UnicodeEncodeError, UnicodeDecodeError):
+        return text  # not (purely) mojibake: leave it alone
+
+
 class AdvisoryFetchError(Exception):
     """bitcoincore.org could not be reached or answered with an error."""
 
@@ -57,7 +72,9 @@ class AdvisoryClient:
                 last = exc
             else:
                 if resp.status_code == 200:
-                    return resp.text
+                    # bitcoincore.org serves UTF-8 without a charset in
+                    # Content-Type, so requests would guess ISO-8859-1.
+                    return resp.content.decode("utf-8", errors="replace")
                 last = AdvisoryFetchError(f"HTTP {resp.status_code} for {path}")
                 if resp.status_code < 500:
                     break
@@ -79,7 +96,7 @@ class AdvisoryClient:
             with open(cached, encoding="utf-8") as fh:
                 text = fh.read()
             if text.strip():
-                return text
+                return repair_mojibake(text)
         except OSError:
             pass
         text = self._get(path)

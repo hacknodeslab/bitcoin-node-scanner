@@ -177,4 +177,23 @@ describe("VulnerabilitiesView", () => {
     expect((screen.getByTestId("cve-link-CVE-2018-17144") as HTMLAnchorElement).href)
       .toContain("nvd.nist.gov");
   });
+
+  it("marks advisories without a CVE and shows their description and advisory link", () => {
+    const url = "https://bitcoincore.org/en/2024/10/08/disclose-large-inv-to-send/";
+    const items = [
+      { ...cveEntry("BCADV-20241008-f9553", "bitcoincore", url),
+        description: "Disclosure of DoS due to inv-to-send sets growing too large." },
+      cveEntry("CVE-2018-17144", "nvd", null),
+    ];
+    render(<VulnerabilitiesView items={items} />);
+
+    expect(screen.getByTestId("cve-no-cve-BCADV-20241008-f9553")).toBeTruthy();
+    expect(screen.queryByTestId("cve-no-cve-CVE-2018-17144")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("cve-row-BCADV-20241008-f9553"));
+    const details = screen.getByTestId("cve-details-BCADV-20241008-f9553");
+    expect(details.textContent).toContain("inv-to-send");
+    expect((within(details).getByTestId("cve-advisory-link-BCADV-20241008-f9553") as HTMLAnchorElement).href)
+      .toBe(url);
+  });
 });
