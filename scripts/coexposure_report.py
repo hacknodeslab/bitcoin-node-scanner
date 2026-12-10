@@ -117,6 +117,7 @@ def summarise(rows: Iterable[tuple]) -> dict:
         "checked_range": None,
         "any_extra": 0,
         "extra_count": Counter(),
+        "sig_nodes": Counter(),
         "svc_nodes": Counter(),
         "port_nodes": Counter(),
         "ssh_ver": Counter(),
@@ -149,6 +150,10 @@ def summarise(rows: Iterable[tuple]) -> dict:
         s["extra_count"][min(len(others), EXTRA_CAP)] += 1
         if others:
             s["any_extra"] += 1
+            sig = tuple(sorted({svc.get("port") for svc in others
+                                if svc.get("port") is not None}))
+            if sig:
+                s["sig_nodes"][sig] += 1
         mods, extra_ports = set(), set()
         for svc in others:
             mod = (svc.get("service") or "?").lower()
@@ -190,6 +195,9 @@ def render(s: dict) -> str:
     out += [f"  {m:20s} {pct(c)}" for m, c in s["svc_nodes"].most_common(25)]
     out.append("\ntop extra ports (nodes):")
     out += [f"  {str(p):8s} {pct(c)}" for p, c in s["port_nodes"].most_common(25)]
+    out.append("\ntop extra port sets (nodes; exact combination):")
+    out += [f"  {'+'.join(map(str, sig)):24s} {pct(c)}"
+            for sig, c in s["sig_nodes"].most_common(25)]
     out.append("\nSSH product/version (services):")
     out += [f"  {v[:50]:50s} {c}" for v, c in s["ssh_ver"].most_common(25)]
     out.append("\nHTTP products (services):")

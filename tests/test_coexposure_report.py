@@ -107,6 +107,7 @@ def test_summarise(db_file):
     assert s["checked_range"] == ("2026-12-01", "2026-12-05")
     assert s["any_extra"] == 2
     assert s["extra_count"] == {2: 2, 0: 1}  # corrupt JSON row skipped
+    assert s["sig_nodes"] == {(22, 80): 1, (22, 443): 1}
     assert s["svc_nodes"] == {"ssh": 2, "http": 1, "https": 1}
     assert s["port_nodes"] == {22: 2, 80: 1, 443: 1}
     assert s["ssh_ver"] == {"OpenSSH 8.9p1 Ubuntu-3ubuntu0.10": 1, "(no banner)": 1}
@@ -138,6 +139,7 @@ def test_main_prints_aggregates_only(db_file, capsys, monkeypatch):
     assert "clearnet nodes: 5" in out
     assert "shodan_checked_at range: 2026-12-01 .. 2026-12-05" in out
     assert "CVE-2024-6387" in out
+    assert "22+80" in out and "22+443" in out  # port-set signatures
     assert TEST_IP_PREFIX not in out  # never prints IPs
 
 
