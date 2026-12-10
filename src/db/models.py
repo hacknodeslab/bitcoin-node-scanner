@@ -173,6 +173,34 @@ class NodeSighting(Base):
     )
 
 
+class AddrGossipObservation(Base):
+    """Aggregated ADDR/ADDRV2 observation from peer-observer (openspec
+    addr-gossip-export). One row per (address, port, services, source, day):
+    each daily export is a full snapshot of its day, so re-importing a file
+    upserts in place and is idempotent by construction. These addresses are
+    mostly unreachable gossip, so they are never joined into nodes; raw rows
+    are pruned after 7 days (docs/data-policy.md)."""
+    __tablename__ = 'addr_gossip_observations'
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    address: Mapped[str] = mapped_column(String(100), nullable=False)
+    port: Mapped[int] = mapped_column(Integer, nullable=False)
+    # '' (not NULL) when absent, so the unique tuple holds on SQLite
+    services: Mapped[str] = mapped_column(String(50), nullable=False, default='')
+    day: Mapped[str] = mapped_column(String(10), nullable=False)  # YYYY-MM-DD UTC
+    first_seen: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    last_seen: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    times_seen: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    source: Mapped[str] = mapped_column(String(40), nullable=False)
+
+    __table_args__ = (
+        Index('uq_addr_gossip_tuple', 'address', 'port', 'services', 'source', 'day',
+              unique=True),
+        Index('idx_addr_gossip_port', 'port'),
+        Index('idx_addr_gossip_last_seen', 'last_seen'),
+    )
+
+
 class Scan(Base):
     """Model representing a scanning session."""
     __tablename__ = 'scans'

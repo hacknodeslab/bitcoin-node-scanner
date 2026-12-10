@@ -139,3 +139,28 @@ class TestSnapshotRepositoryDates:
         repo.upsert({"date": "2026-12-02", "created_at": datetime(2026, 12, 2)})
         db_session.commit()
         assert repo.get_dates() == ["2026-12-01", "2026-12-02"]
+
+
+class TestAddrGossipSnapshotPayload:
+    def test_fleets_error_omits_key(self, db_session, monkeypatch):
+        """Old backups / broken gossip table: the key is omitted, not fatal."""
+        import src.db.repositories.addr_gossip_repository as ag_repo
+        from src.db import snapshot
+
+        def boom(*args, **kwargs):
+            raise RuntimeError("no table")
+        monkeypatch.setattr(ag_repo, "fleets_summary", boom)
+        values = snapshot.compute_snapshot_values(db_session)
+        assert "addr_gossip_fleets" not in __import__("json").loads(
+            values["payload_json"])
+
+    def test_fleets_populated(self, db_session, monkeypatch):
+        import json
+        from src.db import snapshot
+        values = snapshot.compute_snapshot_values(db_session)
+        payload = json.loads(values["payload_json"])
+        fleets = payload["addr_gossip_fleets"]
+        assert fleets["window_days"] == 7
+        assert fleets["last_import"] is None
+        assert {f["port"] for f in fleets["fleets"]} == {
+            58333, 39388, 9333, 28333}

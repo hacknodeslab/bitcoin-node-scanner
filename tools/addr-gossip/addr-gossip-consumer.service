@@ -1,0 +1,16 @@
+[Unit]
+Description=peer-observer addr-gossip consumer (openspec addr-gossip-export)
+After=network-online.target
+
+[Service]
+# Adjust LOGGER to the installed peer-observer logger binary and NATS address.
+Environment=LOGGER=/opt/peer-observer/target/release/logger
+Environment=NATS_ADDRESS=127.0.0.1:1234
+ExecStart=/bin/sh -c "${LOGGER} --nats-address ${NATS_ADDRESS} --messages | /usr/bin/python3 /opt/addr-gossip/addr_gossip_tool.py consume --state /var/lib/addr-gossip/state.json"
+Restart=always
+RestartSec=10
+# Run as the same unprivileged user as the other peer-observer tools.
+#User=peerobserver
+
+[Install]
+WantedBy=multi-user.target

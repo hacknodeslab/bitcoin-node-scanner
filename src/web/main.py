@@ -11,7 +11,7 @@ from fastapi.responses import RedirectResponse
 
 from ..db.connection import init_db
 from . import l402
-from .routers import credits, data, nodes, stats, scans, trends, vulnerabilities, csrf, nostr, enrichment
+from .routers import addr_gossip, credits, data, nodes, stats, scans, trends, vulnerabilities, csrf, nostr, enrichment
 
 # Load .env so `python -m src.web.main` works standalone (mirrors src/scanner.py).
 load_dotenv(find_dotenv(), override=True)
@@ -70,6 +70,7 @@ app.include_router(l402.router, prefix="/api/v1")
 app.include_router(trends.router, prefix="/api/v1")
 app.include_router(credits.router, prefix="/api/v1")
 app.include_router(data.router, prefix="/api/v1")
+app.include_router(addr_gossip.router, prefix="/api/v1")
 
 @app.get("/", include_in_schema=False)
 def dashboard():
