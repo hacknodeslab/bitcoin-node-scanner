@@ -11,7 +11,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from src.advisories import service as adv_service
-from src.advisories.client import AdvisoryClient, AdvisoryFetchError
+from src.advisories.client import AdvisoryClient, AdvisoryFetchError, repair_mojibake
 from src.advisories.parser import (
     Advisory,
     advisory_paths,
@@ -154,6 +154,7 @@ def _resp(status, text=""):
     r = MagicMock()
     r.status_code = status
     r.text = text
+    r.content = text.encode("utf-8")
     return r
 
 
@@ -360,3 +361,64 @@ def test_nvd_refresh_survives_advisory_outage(session):
         result = NVDService(session).get_vulnerabilities()
     assert {r.cve_id for r in result} >= {"CVE-2025-0001"}
     failing.assert_called_once()
+
+
+# --------------------------------------------------------------------------
+# Encoding: bitcoincore.org sends UTF-8 with no charset in Content-Type
+# --------------------------------------------------------------------------
+
+_UTF8_PAGE = (
+    '<div class="e-content"><p>Before Bitcoin Core v25.0, the node\u2019s sets '
+    'could grow too large.</p><p>This issue is considered\u00a0Medium\u00a0severity.</p></div>'
+)
+
+
+def test_page_is_decoded_as_utf8_even_without_charset(tmp_path):
+    http = MagicMock()
+    resp = _resp(200)
+    resp.content = _UTF8_PAGE.encode("utf-8")
+    resp.text = resp.content.decode("latin-1")  # what requests would guess
+    http.get.return_value = resp
+    client = AdvisoryClient(cache_dir=str(tmp_path), session=http, delay=0)
+    assert client.fetch_page("/en/2024/10/08/x/") == _UTF8_PAGE
+
+
+def test_mojibake_cache_is_repaired_and_severity_parsed(tmp_path):
+    client = AdvisoryClient(cache_dir=str(tmp_path), session=MagicMock(), delay=0)
+    path = "/en/2024/10/08/x/"
+    garbled = _UTF8_PAGE.encode("utf-8").decode("latin-1")
+    with open(client._cache_path(path), "w", encoding="utf-8") as fh:
+        fh.write(garbled)
+    html = client.fetch_page(path)
+    assert html == _UTF8_PAGE
+    adv = parse_advisory(html, path, date(2024, 10, 8))
+    assert adv.severity == "MEDIUM"
+    assert "node\u2019s" in adv.description
+
+
+def test_repair_leaves_clean_text_alone():
+    assert repair_mojibake(_UTF8_PAGE) == _UTF8_PAGE
+    assert repair_mojibake("plain ascii") == "plain ascii"
+    assert repair_mojibake("S\u00e3o Paulo \u2014 ok") == "S\u00e3o Paulo \u2014 ok"
+
+
+@pytest.mark.advisory_source
+def test_advisory_only_description_is_rewritten_but_nvd_text_kept(session):
+    """Text stored before the UTF-8 fix must be repaired on the next merge."""
+    def adv(url, cve_id, description):
+        return Advisory(url=url, published=date(2024, 10, 8), title="t", cve_id=cve_id,
+                        severity="MEDIUM", affected_versions=[{"end_exc": "25.0"}],
+                        description=description)
+
+    only = adv("/en/2024/10/08/disclose-large-inv-to-send/", None, "the nodeâ\u0080\u0099s sets")
+    both = adv("/en/2024/10/08/other/", "CVE-2024-0001", "advisory text")
+    adv_service.merge_into_catalog(session, {"BCADV-20241008-f9553": only, "CVE-2024-0001": both})
+    session.get(CVEEntryModel, "CVE-2024-0001").source = "both"
+    session.get(CVEEntryModel, "CVE-2024-0001").description = "NVD text"
+    session.commit()
+
+    only.description = "the node’s sets"
+    both.description = "advisory text, newer"
+    adv_service.merge_into_catalog(session, {"BCADV-20241008-f9553": only, "CVE-2024-0001": both})
+    assert session.get(CVEEntryModel, "BCADV-20241008-f9553").description == "the node’s sets"
+    assert session.get(CVEEntryModel, "CVE-2024-0001").description == "NVD text"
