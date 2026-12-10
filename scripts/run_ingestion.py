@@ -32,7 +32,7 @@ import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import List, Optional
 
@@ -115,11 +115,23 @@ def _py(*args: str) -> List[str]:
     return [sys.executable, *args]
 
 
+# File mtimes come from the kernel's coarse clock and can trail
+# datetime.now() by a few milliseconds; a dump written right after `started`
+# must still count.
+DUMP_MTIME_SLACK = timedelta(seconds=2)
+
+
+def _mtime_utc(path: Path) -> datetime:
+    # Naive UTC, like _now(): a local-time mtime would be hours off on a host
+    # whose timezone is not UTC.
+    return datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).replace(tzinfo=None)
+
+
 def _new_scan_dump(started: datetime) -> Optional[Path]:
     """The nodes_*.json written by the scan stage after `started`."""
     dumps = sorted(RAW_DIR.glob("nodes_*.json"), key=lambda p: p.stat().st_mtime)
     for path in reversed(dumps):
-        if datetime.fromtimestamp(path.stat().st_mtime) >= started:
+        if _mtime_utc(path) >= started - DUMP_MTIME_SLACK:
             return path
     return None
 
