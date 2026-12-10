@@ -359,3 +359,31 @@ class TestRefreshNvd:
 
         assert refresh_nvd.main() == 0
         assert "2 CVE entries" in capsys.readouterr().out
+
+
+class TestNewScanDump:
+    """The dump lookup must not depend on clock granularity or the host TZ."""
+
+    def test_dump_with_mtime_slightly_before_start_is_found(self, env):
+        raw = run_ingestion.RAW_DIR
+        raw.mkdir(parents=True, exist_ok=True)
+        dump = raw / "nodes_x.json"
+        dump.write_text("[]")
+        started = run_ingestion._mtime_utc(dump) + run_ingestion.timedelta(milliseconds=5)
+        assert run_ingestion._new_scan_dump(started) == dump
+
+    def test_old_dump_is_ignored_whatever_the_timezone(self, env, monkeypatch):
+        import time
+        raw = run_ingestion.RAW_DIR
+        raw.mkdir(parents=True, exist_ok=True)
+        old = raw / "nodes_old.json"
+        old.write_text("[]")
+        hour_ago = time.time() - 3000  # 50 min: newer than "now" if read as Madrid time
+        os.utime(old, (hour_ago, hour_ago))
+        monkeypatch.setenv("TZ", "Europe/Madrid")
+        time.tzset()
+        try:
+            assert run_ingestion._new_scan_dump(run_ingestion._now()) is None
+        finally:
+            monkeypatch.delenv("TZ")
+            time.tzset()
