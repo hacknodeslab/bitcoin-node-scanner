@@ -59,13 +59,45 @@ def _now() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-def _run(cmd: List[str], log_file) -> subprocess.CompletedProcess:
+# The scan stage gets a deadline well inside the unit's TimeoutStartSec=3h, so
+# the stages after it (db-import, reclassify, link-cves, enrichment and the
+# daily snapshot) always run (issue #105). The scanner stops itself at the
+# deadline and still writes its dump; the subprocess timeout is a backstop for
+# a scanner stuck outside its lookup loop.
+DEFAULT_SCAN_MINUTES = 100
+SCAN_BACKSTOP_MINUTES = 10
+
+
+def scan_minutes_from_env() -> int:
+    raw = os.getenv("INGESTION_SCAN_MINUTES", "").strip()
+    if not raw:
+        return DEFAULT_SCAN_MINUTES
+    try:
+        return max(1, int(raw))
+    except ValueError:
+        logger.warning("invalid INGESTION_SCAN_MINUTES=%r; using %d", raw, DEFAULT_SCAN_MINUTES)
+        return DEFAULT_SCAN_MINUTES
+
+
+def _stage_env() -> dict:
+    # Unbuffered child output: a stage killed mid-run must not lose its log
+    # lines (they used to vanish with the pipe buffer).
+    return {**os.environ, "PYTHONUNBUFFERED": "1"}
+
+
+def _run(cmd: List[str], log_file, timeout: Optional[float] = None) -> subprocess.CompletedProcess:
     """Run a stage command; stdout/stderr go to the run log (and journal)."""
     logger.info("stage cmd: %s", " ".join(cmd))
-    proc = subprocess.run(
-        cmd, cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        text=True, timeout=None,
-    )
+    try:
+        proc = subprocess.run(
+            cmd, cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, timeout=timeout, env=_stage_env(),
+        )
+    except subprocess.TimeoutExpired as exc:
+        out = exc.stdout or ""
+        log_file.write(out.decode(errors="replace") if isinstance(out, bytes) else out)
+        log_file.flush()
+        raise
     log_file.write(proc.stdout or "")
     log_file.flush()
     return proc
@@ -134,7 +166,8 @@ def run(dry_run: bool = False, full: bool = False, now=None) -> int:
     with open(log_path, "w") as log_file:
         logger.info("ingestion run %s started (log %s)", ts, log_path)
 
-        def stage(name: str, cmd: List[str], skip_reason: Optional[str] = None) -> bool:
+        def stage(name: str, cmd: List[str], skip_reason: Optional[str] = None,
+                  timeout: Optional[float] = None) -> bool:
             """Run one stage; record the outcome; return ok."""
             if skip_reason:
                 results.append(StageResult(name, ok=False, skipped=True, detail=skip_reason))
@@ -145,7 +178,7 @@ def run(dry_run: bool = False, full: bool = False, now=None) -> int:
                 results.append(StageResult(name, ok=True, detail="dry-run"))
                 return True
             try:
-                proc = _run(cmd, log_file)
+                proc = _run(cmd, log_file, timeout=timeout)
                 ok = proc.returncode == 0
             except Exception as exc:  # timeout/OS errors count as failed
                 logger.error("stage %s crashed: %s", name, exc)
@@ -176,6 +209,8 @@ def run(dry_run: bool = False, full: bool = False, now=None) -> int:
                        "--source-tag", "peer-sightings")
         if max_ips:
             scan_cmd += ["--max-ips", str(max_ips)]
+        scan_minutes = scan_minutes_from_env()
+        scan_cmd += ["--deadline-minutes", str(scan_minutes)]
         if not fetch_ok:
             scan_skip = "fetch-peers failed"
         elif not dry_run and not _has_entries(ips_file):
@@ -183,7 +218,8 @@ def run(dry_run: bool = False, full: bool = False, now=None) -> int:
         else:
             scan_skip = None
         scan_started = _now()
-        scan_ok = stage("scan-ips", scan_cmd, scan_skip)
+        scan_ok = stage("scan-ips", scan_cmd, scan_skip,
+                        timeout=(scan_minutes + SCAN_BACKSTOP_MINUTES) * 60)
 
         # 4. db-import of the dump written by the scan
         dump = _new_scan_dump(scan_started) if scan_ok else None

@@ -51,6 +51,22 @@ Prerequisites in `~/bitcoin-node-scanner/.env` on the CT: `SHODAN_API_KEY`,
 and `MAXMIND_LICENSE_KEY` for the geo timer. Optional `INGESTION_MAX_IPS`
 caps the scan volume of timer runs.
 
+### Time budget (the unit is killed at `TimeoutStartSec=3h`)
+
+The Shodan scan is the only stage whose length depends on the backlog, so it
+runs under its own deadline: `INGESTION_SCAN_MINUTES` (default 100). The
+scanner stops at the deadline, or on SIGTERM, still writes its dump, and
+`db-import` loads the lookups done so far. Candidates are ordered never-checked
+first, so the backlog drains over successive runs. A subprocess timeout 10
+minutes later is the backstop. Either way the remaining stages, including the
+daily snapshot, still run.
+
+Each Shodan request has a timeout too: `SHODAN_TIMEOUT` seconds (default 20).
+A timeout counts as a lookup error, and that IP stays a candidate for the next
+run. Stage output is unbuffered, and the scanner logs a progress line (count,
+errors, s/IP) every 250 lookups, so a slow run can be told apart from a stuck
+one in `output/logs/ingestion-*.log`.
+
 ## Credit budget first
 
 Host lookups in `--ips` mode are credit-free per the scanner docs, but the

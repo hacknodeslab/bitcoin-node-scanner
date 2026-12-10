@@ -181,3 +181,102 @@ def test_quick_mode_honors_no_enrich(monkeypatch):
     scanner_mod.main()
     assert calls["enrich"] is False
     assert calls["max_enrichments"] == 50
+
+
+class TestIpListRobustness:
+    """Issue #105: bounded requests, deadline, clean stop, visible progress."""
+
+    def test_request_timeout_is_applied_by_default(self):
+        import requests
+        from types import SimpleNamespace
+        from src.scanner import apply_request_timeout
+
+        session = requests.Session()
+        seen = {}
+
+        def fake_request(method, url, **kwargs):
+            seen.update(kwargs)
+            return "resp"
+        session.request = fake_request
+        api = SimpleNamespace(_session=session)
+        apply_request_timeout(api, 7)
+        assert session.get("https://api.shodan.io/x") == "resp"
+        assert seen["timeout"] == 7
+        session.get("https://api.shodan.io/x", timeout=3)
+        assert seen["timeout"] == 3  # an explicit timeout wins
+
+    def test_real_client_gets_a_timeout(self, monkeypatch):
+        """BitcoinNodeScanner's own shodan client sends the default timeout."""
+        import requests
+        from src.scanner import DEFAULT_SHODAN_TIMEOUT
+        from src.scanner import BitcoinNodeScanner as S
+        monkeypatch.delenv("SHODAN_TIMEOUT", raising=False)
+        seen = {}
+        # Patch the class before the scanner wraps its session's bound method.
+        monkeypatch.setattr(requests.Session, "request",
+                            lambda self, method, url, **kw: seen.update(kw) or "resp")
+        s = S(api_key="test-key")
+        assert s.api._session.get("https://api.shodan.io/x") == "resp"
+        assert seen["timeout"] == DEFAULT_SHODAN_TIMEOUT
+
+    def test_timeout_env(self, monkeypatch):
+        from src.scanner import DEFAULT_SHODAN_TIMEOUT, shodan_timeout_from_env
+        monkeypatch.setenv("SHODAN_TIMEOUT", "5")
+        assert shodan_timeout_from_env() == 5
+        for bad in ("", "x", "0", "-3"):
+            monkeypatch.setenv("SHODAN_TIMEOUT", bad)
+            assert shodan_timeout_from_env() == DEFAULT_SHODAN_TIMEOUT
+
+    def test_deadline_stops_and_reports(self, scanner, tmp_path, monkeypatch):
+        import src.scanner as mod
+        clock = iter(range(0, 10_000, 6))
+        monkeypatch.setattr(mod.time, "time", lambda: next(clock))
+        scanner.api.host.side_effect = _host_side_effect
+        path = _write(tmp_path, ["1.1.1.1:8333", "3.3.3.3:8333", "5.5.5.5:8333"])
+        summary = scanner.scan_from_ip_list(path, rate=0, deadline_sec=10)
+        assert summary["stopped"] == "deadline"
+        assert summary["lookups"] == 1
+        assert summary["left"] == 2
+        assert len(scanner.ip_lookups) == 1  # what was done is still recorded
+
+    def test_stop_request_stops_cleanly(self, scanner, tmp_path):
+        calls = []
+
+        def host(ip):
+            calls.append(ip)
+            scanner._stop_requested = True  # as if SIGTERM arrived mid-lookup
+            return HOSTS[ip]
+        scanner.api.host.side_effect = host
+        path = _write(tmp_path, ["1.1.1.1:8333", "3.3.3.3:8333", "5.5.5.5:8333"])
+        summary = scanner.scan_from_ip_list(path, rate=0)
+        assert calls == ["1.1.1.1"]  # the in-flight lookup finishes, no new ones
+        assert summary["stopped"] == "signal"
+        assert summary["found"] == 1 and len(scanner.results) == 1
+
+    def test_sigterm_handler_sets_flag_and_is_restored(self, scanner):
+        import os
+        import signal
+        before = signal.getsignal(signal.SIGTERM)
+        previous = scanner._install_stop_handler()
+        try:
+            os.kill(os.getpid(), signal.SIGTERM)
+            assert scanner._stop_requested is True
+        finally:
+            scanner._restore_stop_handler(previous)
+        assert signal.getsignal(signal.SIGTERM) == before
+
+    def test_progress_line(self, scanner, tmp_path, monkeypatch):
+        import src.scanner as mod
+        monkeypatch.setattr(mod, "IP_LIST_PROGRESS_EVERY", 1)
+        logged = []
+        monkeypatch.setattr(scanner, "log", lambda msg, level="INFO": logged.append(msg))
+        scanner.api.host.side_effect = _host_side_effect
+        path = _write(tmp_path, ["1.1.1.1:8333", "3.3.3.3:8333", "5.5.5.5:8333"])
+        scanner.scan_from_ip_list(path, rate=0)
+        progress = [m for m in logged if m.startswith("IP-list progress")]
+        assert progress and "s/IP" in progress[-1]
+
+    def test_invalid_deadline(self, scanner, tmp_path):
+        path = _write(tmp_path, ["1.1.1.1:8333"])
+        with pytest.raises(ValueError):
+            scanner.scan_from_ip_list(path, rate=0, deadline_sec=0)
