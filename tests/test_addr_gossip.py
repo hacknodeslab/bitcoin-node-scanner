@@ -234,3 +234,252 @@ def test_fleets_endpoint_aggregates_only(client, db_session):
     # no address string anywhere in the payload
     text = json.dumps(payload)
     assert "198.51.100" not in text and ".onion" not in text
+
+
+# ---------------------------------------------------------------------------
+# Coverage for config/env parsing, _parse_ts variants, and source plumbing
+# ---------------------------------------------------------------------------
+
+def test_fleet_ports_rejects_bad_entries(monkeypatch):
+    monkeypatch.setenv("ADDR_GOSSIP_FLEET_PORTS",
+                       ",8333=Core,not-a-port,70000=TooHigh,0,11111,")
+    ports = addr_gossip.fleet_ports()
+    assert ports == {8333: "Core", 11111: "unknown"}
+
+
+def test_retention_and_window_days_env(monkeypatch):
+    for name in ("ADDR_GOSSIP_RETENTION_DAYS", "ADDR_GOSSIP_WINDOW_DAYS"):
+        for bad in ("abc", "0", "-3"):
+            monkeypatch.setenv(name, bad)
+            assert addr_gossip._days(name, 7) == 7
+    monkeypatch.setenv("ADDR_GOSSIP_RETENTION_DAYS", "14")
+    assert addr_gossip.retention_days() == 14
+    monkeypatch.setenv("ADDR_GOSSIP_WINDOW_DAYS", "3")
+    assert addr_gossip.window_days() == 3
+
+
+def test_parse_ts_variants():
+    epoch = addr_gossip._parse_ts(1765400000)
+    assert epoch is not None and epoch.tzinfo is None
+    assert addr_gossip._parse_ts(0) is not None
+    assert addr_gossip._parse_ts(10**20) is None  # overflow
+    assert addr_gossip._parse_ts(TS1) is not None  # ISO_Z
+    aware = addr_gossip._parse_ts("2026-12-10T06:00:00+01:00")
+    assert aware is not None and aware.hour == 5  # converted to naive UTC
+    assert addr_gossip._parse_ts("garbage") is None
+    assert addr_gossip._parse_ts(None) is None
+    assert addr_gossip._parse_ts({"x": 1}) is None
+
+
+def test_parse_record_more_rejections():
+    assert addr_gossip.parse_record(json.dumps(["not", "a", "dict"])) is None
+    assert addr_gossip.parse_record(json.dumps(_rec(""))) is None
+    assert addr_gossip.parse_record(json.dumps(_rec("x" * 101))) is None
+    no_port = _rec("198.51.100.4")
+    del no_port["port"]
+    assert addr_gossip.parse_record(json.dumps(no_port)) is None
+    bad_count = _rec("198.51.100.5")
+    bad_count["count"] = "many"
+    assert addr_gossip.parse_record(json.dumps(bad_count)) is None
+    # services None → "", and long services truncated
+    svc_none = _rec("198.51.100.6")
+    svc_none["services"] = None
+    rec = addr_gossip.parse_record(json.dumps(svc_none))
+    assert rec["services"] == ""
+    long_svc = _rec("198.51.100.7")
+    long_svc["services"] = "9" * 80
+    rec = addr_gossip.parse_record(json.dumps(long_svc))
+    assert len(rec["services"]) == 50
+
+
+def test_read_lines_skips_blank_and_flags_rejected():
+    text = "\n  \n" + json.dumps(_rec("198.51.100.1")) + "\nnot json\n"
+    items = list(addr_gossip._read_lines(text))
+    assert len(items) == 2
+    assert items[0][0] is not None
+    assert items[1][0] is None  # rejected line
+
+
+def _local_env(monkeypatch, tmp_path):
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    monkeypatch.setenv("INPUT_DIR", str(data_dir))
+    monkeypatch.setenv("ADDR_GOSSIP_DIR", str(data_dir))
+    return data_dir
+
+
+def test_local_exports_requires_env(monkeypatch):
+    monkeypatch.delenv("ADDR_GOSSIP_DIR", raising=False)
+    assert list(addr_gossip._local_exports(7)) == []
+
+
+def test_local_exports_rejects_outside_and_non_dir(monkeypatch, tmp_path):
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    monkeypatch.setenv("INPUT_DIR", str(data_dir))
+    monkeypatch.setenv("ADDR_GOSSIP_DIR", str(tmp_path / "outside"))
+    with pytest.raises(addr_gossip.UnsafePathError):
+        list(addr_gossip._local_exports(7))
+    file_path = data_dir / "a-file"
+    file_path.write_text("x")
+    monkeypatch.setenv("ADDR_GOSSIP_DIR", str(file_path))
+    with pytest.raises(addr_gossip.UnsafePathError):
+        list(addr_gossip._local_exports(7))
+
+
+def test_local_exports_gz_and_window_slice(monkeypatch, tmp_path):
+    data_dir = _local_env(monkeypatch, tmp_path)
+    rec = json.dumps(_rec("198.51.100.1"))
+    (data_dir / "2026-12-08.jsonl").write_text(rec)
+    (data_dir / "2026-12-09.jsonl.gz").write_bytes(gzip.compress(rec.encode()))
+    (data_dir / "2026-12-10.jsonl").write_text(rec)
+    (data_dir / "no-date.jsonl").write_text(rec)  # ignored
+    days = [day for day, _ in addr_gossip._local_exports(7)]
+    assert days == ["2026-12-08", "2026-12-09", "2026-12-10"]
+    days1 = [day for day, _ in addr_gossip._local_exports(1)]
+    assert days1 == ["2026-12-10"]
+
+
+class _FakeS3:
+    """Minimal boto3 stand-in: one bucket, files keyed by name."""
+
+    def __init__(self, files):
+        self._files = files  # {key: bytes}
+
+    def get_paginator(self, _name):
+        class _Paginator:
+            def paginate(self2, Bucket, Prefix):
+                contents = [{"Key": k} for k in sorted(self._files)
+                            if k.startswith(Prefix)]
+                return [{"Contents": contents}]
+        return _Paginator()
+
+    def get_object(self, Bucket, Key):
+        import io
+        return {"Body": io.BytesIO(self._files[Key])}
+
+
+def test_configured_sources_s3_and_local(monkeypatch, tmp_path):
+    from src.peers import peer_observer
+    monkeypatch.setattr(
+        peer_observer, "configured_sites",
+        lambda: [("node01", "s3://bucket/node01"), ("ftp", "ftp://x")])
+    rec = json.dumps(_rec("198.51.100.1")).encode()
+    fake = _FakeS3({
+        "node01/addr-gossip/2026-12-09.jsonl.gz": gzip.compress(rec),
+        "node01/addr-gossip/2026-12-10.jsonl": rec,
+        "node01/addr-gossip/readme.txt": b"nope",
+    })
+    monkeypatch.setattr(addr_gossip, "_s3_client", lambda: fake)
+    data_dir = _local_env(monkeypatch, tmp_path)
+    (data_dir / "2026-12-08.jsonl").write_text(json.dumps(_rec("198.51.100.2")))
+
+    sources = list(addr_gossip.configured_sources())
+    by_source = {s: (d, t) for s, d, t in sources}
+    assert set(by_source) == {"peer-observer:node01", "local"}
+    # gz and plain both decoded; newest window files only
+    s3_days = sorted(d for s, d, _ in sources if s == "peer-observer:node01")
+    assert s3_days == ["2026-12-09", "2026-12-10"]
+    local = by_source["local"]
+    assert local[0] == "2026-12-08"
+
+
+def test_run_import_rejected_and_prune(db_session, monkeypatch, tmp_path):
+    data_dir = _local_env(monkeypatch, tmp_path)
+    good = json.dumps(_rec("198.51.100.1"))
+    (data_dir / f"{DAY}.jsonl").write_text(good + "\nBAD LINE\n" + good)
+    monkeypatch.setenv("ADDR_GOSSIP_RETENTION_DAYS", "7")
+    # stale row beyond retention
+    _obs(db_session, "198.51.100.99", last=datetime(2026, 11, 20))
+    summary = addr_gossip.run_import(db_session)
+    db_session.commit()
+    assert summary["new"] == 1
+    assert summary["rejected"] == 1
+    assert summary["files"] == 1
+    assert summary["pruned"] == 1
+    assert db_session.query(AddrGossipObservation).count() == 1
+
+
+def test_import_records_merges_seen_bounds(db_session):
+    rec = addr_gossip.parse_record(json.dumps(_rec("198.51.100.1")))
+    addr_gossip.import_records(db_session, "src", DAY, [rec])
+    db_session.commit()
+    wider = dict(rec)
+    wider["first_seen"] = rec["first_seen"] - timedelta(hours=1)
+    wider["last_seen"] = rec["last_seen"] + timedelta(hours=1)
+    wider["count"] = 9
+    new, upd = addr_gossip.import_records(db_session, "src", DAY, [wider])
+    db_session.commit()
+    assert (new, upd) == (0, 1)
+    row = db_session.query(AddrGossipObservation).one()
+    assert row.first_seen == wider["first_seen"]
+    assert row.last_seen == wider["last_seen"]
+    assert row.times_seen == 9
+
+
+# ---------------------------------------------------------------------------
+# db-import-addr-gossip CLI command (src/db/cli.py)
+# ---------------------------------------------------------------------------
+
+def _cli_args(**kwargs):
+    from argparse import Namespace
+    defaults = {"dry_run": False}
+    defaults.update(kwargs)
+    return Namespace(**defaults)
+
+
+def _fake_session_ctx(session):
+    from contextlib import contextmanager
+
+    @contextmanager
+    def ctx():
+        yield session
+    return ctx
+
+
+class TestCliImportAddrGossip:
+    def test_db_not_configured(self, capsys):
+        from unittest.mock import patch
+        from src.db.cli import cmd_import_addr_gossip
+        with patch("src.db.cli.is_database_configured", return_value=False):
+            assert cmd_import_addr_gossip(_cli_args()) == 1
+        assert "DATABASE_URL not configured" in capsys.readouterr().out
+
+    def test_happy_path_and_dry_run(self, db_session, monkeypatch, tmp_path, capsys):
+        from unittest.mock import patch
+        from src.db.cli import cmd_import_addr_gossip
+        data_dir = _local_env(monkeypatch, tmp_path)
+        lines = "\n".join(json.dumps(_rec(f"198.51.100.{i}")) for i in (1, 2))
+        (data_dir / f"{DAY}.jsonl").write_text(lines + "\nbad\n")
+        patches = (
+            patch("src.db.cli.is_database_configured", return_value=True),
+            patch("src.db.cli.init_db"),
+            patch("src.db.cli.get_db_session", _fake_session_ctx(db_session)),
+        )
+        with patches[0], patches[1], patches[2]:
+            assert cmd_import_addr_gossip(_cli_args(dry_run=True)) == 0
+        out = capsys.readouterr().out
+        assert "(dry run" in out
+        assert "Sources:             local" in out
+        assert "New observations:    2" in out
+        assert "Rejected lines:      1" in out
+        assert db_session.query(AddrGossipObservation).count() == 0  # rolled back
+        with patches[0], patches[1], patches[2]:
+            assert cmd_import_addr_gossip(_cli_args()) == 0
+        db_session.commit()
+        out = capsys.readouterr().out
+        assert "IMPORT ADDR GOSSIP COMPLETE" in out
+        assert db_session.query(AddrGossipObservation).count() == 2
+
+    def test_import_error_returns_1(self, db_session, monkeypatch, capsys):
+        from unittest.mock import patch
+        from src.db.cli import cmd_import_addr_gossip
+
+        def boom(session, window=None):
+            raise RuntimeError("s3 down")
+        monkeypatch.setattr("src.peers.addr_gossip.run_import", boom)
+        with patch("src.db.cli.is_database_configured", return_value=True), \
+             patch("src.db.cli.init_db"), \
+             patch("src.db.cli.get_db_session", _fake_session_ctx(db_session)):
+            assert cmd_import_addr_gossip(_cli_args()) == 1
+        assert "addr-gossip import failed: s3 down" in capsys.readouterr().out

@@ -387,3 +387,58 @@ class TestNewScanDump:
         finally:
             monkeypatch.delenv("TZ")
             time.tzset()
+
+
+class TestAddrGossipStage:
+    """openspec addr-gossip-export: optional, skipped unconfigured, non-fatal."""
+
+    def test_unconfigured_stage_is_skipped(self, env, monkeypatch, capsys):
+        monkeypatch.delenv("ADDR_GOSSIP_DIR", raising=False)
+        monkeypatch.delenv("PEER_OBSERVER_S3_PREFIXES", raising=False)
+        calls = []
+        monkeypatch.setattr(run_ingestion.subprocess, "run",
+                            make_fake(calls, raw_dir=env / "raw"))
+        assert run_ingestion.run() == 0
+        summary = _summary(capsys)
+        assert "import-addr-gossip" in summary["skipped"]
+        assert summary["failed"] == []
+        cmds = [" ".join(c) for c in calls]
+        assert not any("db-import-addr-gossip" in c for c in cmds)
+
+    def test_configured_via_dir_stage_runs(self, env, monkeypatch, capsys):
+        data_dir = env / "data"
+        data_dir.mkdir()
+        monkeypatch.setenv("ADDR_GOSSIP_DIR", str(data_dir))
+        calls = []
+        monkeypatch.setattr(run_ingestion.subprocess, "run",
+                            make_fake(calls, raw_dir=env / "raw"))
+        assert run_ingestion.run() == 0
+        cmds = [" ".join(c) for c in calls]
+        assert any("db-import-addr-gossip" in c for c in cmds)
+
+    def test_configured_via_s3_prefix(self, env, monkeypatch):
+        monkeypatch.delenv("ADDR_GOSSIP_DIR", raising=False)
+        monkeypatch.setenv("PEER_OBSERVER_S3_PREFIXES",
+                           "s3://bucket/node01/")
+        assert run_ingestion._addr_gossip_configured() is True
+        monkeypatch.setenv("PEER_OBSERVER_S3_PREFIXES", "ftp://x, s3://b/y/")
+        assert run_ingestion._addr_gossip_configured() is True
+        monkeypatch.setenv("PEER_OBSERVER_S3_PREFIXES", "ftp://x")
+        assert run_ingestion._addr_gossip_configured() is False
+
+    def test_failure_is_non_fatal(self, env, monkeypatch, capsys):
+        data_dir = env / "data"
+        data_dir.mkdir()
+        monkeypatch.setenv("ADDR_GOSSIP_DIR", str(data_dir))
+        calls = []
+        monkeypatch.setattr(
+            run_ingestion.subprocess, "run",
+            make_fake(calls, raw_dir=env / "raw",
+                      fail_markers=("db-import-addr-gossip",)))
+        assert run_ingestion.run() == 0  # gossip failure does not fail the run
+        summary = _summary(capsys)
+        assert summary["failed"] == []
+        assert "import-addr-gossip" in summary["skipped"]
+        cmds = [" ".join(c) for c in calls]
+        # the pipeline keeps going afterwards
+        assert any("db-link-cves" in c for c in cmds)
