@@ -8,6 +8,7 @@ redistributed.**
 | Source | What we store | Public | Gated (risk token) | Constraint |
 |--------|---------------|--------|--------------------|------------|
 | **Own crawler** (alt-bitnodes, peer-observer connectivity export) | Node addresses, user-agent, protocol version from P2P handshakes | Counts, version distribution, network split (clearnet/Tor/I2P) | Per-node records | Our own data; per-IP gating is a policy choice (see SECURITY.md), not a license requirement |
+| **peer-observer addr gossip** | Aggregated ADDR/ADDRV2 tuples from our own node01: address, port, services, timestamps, counts (`addr_gossip_observations`, day-keyed) | Aggregate fleet metrics: counts per port, services flags, network split | — | Our own data (same vantage point as the crawler); raw observations are kept 7 days and pruned daily; there is no address-level endpoint, gated or otherwise |
 | **bitnod.es** daily CSV | Addresses (incl. onion/I2P), user-agent, protocol version, services, height | Counts, version and network splits, credited as "bitnod.es (ayeowch/bitnodes crawler)" | Per-node records | No licence or operator stated: internal use only, the raw CSV is kept private (7 days) and never redistributed; switch off with `BITNODES_CSV_ENABLED=false` |
 | **Shodan** | Host records per node IP: banner, open ports, geo hints, vulns list | Aggregate counts (exposure, versions) | Per-IP banner/ports/vulns fields | Shodan ToS restrict redistribution of per-host data; derived metrics are fine |
 | **NVD** | CVE entries: id, severity, CVSS, description, affected versions | Full catalog | — | US government work, public domain |
@@ -46,3 +47,7 @@ enforced in the API, not just by convention.
 Node records keep the latest observed state plus per-scan aggregates. We do
 not build public longitudinal per-IP histories; see `docs/METHODOLOGY.md`
 for the retention rationale.
+
+`addr_gossip_observations` keeps a rolling 7-day window: each daily export
+is upserted in place (day-keyed) and rows older than 7 days are pruned on
+every import.

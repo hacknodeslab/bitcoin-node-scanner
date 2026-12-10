@@ -300,6 +300,40 @@ def cmd_import_sightings(args):
     return 0
 
 
+def cmd_import_addr_gossip(args):
+    """Import peer-observer addr-gossip exports (S3 or ADDR_GOSSIP_DIR) into the DB."""
+    if not is_database_configured():
+        print("Error: DATABASE_URL not configured")
+        return 1
+
+    init_db()
+    from src.peers.addr_gossip import run_import
+
+    try:
+        with get_db_session() as session:
+            if session is None:
+                print("Error: Could not connect to database")
+                return 1
+            result = run_import(session)
+            if args.dry_run:
+                session.rollback()
+    except Exception as exc:  # S3/IoErrors surface here; keep CLI friendly
+        print(f"Error: addr-gossip import failed: {exc}")
+        return 1
+
+    print("=" * 50)
+    print("IMPORT ADDR GOSSIP " + ("(dry run — nothing written)" if args.dry_run else "COMPLETE"))
+    print("=" * 50)
+    print(f"  Sources:             {', '.join(result['sources']) or '-'}")
+    print(f"  Files:               {result['files']}")
+    print(f"  New observations:    {result['new']}")
+    print(f"  Updated:             {result['updated']}")
+    if result["rejected"]:
+        print(f"  Rejected lines:      {result['rejected']}")
+    print(f"  Pruned (>7d):        {result['pruned']}")
+    return 0
+
+
 def cmd_import_nostr(args):
     """Import a Nostr CDN-recon scanner dump into the database."""
     if not args.file:
@@ -770,6 +804,14 @@ def main():
     sightings_parser.add_argument("--dry-run", action="store_true", default=False,
                                   help="Print new/updated counts per network without writing")
 
+    # db-import-addr-gossip command
+    addr_gossip_parser = subparsers.add_parser(
+        "db-import-addr-gossip",
+        help="Import peer-observer addr-gossip exports (S3 addr-gossip/ or ADDR_GOSSIP_DIR)",
+    )
+    addr_gossip_parser.add_argument("--dry-run", action="store_true", default=False,
+                                    help="Print new/updated/pruned counts without writing")
+
     # db-node command
     node_parser = subparsers.add_parser("db-node", help="Get node lifecycle information")
     node_parser.add_argument("ip", help="IP address of the node")
@@ -856,6 +898,7 @@ def main():
         "db-export": cmd_export,
         "db-import": cmd_import,
         "db-import-sightings": cmd_import_sightings,
+        "db-import-addr-gossip": cmd_import_addr_gossip,
         "db-import-nostr": cmd_import_nostr,
         "db-node": cmd_node,
         "enrich-geo": cmd_enrich_geo,

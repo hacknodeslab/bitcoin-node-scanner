@@ -106,7 +106,7 @@ class TestSequencing:
         assert run_ingestion.run() == 1
         summary = _summary(capsys)
         assert summary["failed"] == ["fetch-peers"]
-        assert set(summary["skipped"]) == {"import-sightings", "scan-ips", "db-import"}
+        assert set(summary["skipped"]) == {"import-sightings", "import-addr-gossip", "scan-ips", "db-import"}
         cmds = [" ".join(c) for c in calls]
         # independent stages still run on the existing data
         assert any("db-reclassify" in c for c in cmds)
@@ -124,7 +124,7 @@ class TestSequencing:
         assert run_ingestion.run() == 1
         summary = _summary(capsys)
         assert summary["failed"] == ["scan-ips"]
-        assert summary["skipped"] == ["db-import"]
+        assert summary["skipped"] == ["import-addr-gossip", "db-import"]
         # Shodan down: the sightings still landed, DB-side stages still ran
         cmds = [" ".join(c) for c in calls]
         assert any("db-import-sightings" in c for c in cmds)

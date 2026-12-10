@@ -28,7 +28,7 @@ All collection runs unattended on the production host via systemd timers
 
 | Cadence | Chain |
 |---------|-------|
-| Daily 04:17 UTC | peer sightings fetch (alt-bitnodes, bitnod.es, peer-observer; last 48 h only) → import-sightings → Shodan `--ips` host lookups of fresh clearnet addresses not checked in 7 days → db-import → db-reclassify → db-link-cves → enrich-geo → db-enrich-ips → freshness report |
+| Daily 04:17 UTC | peer sightings fetch (alt-bitnodes, bitnod.es, peer-observer; last 48 h only) → import-sightings → db-import-addr-gossip → Shodan `--ips` host lookups of fresh clearnet addresses not checked in 7 days → db-import → db-reclassify → db-link-cves → enrich-geo → db-enrich-ips → freshness report |
 | Weekly (Sun 05:23 UTC) | GeoLite2 download + re-enrich + guaranteed NVD/advisories refresh |
 
 Sources:
@@ -47,6 +47,12 @@ handshake, with the user-agent they sent. Only sightings from the last
   handshake with every address gossiped to the node (IPv4/IPv6 only) and
   exports the successful ones to a private S3 bucket. This is the one
   active probe we run — the same kind of contact a crawler makes.
+- **peer-observer addr gossip** (ours, node01): a passive record of the
+  ADDR/ADDRV2 messages gossiped *to* node01 (no extra network traffic),
+  exported daily to the same S3 bucket and imported into
+  `addr_gossip_observations` (day-keyed, 7-day retention). It measures which
+  ports fleets advertise themselves on — e.g. 58333 (Start9), 39388
+  (BTCPay), 9333 (Umbrel Knots) — as aggregate counts only.
 
 Every fresh address with a P2P user-agent becomes a node, overlay networks
 included, without Shodan; classification and CVE links come from that
@@ -108,6 +114,14 @@ IPv6, 12,140 onion, 4,244 I2P). Consequences:
   (`fresh=all`). Fresh + stale = total. Writes that are not scan observations
   (reclassification, CVE links, geo, reputation) never move `last_seen`, so
   they cannot make a node look fresh.
+- **Addr-gossip fleet metrics** (`GET /api/v1/addr-gossip/fleets`) come from
+  a **single vantage point** (node01): they describe what one well-connected
+  clearnet peer was told, not a census, and overlay addresses depend on what
+  peers choose to gossip. Fleet labels are assigned by port convention, not
+  by fingerprinting, so "unknown" fleets are labelled `unknown` rather than
+  guessed; port 9333 is not a leak — Umbrel's Knots app intentionally listens
+  there to coexist with a Core app on 8333. Counts are distinct gossiped
+  addresses, not reachable nodes.
 
 ## 4. Evidence-based classification
 
@@ -157,6 +171,8 @@ relink excluded **1,189 non-Core nodes** and resolved 3,606 wrong links.
 
 - Overlay vantage (§3): onion/I2P figures rest on a single third-party
   crawler; peer-observer's connectivity-check does not try overlay networks.
+- Addr-gossip vantage (§3): fleet metrics are a single-peer view of the
+  gossip stream; a second vantage would be needed to bound the bias.
 - A bitnod.es row is dated, not timed: a node seen at 23:59 counts from
   00:00 that day, so the 48 h window drops some live nodes rather than
   admitting stale ones.
@@ -210,3 +226,4 @@ relink excluded **1,189 non-Core nodes** and resolved 3,606 wrong links.
 | Version/ASN/country map series | `GET /api/v1/stats/series/maps?name=version_dist` (public) |
 | CVE exposure / time-to-patch | `GET /api/v1/stats/series/cve-exposure?cve=<id>` (public); cross-check with `scripts/validate_cve_exposure.sh` |
 | Full daily snapshots in bulk | `GET /api/v1/stats/snapshots?days=90` (public) |
+| Fleet metrics from addr gossip | `GET /api/v1/addr-gossip/fleets` (public, aggregates only) |

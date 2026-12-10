@@ -145,6 +145,14 @@ def _has_entries(path: Path) -> bool:
         return False
 
 
+def _addr_gossip_configured() -> bool:
+    """An addr-gossip source exists: ADDR_GOSSIP_DIR or an s3:// peer-observer prefix."""
+    if (os.getenv("ADDR_GOSSIP_DIR") or "").strip():
+        return True
+    prefixes = os.getenv("PEER_OBSERVER_S3_PREFIXES") or ""
+    return any(p.strip().startswith("s3://") for p in prefixes.split(","))
+
+
 def _backup_db(ts: str) -> Optional[Path]:
     """Copy the SQLite DB before import; skip when DATABASE_URL is not sqlite."""
     db_url = os.getenv("DATABASE_URL", "sqlite:///./bitcoin_scanner.db")
@@ -222,6 +230,18 @@ def run(dry_run: bool = False, full: bool = False, now=None) -> int:
         stage("import-sightings",
               _py("-m", DB_CLI, "db-import-sightings", str(sightings_file)),
               None if fetch_ok else "fetch-peers failed")
+
+        # 2b. peer-observer addr-gossip export (openspec addr-gossip-export):
+        # optional; skipped when unconfigured and non-fatal when it fails.
+        addr_gossip_skip = None
+        if not dry_run and not _addr_gossip_configured():
+            addr_gossip_skip = "no addr-gossip source configured"
+        gossip_ok = stage("import-addr-gossip",
+                          _py("-m", DB_CLI, "db-import-addr-gossip"),
+                          addr_gossip_skip)
+        if not gossip_ok and not addr_gossip_skip:
+            results[-1].skipped = True
+            logger.warning("addr-gossip import failed; continuing (non-fatal)")
 
         # 3. Shodan host lookups of the fresh clearnet candidates (credit-free,
         # rate-limited by the scanner); skipped when nothing is due.

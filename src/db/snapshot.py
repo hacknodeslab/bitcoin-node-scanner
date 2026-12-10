@@ -117,6 +117,24 @@ def compute_snapshot_values(session: Session, now: Optional[datetime] = None) ->
     previous = _previous_reachable(session, day)
     reachable_delta = (reachable_48h - previous) if previous is not None else None
 
+    # Fleet metrics from addr gossip (openspec addr-gossip-export): 7-day
+    # distinct-address counts per configured fleet port, anchored to `now` so
+    # backfills compute their own day. Old backups without the table (or no
+    # gossip imported yet) leave the key out instead of failing.
+    addr_gossip_fleets = None
+    try:
+        from .repositories.addr_gossip_repository import fleets_summary
+        from ..peers.addr_gossip import fleet_ports, window_days
+        summary = fleets_summary(session, window_days(), fleet_ports(), now=now)
+        addr_gossip_fleets = {
+            "window_days": summary["window_days"],
+            "fleets": summary["fleets"],
+            "last_import": (summary["last_import"].isoformat()
+                            if summary["last_import"] else None),
+        }
+    except Exception:
+        pass
+
     payload = {
         "version_dist": dict(version_dist.most_common()),
         "version_dist_by_net": {
@@ -129,6 +147,8 @@ def compute_snapshot_values(session: Session, now: Optional[datetime] = None) ->
         "reachable_delta": reachable_delta,
         "fresh_hours": fresh_hours(),
     }
+    if addr_gossip_fleets is not None:
+        payload["addr_gossip_fleets"] = addr_gossip_fleets
 
     values = {
         "date": day,
