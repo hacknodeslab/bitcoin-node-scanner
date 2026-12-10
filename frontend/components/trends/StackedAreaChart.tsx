@@ -120,26 +120,31 @@ export function StackedAreaChart({
           </span>
         ))}
       </div>
-      <table className="sr-only">
-        <thead>
-          <tr>
-            <th>date</th>
-            {series.map((s) => (
-              <th key={s.label}>{s.label}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {dates.map((d, i) => (
-            <tr key={d}>
-              <td>{d}</td>
+      {/* sr-only on a wrapper, not the table: a table grows to fit its
+          cells despite width:1px, and the hidden 1800px table made the
+          page scroll sideways. */}
+      <div className="sr-only">
+        <table>
+          <thead>
+            <tr>
+              <th>date</th>
               {series.map((s) => (
-                <td key={s.label}>{s.values[i] ?? ""}</td>
+                <th key={s.label}>{s.label}</th>
               ))}
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {dates.map((d, i) => (
+              <tr key={d}>
+                <td>{d}</td>
+                {series.map((s) => (
+                  <td key={s.label}>{s.values[i] ?? ""}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

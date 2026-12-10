@@ -82,7 +82,9 @@ describe("LineChart", () => {
     expect(svg?.getAttribute("role")).toBe("img");
     expect(svg?.getAttribute("aria-label")).toBe("exposure over time");
     const table = container.querySelector("table");
-    expect(table?.className).toContain("sr-only");
+    // hidden by a wrapper: an sr-only table still widens the scroll area
+    expect(table?.className ?? "").not.toContain("sr-only");
+    expect(table?.parentElement?.className).toContain("sr-only");
     expect(table?.textContent).toContain("2026-12-04");
   });
 

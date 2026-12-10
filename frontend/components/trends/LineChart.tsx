@@ -144,7 +144,9 @@ export function LineChart({
                 return (
                   <rect
                     key={d}
-                    x={x(i) - barW / 2}
+                    // kept inside the plot: with few days the bars are wide
+                    // and the first/last ones would spill past the edges
+                    x={Math.min(Math.max(x(i) - barW / 2, PADDING.left), W - PADDING.right - barW)}
                     y={barY(v)}
                     width={barW}
                     height={barBaseline - barY(v)}
@@ -245,28 +247,33 @@ export function LineChart({
         </div>
       )}
       {/* accessible data table */}
-      <table className="sr-only">
-        <thead>
-          <tr>
-            <th>date</th>
-            {series.map((s) => (
-              <th key={s.label}>{s.label}</th>
-            ))}
-            {bars && <th>{bars.label}</th>}
-          </tr>
-        </thead>
-        <tbody>
-          {dates.map((d, i) => (
-            <tr key={d}>
-              <td>{d}</td>
+      {/* sr-only on a wrapper, not the table: a table grows to fit its
+          cells despite width:1px, and the hidden 1800px table made the
+          page scroll sideways. */}
+      <div className="sr-only">
+        <table>
+          <thead>
+            <tr>
+              <th>date</th>
               {series.map((s) => (
-                <td key={s.label}>{s.values[i] ?? ""}</td>
+                <th key={s.label}>{s.label}</th>
               ))}
-              {bars && <td>{bars.values[i] ?? ""}</td>}
+              {bars && <th>{bars.label}</th>}
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {dates.map((d, i) => (
+              <tr key={d}>
+                <td>{d}</td>
+                {series.map((s) => (
+                  <td key={s.label}>{s.values[i] ?? ""}</td>
+                ))}
+                {bars && <td>{bars.values[i] ?? ""}</td>}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
