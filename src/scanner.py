@@ -14,6 +14,7 @@ from collections import Counter
 import argparse
 import os
 import re
+import signal
 from typing import List, Dict, Set, Optional
 import yaml
 from dotenv import load_dotenv, find_dotenv
@@ -53,6 +54,43 @@ _CONFIG_YAML = _load_config_yaml()
 # --ips provenance: tag added to imported nodes (`--source-tag`). Neutral by
 # default — only the operator knows whether a list came from peer-observer.
 DEFAULT_IP_LIST_TAG = "ip-list"
+
+# Per-request timeout (seconds) for Shodan API calls. The shodan client sets
+# none, so one stalled connection could block an --ips run until systemd killed
+# it (issue #105). A timeout surfaces as shodan.APIError("Unable to connect").
+SHODAN_TIMEOUT_ENV = "SHODAN_TIMEOUT"
+DEFAULT_SHODAN_TIMEOUT = 20.0
+# Progress line every N lookups in --ips mode, so a slow run and a hung one
+# can be told apart from the log.
+IP_LIST_PROGRESS_EVERY = 250
+
+
+def shodan_timeout_from_env() -> float:
+    raw = os.getenv(SHODAN_TIMEOUT_ENV, "").strip()
+    try:
+        value = float(raw) if raw else DEFAULT_SHODAN_TIMEOUT
+    except ValueError:
+        value = DEFAULT_SHODAN_TIMEOUT
+    return value if value > 0 else DEFAULT_SHODAN_TIMEOUT
+
+
+def apply_request_timeout(api, timeout: float) -> None:
+    """Give every HTTP request the shodan client makes a default timeout.
+
+    shodan.Shodan has no timeout option; it calls ``self._session.get/post``,
+    which route through ``Session.request``, so wrapping that bound method on
+    this one session instance is enough (no global monkeypatching).
+    """
+    session = getattr(api, "_session", None)
+    if session is None:
+        return
+    original = session.request
+
+    def request(method, url, **kwargs):
+        kwargs.setdefault("timeout", timeout)
+        return original(method, url, **kwargs)
+
+    session.request = request
 _SOURCE_TAG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
 
 
@@ -120,6 +158,9 @@ class BitcoinNodeScanner:
             raise ValueError("Please set SHODAN_API_KEY environment variable")
 
         self.api = shodan.Shodan(self.api_key)
+        apply_request_timeout(self.api, shodan_timeout_from_env())
+        # Set by SIGTERM during an --ips run: stop looking up and save what we have.
+        self._stop_requested = False
         self.results = []
         self.unique_ips = set()
         # --ips mode only: every address actually looked up (hit or miss), so
@@ -151,7 +192,9 @@ class BitcoinNodeScanner:
         """Simple logger"""
         timestamp = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
         log_message = f"[{timestamp}] [{level}] {message}"
-        print(log_message)
+        # flush: under systemd stdout is a pipe (block-buffered); a killed run
+        # must not lose its last lines (issue #105).
+        print(log_message, flush=True)
         with open(self.log_file, 'a') as f:
             f.write(log_message + '\n')
 
@@ -672,6 +715,7 @@ class BitcoinNodeScanner:
         max_ips: Optional[int] = None,
         rate: float = 1.0,
         source_tag: str = DEFAULT_IP_LIST_TAG,
+        deadline_sec: Optional[float] = None,
     ) -> Dict:
         """Look up each IP from `path` in Shodan and collect Bitcoin services.
 
@@ -689,6 +733,8 @@ class BitcoinNodeScanner:
             raise ValueError("rate must be >= 0")
         if max_ips is not None and max_ips < 0:
             raise ValueError("max_ips must be >= 0")
+        if deadline_sec is not None and deadline_sec <= 0:
+            raise ValueError("deadline_sec must be > 0")
 
         entries, counts = read_ip_list(path)
         self.log(
@@ -706,15 +752,34 @@ class BitcoinNodeScanner:
                 "at": datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S'),
             })
         start = time.time()
+        stopped: Optional[str] = None
+        left = 0
 
         for idx, (ip, expected_ports) in enumerate(entries):
             if max_ips is not None and lookups >= max_ips:
+                stopped, left = "max_ips", len(entries) - idx
                 self.log(
                     f"Reached --max-ips cap ({max_ips}); "
-                    f"{len(entries) - idx} IPs left unprocessed.",
+                    f"{left} IPs left unprocessed.",
                     'WARNING'
                 )
                 break
+            # Stop early but cleanly, so the caller still writes the dump and
+            # the lookups already done get imported (issue #105).
+            if self._stop_requested:
+                stopped, left = "signal", len(entries) - idx
+                self.log(f"Stop requested (SIGTERM); {left} IPs left unprocessed.", 'WARNING')
+                break
+            if deadline_sec is not None and time.time() - start >= deadline_sec:
+                stopped, left = "deadline", len(entries) - idx
+                self.log(
+                    f"Reached the {deadline_sec / 60:.0f}-minute deadline; "
+                    f"{left} IPs left unprocessed.",
+                    'WARNING'
+                )
+                break
+            if lookups and lookups % IP_LIST_PROGRESS_EVERY == 0:
+                self._log_ip_list_progress(lookups, len(entries), errors, start)
 
             try:
                 host = self.api.host(ip)
@@ -777,7 +842,30 @@ class BitcoinNodeScanner:
             'errors': errors,
             'lookups': lookups,
             'elapsed_sec': round(time.time() - start, 1),
+            'stopped': stopped,
+            'left': left,
         }
+
+    def _log_ip_list_progress(self, lookups: int, total: int, errors: int, start: float) -> None:
+        elapsed = time.time() - start
+        self.log(
+            f"IP-list progress: {lookups}/{total} looked up, {errors} errors, "
+            f"{elapsed / 60:.1f} min, {elapsed / lookups:.2f} s/IP"
+        )
+
+    def _install_stop_handler(self):
+        """SIGTERM → finish the current lookup, then save. Main thread only."""
+        def handler(signum, frame):  # noqa: ARG001
+            self._stop_requested = True
+        try:
+            return signal.signal(signal.SIGTERM, handler)
+        except ValueError:  # not in the main thread (e.g. a web background job)
+            return None
+
+    @staticmethod
+    def _restore_stop_handler(previous) -> None:
+        if previous is not None:
+            signal.signal(signal.SIGTERM, previous)
 
     def run_ip_list_scan(
         self,
@@ -785,6 +873,7 @@ class BitcoinNodeScanner:
         max_ips: Optional[int] = None,
         rate: float = 1.0,
         source_tag: str = DEFAULT_IP_LIST_TAG,
+        deadline_sec: Optional[float] = None,
     ) -> Dict:
         """Full IP-list run: look up IPs, write the JSON dump, print a summary."""
         self.log("=" * 80)
@@ -792,11 +881,21 @@ class BitcoinNodeScanner:
         self.log("=" * 80)
         self.get_account_info()
 
-        summary = self.scan_from_ip_list(path, max_ips=max_ips, rate=rate, source_tag=source_tag)
+        # The handler stays installed until the dump is on disk: a SIGTERM
+        # while it is being written must not lose the lookups already done.
+        previous = self._install_stop_handler()
+        try:
+            summary = self.scan_from_ip_list(
+                path, max_ips=max_ips, rate=rate, source_tag=source_tag,
+                deadline_sec=deadline_sec,
+            )
+            # The JSON dump is written even for an empty run (the run
+            # completed; an empty list is its result).
+            self.save_raw_data()
+        finally:
+            self._restore_stop_handler(previous)
 
-        # The JSON dump is written even for an empty run (the run completed;
-        # an empty list is its result). Stats/report only when there is data.
-        self.save_raw_data()
+        # Stats/report only when there is data.
         if self.results:
             stats = self.generate_statistics()
             self.save_statistics(stats)
@@ -1238,6 +1337,9 @@ Usage examples:
     parser.add_argument('--source-tag', default=DEFAULT_IP_LIST_TAG, metavar='TAG',
                        help='Tag added to every node from an --ips run on db-import, naming '
                             f'where the list came from (e.g. peer-observer). Default: {DEFAULT_IP_LIST_TAG}')
+    parser.add_argument('--deadline-minutes', type=float, default=None, metavar='MIN',
+                       help='--ips mode: stop looking up after MIN minutes and still write '
+                            'the dump, so the lookups done so far are imported')
     parser.add_argument('--rate', type=float, default=1.0,
                        help='Seconds between host lookups in --ips mode '
                             '(default 1.0 ≈ Shodan rate limit)')
@@ -1257,7 +1359,8 @@ Usage examples:
         # IP-list mode: look up a provided list of IPs (credit-free host lookups)
         if args.ips:
             scanner.run_ip_list_scan(
-                args.ips, max_ips=args.max_ips, rate=args.rate, source_tag=args.source_tag
+                args.ips, max_ips=args.max_ips, rate=args.rate, source_tag=args.source_tag,
+                deadline_sec=args.deadline_minutes * 60 if args.deadline_minutes else None,
             )
             return 0
 

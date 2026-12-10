@@ -215,6 +215,103 @@ class TestVolumeCap:
         assert "--max-ips" not in scan_cmd
 
 
+class TestScanTimeBudget:
+    """Issue #105: the scan stage must never eat the whole unit timeout."""
+
+    def _capture(self, calls, kwargs_seen, raw_dir, scan_raises=None):
+        base = make_fake(calls, raw_dir=raw_dir)
+
+        def fake_run(cmd, **kwargs):
+            kwargs_seen.append((" ".join(cmd), kwargs))
+            if scan_raises is not None and "src.scanner" in " ".join(cmd):
+                calls.append(cmd)
+                raise scan_raises
+            return base(cmd, **kwargs)
+        return fake_run
+
+    def test_default_deadline_and_backstop(self, env, monkeypatch):
+        monkeypatch.delenv("INGESTION_SCAN_MINUTES", raising=False)
+        calls, seen = [], []
+        monkeypatch.setattr(run_ingestion.subprocess, "run",
+                            self._capture(calls, seen, env / "raw"))
+        run_ingestion.run()
+        cmd, kwargs = next((c, k) for c, k in seen if "src.scanner" in c)
+        assert f"--deadline-minutes {run_ingestion.DEFAULT_SCAN_MINUTES}" in cmd
+        assert kwargs["timeout"] == (run_ingestion.DEFAULT_SCAN_MINUTES
+                                     + run_ingestion.SCAN_BACKSTOP_MINUTES) * 60
+        # well inside the unit's TimeoutStartSec=3h
+        assert kwargs["timeout"] < 3 * 3600
+
+    def test_env_overrides_deadline(self, env, monkeypatch):
+        monkeypatch.setenv("INGESTION_SCAN_MINUTES", "30")
+        calls, seen = [], []
+        monkeypatch.setattr(run_ingestion.subprocess, "run",
+                            self._capture(calls, seen, env / "raw"))
+        run_ingestion.run()
+        cmd, kwargs = next((c, k) for c, k in seen if "src.scanner" in c)
+        assert "--deadline-minutes 30" in cmd
+        assert kwargs["timeout"] == 40 * 60
+
+    def test_invalid_env_falls_back(self, env, monkeypatch):
+        monkeypatch.setenv("INGESTION_SCAN_MINUTES", "soon")
+        assert run_ingestion.scan_minutes_from_env() == run_ingestion.DEFAULT_SCAN_MINUTES
+
+    def test_budget_is_capped_below_unit_timeout(self, env, monkeypatch):
+        monkeypatch.setenv("INGESTION_SCAN_MINUTES", "180")
+        assert run_ingestion.scan_minutes_from_env() == run_ingestion.MAX_SCAN_MINUTES
+        assert (run_ingestion.MAX_SCAN_MINUTES + run_ingestion.SCAN_BACKSTOP_MINUTES) * 60 < 3 * 3600
+
+    def test_stage_output_streams_to_log_while_running(self, env, tmp_path):
+        log_path = tmp_path / "run.log"
+        with open(log_path, "w") as log_file:
+            log_file.write("before\n")
+            proc = run_ingestion._run(
+                [sys.executable, "-c",
+                 "import pathlib,sys; print('child'); sys.stdout.flush();"
+                 f" print('seen' if 'child' in pathlib.Path({str(log_path)!r}).read_text() else 'buffered')"],
+                log_file,
+            )
+        assert proc.returncode == 0
+        assert log_path.read_text().splitlines() == ["before", "child", "seen"]
+
+    def test_timed_out_stage_keeps_its_output(self, env, tmp_path):
+        log_path = tmp_path / "run.log"
+        with open(log_path, "w") as log_file:
+            with pytest.raises(run_ingestion.subprocess.TimeoutExpired):
+                run_ingestion._run(
+                    [sys.executable, "-c",
+                     "import time; print('progress', flush=True); time.sleep(30)"],
+                    log_file, timeout=2,
+                )
+        assert "progress" in log_path.read_text()
+
+    def test_stage_output_is_unbuffered(self, env, monkeypatch):
+        calls, seen = [], []
+        monkeypatch.setattr(run_ingestion.subprocess, "run",
+                            self._capture(calls, seen, env / "raw"))
+        run_ingestion.run()
+        for _cmd, kwargs in seen:
+            if "env" in kwargs:  # freshness report runs outside _run
+                assert kwargs["env"]["PYTHONUNBUFFERED"] == "1"
+        assert any("env" in k for _c, k in seen)
+
+    def test_scan_timeout_still_runs_snapshot(self, env, monkeypatch, capsys):
+        calls, seen = [], []
+        timeout = run_ingestion.subprocess.TimeoutExpired(cmd="scanner", timeout=1, output="partial")
+        monkeypatch.setattr(run_ingestion.subprocess, "run",
+                            self._capture(calls, seen, env / "raw", scan_raises=timeout))
+        rc = run_ingestion.run()
+        summary = _summary(capsys)
+        assert rc != 0
+        assert "scan-ips" in summary["failed"]
+        cmds = [" ".join(c) for c in calls]
+        idx_scan = next(i for i, c in enumerate(cmds) if "src.scanner" in c)
+        later = cmds[idx_scan + 1:]
+        assert not any("db-import " in c and "nodes_" in c for c in later)  # no dump to import
+        for marker in ("db-reclassify", "db-link-cves", "db-snapshot"):
+            assert any(marker in c for c in later), marker
+
+
 class TestLock:
     def test_second_fire_skips(self, env):
         env_lock = run_ingestion.LOCK_FILE
