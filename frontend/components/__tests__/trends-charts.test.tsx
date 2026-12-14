@@ -161,3 +161,95 @@ describe("BarChart", () => {
     expect(container.querySelectorAll("rect").length).toBe(0);
   });
 });
+
+describe("trends charts — legend & normalize", () => {
+  it("renders a legend with the latest value of each series when legend is set", () => {
+    const { container } = render(
+      <LineChart
+        dates={DATES}
+        series={[
+          { label: "total", color: "var(--ok)", values: [10, 20, 30] },
+          { label: "onion", color: "var(--accent)", values: [1, 2, null] },
+        ]}
+        ariaLabel="test"
+        legend
+      />,
+    );
+    const legend = container.querySelector('[data-testid="chart-legend"]');
+    expect(legend?.textContent).toContain("total");
+    expect(legend?.textContent).toContain("30");
+    // gap on the last day → dash, not a number
+    expect(legend?.textContent).toContain("onion");
+    expect(legend?.textContent).toContain("—");
+  });
+
+  it("marks an out-of-window marker with an edge indicator instead of nothing", () => {
+    const before = render(
+      <LineChart
+        dates={DATES}
+        series={[{ label: "a", color: "var(--ok)", values: [1, 2, 3] }]}
+        ariaLabel="test"
+        marker={{ date: "2026-11-01", label: "disclosure" }}
+      />,
+    );
+    expect(before.container.querySelectorAll('[data-testid="series-marker-edge"]').length).toBe(1);
+
+    const after = render(
+      <LineChart
+        dates={DATES}
+        series={[{ label: "a", color: "var(--ok)", values: [1, 2, 3] }]}
+        ariaLabel="test"
+        marker={{ date: "2026-12-31", label: "disclosure" }}
+      />,
+    );
+    expect(after.container.querySelectorAll('[data-testid="series-marker-edge"]').length).toBe(1);
+
+    // no marker at all → no edge indicator
+    const none = render(
+      <LineChart
+        dates={DATES}
+        series={[{ label: "a", color: "var(--ok)", values: [1, 2, 3] }]}
+        ariaLabel="test"
+      />,
+    );
+    expect(none.container.querySelectorAll('[data-testid="series-marker-edge"]').length).toBe(0);
+  });
+
+  it("normalize stacks to 100% and labels the axis in percent", () => {
+    const stacked: AlignedSeries[] = [
+      { label: "28.x", color: "var(--ok)", values: [1, 3] },
+      { label: "29.x", color: "var(--accent)", values: [1, 1] },
+    ];
+    const { container } = render(
+      <StackedAreaChart dates={["2026-12-04", "2026-12-05"]} series={stacked} ariaLabel="v" normalize />,
+    );
+    const texts = [...container.querySelectorAll("text")].map((t) => t.textContent);
+    expect(texts).toContain("100%");
+    expect(texts).toContain("50%");
+    // legend shows shares of the last complete day: 3/4 and 1/4
+    const legend = container.querySelector('[data-testid="chart-legend"]');
+    expect(legend?.textContent).toContain("75.0%");
+    expect(legend?.textContent).toContain("25.0%");
+  });
+
+  it("shows a tooltip with count and share of the hovered day", () => {
+    const stacked: AlignedSeries[] = [
+      { label: "28.x", color: "var(--ok)", values: [1, 3] },
+      { label: "29.x", color: "var(--accent)", values: [1, 1] },
+    ];
+    const { container, getByTestId } = render(
+      <StackedAreaChart dates={["2026-12-04", "2026-12-05"]} series={stacked} ariaLabel="v" normalize />,
+    );
+    const svg = container.querySelector("svg") as SVGSVGElement;
+    svg.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, width: 720, height: 180, right: 720, bottom: 180, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+    fireEvent.mouseMove(svg, { clientX: 715, clientY: 50 });
+    const tip = getByTestId("chart-tooltip");
+    expect(tip.textContent).toContain("2026-12-05");
+    expect(tip.textContent).toContain("3 · 75.0%");
+    expect(tip.textContent).toContain("1 · 25.0%");
+    expect(container.querySelector('[data-testid="hover-guide"]')).not.toBeNull();
+    fireEvent.mouseLeave(svg);
+    expect(container.querySelector('[data-testid="chart-tooltip"]')).toBeNull();
+  });
+});

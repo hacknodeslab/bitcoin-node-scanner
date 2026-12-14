@@ -141,6 +141,20 @@ describe("TrendsView", () => {
     expect(screen.queryAllByTestId("chart-error").length).toBe(0);
   });
 
+  it("switches version adoption between share and count", () => {
+    render(<TrendsView />);
+    const card = screen.getByTestId("chart-card-core version adoption (reachable)");
+    const share = within(card).getByTestId("adoption-toggle-share");
+    const count = within(card).getByTestId("adoption-toggle-count");
+    expect(share.getAttribute("aria-pressed")).toBe("true");
+    expect(count.getAttribute("aria-pressed")).toBe("false");
+    expect(within(card).getByText("100%")).not.toBeNull();
+    fireEvent.click(count);
+    expect(count.getAttribute("aria-pressed")).toBe("true");
+    expect(share.getAttribute("aria-pressed")).toBe("false");
+    expect(within(card).queryByText("100%")).toBeNull();
+  });
+
   it("a failing series degrades only its own card", () => {
     failingMetric = "churn_new";
     render(<TrendsView />);
