@@ -98,7 +98,8 @@ class TestDatabaseScannerMixinMapNodeData:
         assert mapped["city"] == "NYC"
         assert mapped["asn"] == "AS1234"
         assert mapped["asn_name"] == "Test ISP"
-        assert mapped["version"] == "Satoshi:0.21.0"
+        # #127: the Core version from the UA in the banner, not Shodan's field
+        assert mapped["version"] == "0.21.0"
         assert mapped["user_agent"] == "Bitcoin Core"
         assert mapped["banner"] == "/Satoshi:0.21.0/"
 

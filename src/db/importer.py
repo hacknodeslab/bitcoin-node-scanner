@@ -24,7 +24,7 @@ from ..analyzer import (
     node_has_exposed_rpc,
     _default_config,
 )
-from ..node_identity import core_version
+from ..node_identity import core_version, protocol_version_from, stored_core_version
 from ..peers.sightings import network_of
 from .repositories import NodeRepository, ScanRepository
 
@@ -213,7 +213,12 @@ def import_node(
         "city": node_data.get("city"),
         "asn": node_data.get("asn"),
         "asn_name": node_data.get("organization") or node_data.get("isp") or node_data.get("asn_name"),
-        "version": node_data.get("version"),
+        # The Core version comes only from the P2P user-agent (stored or in the
+        # banner). Shodan's `version` is the P2P *protocol* version (70016) for
+        # Bitcoin nodes — it goes to protocol_version, never to version (#127).
+        "version": stored_core_version(node_data.get("product") or node_data.get("user_agent"),
+                                       node_data.get("banner")),
+        "protocol_version": protocol_version_from(node_data.get("version")),
         # Scanner dumps call the P2P user-agent `product`; db-export dumps
         # call it `user_agent`. Persist whichever is present, so the stored
         # row carries the same evidence the classification used.
@@ -229,8 +234,9 @@ def import_node(
 
     banner_at = _parse_ts(node_data.get("timestamp_shodan")) if db_data["banner"] else None
     db_data["banner_seen_at"] = banner_at
-    if (existing is not None and existing.banner_seen_at is not None
-            and banner_at is not None and banner_at < existing.banner_seen_at):
+    replay = (existing is not None and existing.banner_seen_at is not None
+              and banner_at is not None and banner_at < existing.banner_seen_at)
+    if replay:
         # Replaying an older capture: keep the stored banner and the identity
         # read from it together with their timestamp (None = keep stored).
         # vulns/cpe are per-banner data: they stay with the stored banner too.
@@ -241,7 +247,19 @@ def import_node(
         # The P2P handshake is the newer identity evidence: keep its
         # user-agent and the Core version it states.
         db_data["user_agent"] = existing.user_agent
-        db_data["version"] = core_version(existing.user_agent, None) or existing.version
+        db_data["version"] = core_version(existing.user_agent, None)
+    if existing is not None and existing.protocol_version is not None:
+        # A protocol version from a P2P handshake is first-hand: keep it.
+        db_data["protocol_version"] = None
+    elif existing is not None and db_data["protocol_version"] is None:
+        # A legacy row may hold the protocol version in `version` (70016):
+        # move it before `version` is replaced, or it is lost (#127).
+        db_data["protocol_version"] = protocol_version_from(existing.version)
+    # The update loop skips None ("absent from this dump"). A derived None is
+    # different when this write sets the identity: the dump carries a
+    # user-agent or banner that is not Core, so a stored Core version must go.
+    clear_version = (existing is not None and not replay and db_data["version"] is None
+                     and bool(db_data["user_agent"] or db_data["banner"]))
 
     # Classify the evidence the row will hold after this write: on an update,
     # fields omitted from the dump (None) keep their stored values.
@@ -281,6 +299,8 @@ def import_node(
         for key, value in db_data.items():
             if key not in ("id", "first_seen") and value is not None:
                 setattr(existing, key, value)
+        if clear_version:
+            existing.version = None
         if prov_tag:
             existing.tags_json = merge_tag(existing.tags_json, prov_tag)
         existing.last_seen = file_timestamp or datetime.now(timezone.utc).replace(tzinfo=None)

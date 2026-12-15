@@ -20,6 +20,15 @@ API and data model may still change between minor versions.
   keys (`risk=`, `exposed=`, `blocklist…`) are ignored with a warning instead
   of failing the table.
 
+### Fixed
+
+- `nodes.version` held Shodan's `version` field, which for Bitcoin nodes is the
+  P2P protocol version (`70016`), or a `Satoshi:x.y.z` fragment. It now stores
+  only the Core version from the user agent (stored, or from the banner's
+  `User-Agent:` line); Shodan's value goes to `protocol_version`. Existing rows
+  are corrected by `db-reclassify` (`Version fixed: N`). Aggregates and CVE
+  matching already used the user agent and are unchanged (#127).
+
 ## [0.1.0] - 2026-12-08
 
 First tagged release. It covers everything built from January to December

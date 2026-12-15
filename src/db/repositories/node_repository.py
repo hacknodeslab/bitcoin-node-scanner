@@ -62,6 +62,10 @@ class NodeRepository:
             for key, value in node_data.items():
                 if key in ("id", "first_seen", "is_example"):
                     continue
+                if key == "protocol_version" and existing.protocol_version is not None:
+                    # Fill-only: a stored value comes from a P2P handshake (or
+                    # an earlier lookup); a Shodan scan never replaces it (#127).
+                    continue
                 if hasattr(existing, key):
                     setattr(existing, key, value)
             existing.is_example = derived_is_example
@@ -158,7 +162,9 @@ class NodeRepository:
                 "version": stmt.excluded.version,
                 "user_agent": stmt.excluded.user_agent,
                 "banner": stmt.excluded.banner,
-                "protocol_version": stmt.excluded.protocol_version,
+                # Fill-only, as in upsert(): keep a stored protocol version.
+                "protocol_version": func.coalesce(Node.protocol_version,
+                                                  stmt.excluded.protocol_version),
                 "services": stmt.excluded.services,
                 "risk_level": stmt.excluded.risk_level,
                 "is_vulnerable": stmt.excluded.is_vulnerable,

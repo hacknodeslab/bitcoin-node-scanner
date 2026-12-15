@@ -558,7 +558,8 @@ def _open_ports(open_ports_json):
 
 
 def cmd_reclassify(args):
-    """Recompute risk_level / has_exposed_rpc / is_dev_version for persisted nodes."""
+    """Recompute risk_level / has_exposed_rpc / is_dev_version, and the stored
+    Core version (from the user-agent, #127), for persisted nodes."""
     if not is_database_configured():
         print("Error: DATABASE_URL not configured")
         return 1
@@ -570,11 +571,12 @@ def cmd_reclassify(args):
     from src.analyzer import compute_risk_level, is_dev_core_version, node_has_exposed_rpc
     from src.db.models import Node
     from src.db.repositories.node_repository import update_derived_fields
+    from src.node_identity import protocol_version_from, stored_core_version
 
     batch = 1000
     before: Counter = Counter()
     after: Counter = Counter()
-    rpc_before = rpc_after = changed = 0
+    rpc_before = rpc_after = changed = versions_fixed = 0
 
     with get_db_session() as session:
         if session is None:
@@ -598,11 +600,22 @@ def cmd_reclassify(args):
                 after[level] += 1
                 rpc_before += bool(node.has_exposed_rpc)
                 rpc_after += rpc
+                values = {}
                 if (node.risk_level, bool(node.has_exposed_rpc), bool(node.is_dev_version)) != (level, rpc, dev):
+                    values.update(risk_level=level, has_exposed_rpc=rpc, is_dev_version=dev)
+                # nodes.version holds only the Core version from the user-agent;
+                # a stored protocol version (70016) moves to protocol_version.
+                version = stored_core_version(node.user_agent, node.banner)
+                if node.version != version:
+                    values["version"] = version
+                    versions_fixed += 1
+                    proto = protocol_version_from(node.version)
+                    if proto is not None and node.protocol_version is None:
+                        values["protocol_version"] = proto
+                if values:
                     changed += 1
                     if not args.dry_run:
-                        update_derived_fields(session, node.id, risk_level=level,
-                                              has_exposed_rpc=rpc, is_dev_version=dev)
+                        update_derived_fields(session, node.id, **values)
             last_id = nodes[-1].id
         if args.dry_run:
             session.rollback()
@@ -616,6 +629,7 @@ def cmd_reclassify(args):
     for level in RISK_LEVELS:
         print(f"  {level:<10}{before[level]:>8}{after[level]:>8}")
     print(f"  {'RPC exp.':<10}{rpc_before:>8}{rpc_after:>8}")
+    print(f"  Version fixed: {versions_fixed}")
     print(f"  Nodes changed: {changed}")
     return 0
 
@@ -839,7 +853,7 @@ def main():
     # db-reclassify command
     reclassify_parser = subparsers.add_parser(
         "db-reclassify",
-        help="Recompute risk_level / has_exposed_rpc / is_dev_version for stored nodes",
+        help="Recompute risk_level / has_exposed_rpc / is_dev_version and the Core version (from the user-agent) for stored nodes",
     )
     reclassify_parser.add_argument(
         "--dry-run",
