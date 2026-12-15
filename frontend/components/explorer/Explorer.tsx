@@ -13,7 +13,12 @@ import {
   type ExplorerCommands,
 } from "./explorer-context";
 import { StatsStrip } from "./StatsStrip";
-import { parseQueryToFilters, withScope, type ExplorerFilters } from "@/lib/query-grammar";
+import {
+  parseQueryToFilters,
+  withoutGatedFilters,
+  withScope,
+  type ExplorerFilters,
+} from "@/lib/query-grammar";
 import { useNodes, useScanJob, useStats } from "@/lib/hooks";
 import { useTheme } from "@/components/providers/ThemeProvider";
 import { useRiskToken } from "@/lib/risk-token";
@@ -42,16 +47,24 @@ export function Explorer() {
     searchParams.get("ip"),
   );
 
-  const { filters, warnings, scope } = useMemo(
-    () => parseQueryToFilters(appliedQuery),
-    [appliedQuery],
-  );
-
   // Gated risk surface (design.md D8): a session risk token unlocks badges,
   // the `risk_min` filter and the disclaimer. Without it the explorer renders
   // exactly the public dashboard.
   const riskToken = useRiskToken();
   const gated = riskToken !== null;
+
+  // Gated query keys (risk=, exposed=, blocklist…) are dropped with a warning
+  // when there is no token: the backend would 401 the whole table.
+  const { filters, warnings, scope } = useMemo(() => {
+    const parsed = parseQueryToFilters(appliedQuery);
+    if (gated) return parsed;
+    const stripped = withoutGatedFilters(parsed.filters);
+    return {
+      ...parsed,
+      filters: stripped.filters,
+      warnings: [...parsed.warnings, ...stripped.warnings],
+    };
+  }, [appliedQuery, gated]);
   const [riskMin, setRiskMin] = useState<number | null>(null);
 
   // Node query keys don't include the token, so cached responses keep the

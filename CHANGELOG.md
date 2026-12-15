@@ -7,6 +7,19 @@ API and data model may still change between minor versions.
 
 ## [Unreleased]
 
+### Changed
+
+- **BREAKING (public API):** per-node `risk_level` and `is_vulnerable`, and
+  precise location (`city`, `subdivision`, `latitude`, `longitude`), are now
+  served only with a risk access token, in `/api/v1/nodes`,
+  `/api/v1/nodes/{id}` and `/api/v1/nodes/{id}/geo`. The `risk_level` filter
+  and `sort_by=risk_level` return 401 without one. Country and ASN per node
+  stay public; aggregate counts by risk level are unchanged. This brings the
+  API in line with `docs/data-policy.md`.
+- Dashboard: without a token the RISK column is hidden, and gated query-bar
+  keys (`risk=`, `exposed=`, `blocklist…`) are ignored with a warning instead
+  of failing the table.
+
 ## [0.1.0] - 2026-12-08
 
 First tagged release. It covers everything built from January to December

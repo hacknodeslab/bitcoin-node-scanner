@@ -7,15 +7,37 @@ redistributed.**
 
 | Source | What we store | Public | Gated (risk token) | Constraint |
 |--------|---------------|--------|--------------------|------------|
-| **Own crawler** (alt-bitnodes, peer-observer connectivity export) | Node addresses, user-agent, protocol version from P2P handshakes | Counts, version distribution, network split (clearnet/Tor/I2P) | Per-node records | Our own data; per-IP gating is a policy choice (see SECURITY.md), not a license requirement |
+| **Own crawler** (alt-bitnodes, peer-observer connectivity export) | Node addresses, user-agent, protocol version from P2P handshakes | Counts, version distribution, network split (clearnet/Tor/I2P); per-node fields as in the table below | Per-source sightings of a node | Our own data; per-IP gating is a policy choice (see SECURITY.md), not a license requirement |
 | **peer-observer addr gossip** | Aggregated ADDR/ADDRV2 tuples from our own node01: address, port, services, timestamps, counts (`addr_gossip_observations`, day-keyed) | Aggregate fleet metrics: counts per port, services flags, network split | — | Our own data (same vantage point as the crawler); raw observations are kept 7 days and pruned daily; there is no address-level endpoint, gated or otherwise |
 | **bitnod.es** daily CSV | Addresses (incl. onion/I2P), user-agent, protocol version, services, height | Counts, version and network splits, credited as "bitnod.es (ayeowch/bitnodes crawler)" | Per-node records | No licence or operator stated: internal use only, the raw CSV is kept private (7 days) and never redistributed; switch off with `BITNODES_CSV_ENABLED=false` |
 | **Shodan** | Host records per node IP: banner, open ports, geo hints, vulns list | Aggregate counts (exposure, versions) | Per-IP banner/ports/vulns fields | Shodan ToS restrict redistribution of per-host data; derived metrics are fine |
 | **NVD** | CVE entries: id, severity, CVSS, description, affected versions | Full catalog | — | US government work, public domain |
 | **bitcoincore.org advisories** | Advisory-derived CVE entries (`source = bitcoincore` / `both`), advisory URLs | Full catalog | — | Public security disclosures; we store summaries and link back, not full text |
-| **MaxMind GeoLite2** | Per-IP country/subdivision/ASN on node records | Aggregate country/ASN distributions | Per-IP geo fields | GeoLite2 EULA (incorporates CC BY-SA 4.0) — attribution required; the `.mmdb` databases themselves are never redistributed |
+| **MaxMind GeoLite2** | Per-IP country/subdivision/ASN/coordinates on node records | Aggregate country/ASN distributions; per-node country and ASN | Per-node subdivision, city and coordinates | GeoLite2 EULA (incorporates CC BY-SA 4.0) — attribution required; the `.mmdb` databases themselves are never redistributed |
 | **Blocklists** (Spamhaus DROP, FireHOL level1, abuse.ch Feodo/ThreatFox, Tor exit list) | Per-IP membership flags in `ip_reputation` | Aggregate counts | Per-IP membership | abuse.ch feeds are CC0; Spamhaus/FireHOL permit use but not bulk republishing — we store flags, not the lists |
 | **AbuseIPDB** | Per-IP confidence score, report count, last-reported date | Aggregate counts | Per-IP reputation fields | API terms allow caching for display; per-IP data stays gated |
+
+**Per-node fields in the public API.** Every field a node object can carry
+in `GET /api/v1/nodes`, `/nodes/{id}` and `/nodes/{id}/geo`, and who sees
+it. A test (`TestNodePublicFieldsAlwaysPresent`) fails if a field is added
+to the response models without being classified here.
+
+| Field | Public | Gated | Why |
+|-------|:------:|:-----:|-----|
+| `id`, `ip`, `port`, `network` | ✓ | | Crawler-equivalent: published per node by bitnodes-style crawlers |
+| `version`, `user_agent`, `protocol_version`, `services`, `is_dev_version` | ✓ | | From the P2P handshake; `is_dev_version` is a pure function of the user agent |
+| `country_code`, `country_name`, `geo_country_code`, `geo_country_name`, `asn`, `asn_name` | ✓ | | Coarse location and network; needed for the country filter |
+| `first_seen`, `last_seen`, `last_reachable_at`, `is_example`, `hostname`, `tags` | ✓ | | Reachability and the Tor signal (see below) |
+| `risk_level`, `is_vulnerable` | | ✓ | Per-node exploitability summary: together with a filter it is a target list |
+| `city`, `subdivision`, `latitude`, `longitude` | | ✓ | Precise location: many nodes run at home, so it locates a person |
+| `has_exposed_rpc`, `cve_count`, `top_cve`, `cves` | | ✓ | Per-node exploitability |
+| `risk_flags`, `risk_score`, `risk_details`, `risk_updated_at` | | ✓ | Infrastructure risk classification |
+| `banner`, `os_info`, `isp`, `org`, `open_ports`, `vulns`, `cpe` | | ✓ | Shodan per-host data (ToS) and exploitability |
+| `reputation`, `sightings` | | ✓ | Per-IP reputation and per-source coverage are per-node records |
+
+Accepted residual risk: versions are public and the CVE catalog with
+affected ranges is public, so exposure can be recomputed by anyone who
+wants to. The gate removes the ready-made list and the one-query filter.
 
 **Reachability is public.** Whether a node answered a P2P handshake recently
 (`network`, `last_reachable_at`, the `reachable_within_hours` filter) is
