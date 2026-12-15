@@ -247,10 +247,11 @@ export interface NodeTableProps {
   initialSortDir?: SortDir;
   /** Filters lifted from the QueryBarController — merged into the useNodes params. */
   filters?: ExplorerFilters;
-  /** IP currently shown in the drawer. The matching row gets the selected border. */
-  selectedIp?: string | null;
-  /** Click on any row → fired with that node's IP. */
-  onSelectNode?: (ip: string) => void;
+  /** Id of the node open in the drawer; that row gets the selected border.
+   *  Rows are (ip, port), so selection is by id, never by IP (#128). */
+  selectedId?: number | null;
+  /** Click on any row → fired with that node. */
+  onSelectNode?: (node: NodeOut) => void;
   /** Windows behind the STALE pill (from `/stats` → `fresh_rule`). */
   freshRule?: FreshRule;
 }
@@ -433,8 +434,8 @@ export function NodeTable(props: NodeTableProps = {}) {
                 <NodeRow
                   key={n.id}
                   node={n}
-                  selected={props.selectedIp === n.ip}
-                  onSelect={() => props.onSelectNode?.(n.ip)}
+                  selected={props.selectedId === n.id}
+                  onSelect={() => props.onSelectNode?.(n)}
                   gated={gated}
                   gridTemplate={gridTemplate}
                   freshRule={props.freshRule ?? DEFAULT_FRESH_RULE}
