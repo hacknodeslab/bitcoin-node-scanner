@@ -24,7 +24,7 @@ from ..analyzer import (
     node_has_exposed_rpc,
     _default_config,
 )
-from ..node_identity import core_version
+from ..node_identity import core_version, protocol_version_from, stored_core_version
 from ..peers.sightings import network_of
 from .repositories import NodeRepository, ScanRepository
 
@@ -213,7 +213,12 @@ def import_node(
         "city": node_data.get("city"),
         "asn": node_data.get("asn"),
         "asn_name": node_data.get("organization") or node_data.get("isp") or node_data.get("asn_name"),
-        "version": node_data.get("version"),
+        # The Core version comes only from the P2P user-agent (stored or in the
+        # banner). Shodan's `version` is the P2P *protocol* version (70016) for
+        # Bitcoin nodes — it goes to protocol_version, never to version (#127).
+        "version": stored_core_version(node_data.get("product") or node_data.get("user_agent"),
+                                       node_data.get("banner")),
+        "protocol_version": protocol_version_from(node_data.get("version")),
         # Scanner dumps call the P2P user-agent `product`; db-export dumps
         # call it `user_agent`. Persist whichever is present, so the stored
         # row carries the same evidence the classification used.
@@ -241,7 +246,10 @@ def import_node(
         # The P2P handshake is the newer identity evidence: keep its
         # user-agent and the Core version it states.
         db_data["user_agent"] = existing.user_agent
-        db_data["version"] = core_version(existing.user_agent, None) or existing.version
+        db_data["version"] = core_version(existing.user_agent, None)
+    if existing is not None and existing.protocol_version is not None:
+        # A protocol version from a P2P handshake is first-hand: keep it.
+        db_data["protocol_version"] = None
 
     # Classify the evidence the row will hold after this write: on an update,
     # fields omitted from the dump (None) keep their stored values.

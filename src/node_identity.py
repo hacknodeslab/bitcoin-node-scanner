@@ -51,6 +51,25 @@ def core_version(user_agent: Optional[str], banner: Optional[str] = None) -> Opt
     return m.group(1) if m else None
 
 
+def stored_core_version(user_agent: Optional[str], banner: Optional[str] = None) -> Optional[str]:
+    """The Core version to store in ``nodes.version``: from the user-agent, or
+    from the banner's ``User-Agent:`` line when the stored value is not a UA
+    (Shodan's ``product`` is sometimes a name such as ``Bitcoin Core``)."""
+    return core_version(user_agent, banner) or core_version(None, banner)
+
+
+_PROTOCOL_VERSION_RE = re.compile(r"^\s*(\d{5,6})\s*$")
+
+
+def protocol_version_from(value) -> Optional[int]:
+    """Shodan's ``version`` for a Bitcoin node is the P2P protocol version
+    (``70016``): return it as an int, None for anything else (``0.6``, ``""``)."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value if 10000 <= value <= 999999 else None
+    m = _PROTOCOL_VERSION_RE.match(str(value or ""))
+    return int(m.group(1)) if m else None
+
+
 def is_core_family(user_agent: Optional[str], banner: Optional[str] = None) -> bool:
     return core_version(user_agent, banner) is not None
 

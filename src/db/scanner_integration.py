@@ -16,6 +16,7 @@ from sqlalchemy import select
 
 from ..analyzer import is_dev_core_version, node_has_exposed_rpc
 from ..example_ips import is_example_ip
+from ..node_identity import protocol_version_from, stored_core_version
 from ..peers.sightings import network_of
 from .connection import get_db_session, is_database_configured, init_db
 from .importer import vuln_id_list
@@ -149,7 +150,10 @@ class DatabaseScannerMixin:
             "asn_name": node_data.get("organization"),
             "geo_country_code": node_data.get("geo_country_code"),
             "geo_country_name": node_data.get("geo_country_name"),
-            "version": node_data.get("version"),
+            # Core version only from the P2P user-agent; Shodan's `version`
+            # is the protocol version for Bitcoin nodes (#127).
+            "version": stored_core_version(node_data.get("product"), node_data.get("banner")),
+            "protocol_version": protocol_version_from(node_data.get("version")),
             "user_agent": node_data.get("product"),
             "banner": node_data.get("banner"),
             # Enrichment fields

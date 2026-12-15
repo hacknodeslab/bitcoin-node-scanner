@@ -405,6 +405,34 @@ class TestImportNode:
             node = NodeRepository(session).find_by_ip_port("8.8.8.11", 8333)
             assert json.loads(node.vulns_json) == ["CVE-2099-0001", "CVE-2099-0002"]
 
+    def test_shodan_protocol_version_never_becomes_core_version(self, db_setup):
+        """#127: a host lookup has Shodan's `version` = 70016 (protocol) and the
+        user-agent only in the banner. version comes from the UA; 70016 goes
+        to protocol_version."""
+        importer = JSONImporter(verbose=False)
+        from src.db.connection import get_db_session
+        node_data = make_node_dict(
+            "8.8.8.14", version="70016",
+            banner="Bitcoin:\n  User-Agent: /Satoshi:27.0.0/\n  Version: 70016\n  Lastblock: 979947\n",
+        )
+        assert "product" not in node_data
+        with get_db_session() as session:
+            importer._import_node(NodeRepository(session), node_data)
+        with get_db_session() as session:
+            node = NodeRepository(session).find_by_ip_port("8.8.8.14", 8333)
+            assert (node.version, node.protocol_version) == ("27.0.0", 70016)
+
+    def test_non_core_service_stores_no_core_version(self, db_setup):
+        importer = JSONImporter(verbose=False)
+        from src.db.connection import get_db_session
+        node_data = make_node_dict("8.8.8.15", port=8080, version="0.6",
+                                   product="SimpleHTTPServer", banner="HTTP/1.0 200 OK")
+        with get_db_session() as session:
+            importer._import_node(NodeRepository(session), node_data)
+        with get_db_session() as session:
+            node = NodeRepository(session).find_by_ip_port("8.8.8.15", 8080)
+            assert (node.version, node.protocol_version) == (None, None)
+
     def test_older_replay_keeps_vulns_and_cpe_of_newer_banner(self, db_setup):
         """The freshness guard keeps banner+identity on old replays; the
         per-banner vulns/cpe must stay with the stored banner too."""
