@@ -1,7 +1,8 @@
 "use client";
 
 import useSWR from "swr";
-import { getNodeByIp, getNodeDetail, getNodeGeo } from "../api/endpoints";
+import { ApiError } from "../api/client";
+import { getNodeDetail, getNodeGeo } from "../api/endpoints";
 import type { NodeDetailOut, NodeGeoOut } from "../api/types";
 
 export interface NodeDetail {
@@ -10,25 +11,30 @@ export interface NodeDetail {
 }
 
 /**
- * Drawer detail loader. Resolves IP → numeric id via the v0 list-and-scan
- * helper (parity debt: design.md D10 item 1), then fetches `/nodes/{id}` for
- * NVD-derived CVE links and `/nodes/{id}/geo` for MaxMind enrichment.
- * Returns `null` for `node` when the IP isn't in the database.
+ * Drawer detail loader, keyed by the node's numeric id (#128). A host with
+ * several services is several node rows `(ip, port)`, so an IP does not
+ * identify one node. Fetches `/nodes/{id}` (CVE links, gated fields) and
+ * `/nodes/{id}/geo`. Returns `null` for `node` when the id is unknown (404).
  */
-async function fetchDetail(ip: string): Promise<NodeDetail | null> {
-  const stub = await getNodeByIp(ip);
-  if (!stub) return null;
-  const [node, geo] = await Promise.all([
-    getNodeDetail(stub.id),
-    getNodeGeo(stub.id).catch(() => null),
-  ]);
-  return { node, geo };
+async function fetchDetail(id: number): Promise<NodeDetail | null> {
+  try {
+    const [node, geo] = await Promise.all([
+      getNodeDetail(id),
+      getNodeGeo(id).catch(() => null),
+    ]);
+    return { node, geo };
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) return null;
+    throw err;
+  }
 }
 
-export function useNodeDetail(ip: string | null) {
+export function useNodeDetail(id: number | null) {
   const { data, error, isLoading } = useSWR<NodeDetail | null>(
-    ip ? `/api/v1/nodes/by-ip/${ip}` : null,
-    ip ? () => fetchDetail(ip) : null,
+    // Starts with /api/v1/nodes so the risk-token revalidation in Explorer
+    // refreshes it too.
+    id !== null ? `/api/v1/nodes/${id}/detail` : null,
+    id !== null ? () => fetchDetail(id) : null,
   );
 
   return { detail: data ?? null, error, isLoading };
