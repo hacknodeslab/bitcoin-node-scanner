@@ -53,9 +53,14 @@ def core_version(user_agent: Optional[str], banner: Optional[str] = None) -> Opt
 
 def stored_core_version(user_agent: Optional[str], banner: Optional[str] = None) -> Optional[str]:
     """The Core version to store in ``nodes.version``: from the user-agent, or
-    from the banner's ``User-Agent:`` line when the stored value is not a UA
-    (Shodan's ``product`` is sometimes a name such as ``Bitcoin Core``)."""
-    return core_version(user_agent, banner) or core_version(None, banner)
+    from the banner's ``User-Agent:`` line when the stored value is not a P2P
+    user-agent (Shodan's ``product`` is sometimes a label such as
+    ``Bitcoin Core``). A real user-agent (``/.../``) always wins, so a non-Core
+    one (``/bcoin:2.2.0/``) is never replaced by a stale Core banner."""
+    ua = (user_agent or "").strip()
+    if ua.startswith("/"):
+        return core_version(ua, None)
+    return core_version(None, banner)
 
 
 _PROTOCOL_VERSION_RE = re.compile(r"^\s*(\d{5,6})\s*$")

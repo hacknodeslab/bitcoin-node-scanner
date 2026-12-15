@@ -153,6 +153,8 @@ class DatabaseScannerMixin:
             # Core version only from the P2P user-agent; Shodan's `version`
             # is the protocol version for Bitcoin nodes (#127).
             "version": stored_core_version(node_data.get("product"), node_data.get("banner")),
+            # Filled only when empty: the repository upsert never overwrites
+            # a stored (handshake) protocol version.
             "protocol_version": protocol_version_from(node_data.get("version")),
             "user_agent": node_data.get("product"),
             "banner": node_data.get("banner"),

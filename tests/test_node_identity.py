@@ -118,3 +118,13 @@ def test_stored_core_version_falls_back_to_banner():
     assert stored_core_version(None, banner) == "27.0.0"
     assert stored_core_version("/Satoshi:28.1.0/", banner) == "28.1.0"  # stored UA wins
     assert stored_core_version("OpenSSH", "SSH-2.0-OpenSSH_7.4") is None
+
+
+def test_stored_core_version_real_non_core_ua_wins_over_stale_banner():
+    """CodeRabbit #130: a P2P user-agent is identity; a stale Core banner
+    must not turn a bcoin node into Core."""
+    from src.node_identity import stored_core_version
+    banner = "Bitcoin:\n  User-Agent: /Satoshi:27.0.0/\n"
+    assert stored_core_version("/bcoin:2.2.0/", banner) is None
+    assert stored_core_version("  /Satoshi:28.1.0/ ", banner) == "28.1.0"
+    assert stored_core_version("", banner) == "27.0.0"
