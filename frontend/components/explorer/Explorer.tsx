@@ -14,7 +14,10 @@ import {
 } from "./explorer-context";
 import { StatsStrip } from "./StatsStrip";
 import { parseQueryToFilters, withScope, type ExplorerFilters } from "@/lib/query-grammar";
-import { useNodes, useScanJob, useStats } from "@/lib/hooks";
+import { useScanJob, useStats } from "@/lib/hooks";
+import { getNodeByIp } from "@/lib/api/endpoints";
+import type { NodeOut } from "@/lib/api/types";
+import { useVisitedNodes, type VisitedNode } from "@/lib/visited-nodes";
 import { useTheme } from "@/components/providers/ThemeProvider";
 import { useRiskToken } from "@/lib/risk-token";
 
@@ -22,25 +25,42 @@ import { useRiskToken } from "@/lib/risk-token";
  * Client-side root for the explorer. Owns:
  *   - The applied query string (lifted to NodeTable.filters via the
  *     grammar bridge and surfaced as warnings under the QueryBarController).
- *   - The selected IP — opens NodeDetailDrawer when non-null.
- *   - A small "recent nodes" useNodes call that feeds the drawer's sliver.
- *     SWR dedupes by URL key, so this overlaps with NodeTable's fetch only
- *     when the params match — for the recent-20 sliver we keep parameters
- *     fixed (sort by last_seen desc, limit 20) regardless of the table's
- *     current sort, so the sliver always reads "RECENT".
+ *   - The selected node id — opens NodeDetailDrawer when non-null. Nodes are
+ *     rows keyed by (ip, port), so selection is by id, never by IP (#128).
+ *   - The session history of opened nodes that feeds the drawer's sliver
+ *     ("VISITED", #129). The network's most recently seen nodes are the
+ *     table's default sort (last_seen desc).
  *   - A single useScanJob instance, shared between the footer (status +
  *     manual button) and the command palette ("scan: start").
  */
 export function Explorer() {
   const [appliedQuery, setAppliedQuery] = useState<string>("");
-  // Honour `?ip=<addr>` deep links once on mount (used by the
-  // vulnerabilities page to open the drawer for an affected node).
-  // `useSearchParams` is SSR-safe and reads the URL during render, so
-  // the initial state already has the right value at hydration time.
+  // Deep links: `?node=<id>` opens that node (vulnerabilities page);
+  // `?ip=<addr>` is still honoured and resolves to the first node with that
+  // IP. `useSearchParams` is SSR-safe, so `?node=` is in the initial state.
   const searchParams = useSearchParams();
-  const [selectedIp, setSelectedIp] = useState<string | null>(
-    searchParams.get("ip"),
-  );
+  const [selectedId, setSelectedId] = useState<number | null>(() => {
+    const raw = Number(searchParams.get("node"));
+    return Number.isInteger(raw) && raw > 0 ? raw : null;
+  });
+  const ipParam = searchParams.get("ip");
+  useEffect(() => {
+    if (selectedId !== null || !ipParam) return;
+    let cancelled = false;
+    getNodeByIp(ipParam)
+      .then((n) => {
+        if (!cancelled && n) setSelectedId(n.id);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+    // Resolve the legacy deep link once, on mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const { visited, push: pushVisited } = useVisitedNodes();
+  const openNode = useCallback((n: NodeOut | VisitedNode) => setSelectedId(n.id), []);
 
   const { filters, warnings, scope } = useMemo(
     () => parseQueryToFilters(appliedQuery),
@@ -103,9 +123,6 @@ export function Explorer() {
     setAppliedQuery((q) => withScope(q, scope === "fresh" ? "all" : "fresh"));
   }, [scope]);
 
-  // Stable sliver feed — top 20 by last_seen, independent of the table's
-  // sort/filter so opening the drawer always shows recent activity.
-  const recent = useNodes({ sort_by: "last_seen", sort_dir: "desc", limit: 20 });
 
   return (
     <ExplorerCommandsContext.Provider value={commands}>
@@ -145,19 +162,20 @@ export function Explorer() {
         ) : null}
         <NodeTable
           filters={tableFilters}
-          selectedIp={selectedIp}
-          onSelectNode={setSelectedIp}
+          selectedId={selectedId}
+          onSelectNode={openNode}
           freshRule={freshRule}
         />
       </main>
       <ExplorerFooter job={scanJob.job ?? null} onStart={startScan} />
       <NodeDetailDrawer
-        ip={selectedIp}
+        nodeId={selectedId}
         onOpenChange={(o) => {
-          if (!o) setSelectedIp(null);
+          if (!o) setSelectedId(null);
         }}
-        sliverNodes={recent.nodes ?? []}
-        onActivateIp={setSelectedIp}
+        sliverNodes={visited}
+        onActivateNode={setSelectedId}
+        onNodeLoaded={pushVisited}
       />
       <CommandPaletteRoot />
     </ExplorerCommandsContext.Provider>

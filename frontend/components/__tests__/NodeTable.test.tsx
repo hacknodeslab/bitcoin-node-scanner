@@ -217,23 +217,24 @@ describe("NodeTable", () => {
   });
 
   it("selected row carries the accent tint", () => {
-    render(<NodeTable nodes={[NODE_LOW]} selectedIp="1.1.1.1" />);
+    render(<NodeTable nodes={[NODE_LOW]} selectedId={NODE_LOW.id} />);
     const row = screen.getByTestId("node-row-1.1.1.1");
     expect(row.dataset.selected).toBe("true");
     expect(row.className).toMatch(/bg-accent-bg/);
   });
 
-  it("clicking a row calls onSelectNode with that IP", () => {
+  it("clicking a row calls onSelectNode with that node", () => {
     const onSelectNode = vi.fn();
     render(<NodeTable nodes={[NODE_LOW, NODE_EXPOSED]} onSelectNode={onSelectNode} />);
     fireEvent.click(screen.getByTestId("node-row-2.2.2.2"));
-    expect(onSelectNode).toHaveBeenCalledWith("2.2.2.2");
+    expect(onSelectNode).toHaveBeenCalledWith(NODE_EXPOSED);
   });
 
-  it("selectedIp marks the matching row with data-selected", () => {
-    render(<NodeTable nodes={[NODE_LOW, NODE_EXPOSED]} selectedIp="2.2.2.2" />);
-    expect(screen.getByTestId("node-row-2.2.2.2").getAttribute("data-selected")).toBe("true");
-    expect(screen.getByTestId("node-row-1.1.1.1").getAttribute("data-selected")).toBeNull();
+  it("selectedId marks only that row, not other ports of the same IP (#128)", () => {
+    const otherPort: NodeOut = { ...NODE_LOW, id: 99, port: 50001 };
+    render(<NodeTable nodes={[NODE_LOW, otherPort]} selectedId={99} />);
+    const rows = screen.getAllByTestId("node-row-1.1.1.1");
+    expect(rows.map((r) => r.getAttribute("data-selected"))).toEqual([null, "true"]);
   });
 
   it("clicking a sortable header toggles sort direction; aria-sort tracks the active column", () => {

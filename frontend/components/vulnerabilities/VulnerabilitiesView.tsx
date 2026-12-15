@@ -201,7 +201,7 @@ function AffectedNodesPanel({ cveId }: { cveId: string }) {
         {affected.nodes.map((n) => (
           <li key={n.id} className="text-body-sm">
             <Link
-              href={`/?ip=${encodeURIComponent(n.ip)}`}
+              href={`/?node=${n.id}`}
               className="text-text-dim hover:text-text"
               data-testid={`affected-node-${n.ip}`}
             >
