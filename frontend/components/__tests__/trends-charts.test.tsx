@@ -10,7 +10,7 @@ import { fireEvent, render } from "@testing-library/react";
 import { BarChart } from "../trends/BarChart";
 import { LineChart } from "../trends/LineChart";
 import { StackedAreaChart } from "../trends/StackedAreaChart";
-import type { AlignedSeries } from "../trends/align";
+import { alignMaps, type AlignedSeries } from "../trends/align";
 
 const DATES = ["2026-12-03", "2026-12-04", "2026-12-05"];
 
@@ -251,5 +251,27 @@ describe("trends charts — legend & normalize", () => {
     expect(container.querySelector('[data-testid="hover-guide"]')).not.toBeNull();
     fireEvent.mouseLeave(svg);
     expect(container.querySelector('[data-testid="chart-tooltip"]')).toBeNull();
+  });
+
+  it("draws every observed day of a sparse version map (regression, PR #116)", () => {
+    const { series, dates } = alignMaps(
+      [
+        { date: "2026-12-04", values: { A: 10 } },
+        { date: "2026-12-05", values: { A: 9, B: 1 } },
+        { date: "2026-12-06", values: { A: 10 } },
+      ],
+      ["var(--ok)", "var(--accent)"],
+      8,
+      { absentAsZero: true },
+    );
+    const { container } = render(
+      <StackedAreaChart dates={dates} series={series} ariaLabel="v" normalize />,
+    );
+    // one continuous run per layer (not a one-day sliver), legend on the last day
+    const legend = container.querySelector('[data-testid="chart-legend"]');
+    expect(legend?.textContent).toContain("100.0%");
+    const paths = [...container.querySelectorAll("path")].map((p) => p.getAttribute("d") ?? "");
+    expect(paths.length).toBe(2);
+    expect(paths.every((d) => (d.match(/L/g) ?? []).length >= 5)).toBe(true);
   });
 });

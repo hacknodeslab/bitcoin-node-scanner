@@ -66,7 +66,9 @@ function NetworkSplitCard() {
 
 function VersionAdoptionCard() {
   const { maps, error, isLoading } = useMapsSeries("version_dist");
-  const { dates, series } = alignMaps(maps?.points ?? [], SERIES_COLORS, 8);
+  // version_dist is a complete distribution: a version absent on a day with
+  // a snapshot had 0 nodes, so the stack stays drawable on every such day.
+  const { dates, series } = alignMaps(maps?.points ?? [], SERIES_COLORS, 8, { absentAsZero: true });
   // Share-of-total is the default: it surfaces "who is still on old releases"
   // at a glance, regardless of whether the denominator grows.
   const [share, setShare] = useState(true);

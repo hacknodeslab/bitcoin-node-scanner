@@ -85,4 +85,31 @@ describe("daysBetween", () => {
     expect(daysBetween("2026-11-06", "2026-12-05")).toBe(29);
     expect(daysBetween("2026-12-05", "2026-12-05")).toBe(0);
   });
+
+  it("absentAsZero: a missing key on a snapshot day is 0, a missing day stays a gap", () => {
+    const sparse: MapPoint[] = [
+      { date: "2026-12-04", values: { A: 10 } },
+      { date: "2026-12-05", values: { A: 9, B: 1 } },
+      { date: "2026-12-06", values: { A: 10 } },
+      // 2026-12-07: no snapshot
+      { date: "2026-12-08", values: { A: 8, C: 2 } },
+    ];
+    const { dates, series } = alignMaps(sparse, ["c0", "c1"], 2, { absentAsZero: true });
+    expect(dates).toEqual(["2026-12-04", "2026-12-05", "2026-12-06", "2026-12-07", "2026-12-08"]);
+    const byLabel = Object.fromEntries(series.map((s) => [s.label, s.values]));
+    expect(byLabel.A).toEqual([10, 9, 10, null, 8]);
+    // top-2 by total: A, then B or C (tie at 1 vs 2 → C)
+    expect(Object.keys(byLabel)).toEqual(["A", "C", "other"]);
+    expect(byLabel.C).toEqual([0, 0, 0, null, 2]);
+    expect(byLabel.other).toEqual([0, 1, 0, null, 0]);
+  });
+
+  it("default keeps top-N gap semantics", () => {
+    const sparse: MapPoint[] = [
+      { date: "2026-12-04", values: { A: 10 } },
+      { date: "2026-12-05", values: { A: 9, B: 1 } },
+    ];
+    const { series } = alignMaps(sparse, ["c0", "c1"], 2);
+    expect(series.find((s) => s.label === "B")?.values).toEqual([null, 1]);
+  });
 });
