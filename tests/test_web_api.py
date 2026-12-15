@@ -1980,7 +1980,7 @@ class TestNodePublicFieldsAlwaysPresent:
     silently missing key."""
 
     PUBLIC = {
-        "id", "ip", "port", "network", "version", "user_agent", "protocol_version",
+        "id", "ip", "port", "network", "version", "user_agent", "client", "protocol_version",
         "services", "is_dev_version", "is_example",
         "country_code", "country_name", "asn", "asn_name",
         "geo_country_code", "geo_country_name",
@@ -2058,3 +2058,31 @@ class TestNodePublicFieldsAlwaysPresent:
         body = r.json()
         assert self.PUBLIC <= set(body), self.PUBLIC - set(body)
         assert not (self.GATED & set(body)), self.GATED & set(body)
+
+
+class TestClientDimension:
+    """#132: implementation (core / knots / …) per node, public, filterable."""
+
+    def _nodes(self, db_session):
+        for ip, impl, ua in (("1.1.1.1", "core", "/Satoshi:29.0.0/"),
+                             ("2.2.2.2", "knots", "/Satoshi:29.3.0/Knots:20260210/"),
+                             ("3.3.3.3", "btcd", "/btcwire:0.5.0/btcd:0.24.2/")):
+            node = _make_node(ip)
+            node.client, node.user_agent = impl, ua
+            db_session.add(node)
+        db_session.commit()
+
+    def test_client_is_public_in_the_payload(self, client, db_session):
+        self._nodes(db_session)
+        rows = client.get("/api/v1/nodes", headers=HEADERS).json()
+        assert {r["ip"]: r["client"] for r in rows} == {
+            "1.1.1.1": "core", "2.2.2.2": "knots", "3.3.3.3": "btcd"}
+
+    def test_filter_by_client(self, client, db_session):
+        self._nodes(db_session)
+        r = client.get("/api/v1/nodes?client=knots,btcd", headers=HEADERS)
+        assert r.status_code == 200
+        assert sorted(n["ip"] for n in r.json()) == ["2.2.2.2", "3.3.3.3"]
+
+    def test_unknown_client_is_422(self, client, db_session):
+        assert client.get("/api/v1/nodes?client=geth", headers=HEADERS).status_code == 422

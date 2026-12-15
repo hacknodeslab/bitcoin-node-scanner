@@ -7,6 +7,16 @@ API and data model may still change between minor versions.
 
 ## [Unreleased]
 
+### Added
+
+- Node implementation (`client`: core / knots / btcd / bcoin / other) derived
+  from the P2P user agent: public in the node payload, `client=` filter in the
+  API and the query bar, a KNOTS/BTCD/BCOIN pill in the explorer, and an
+  "implementations (reachable)" chart in `/trends` (`client_dist`,
+  `version_dist_by_client` in the daily snapshot). Knots was counted as Core.
+  Migration `014_add_node_client`; existing rows are filled by
+  `db-reclassify` (#132).
+
 ### Changed
 
 - **BREAKING (public API):** per-node `risk_level` and `is_vulnerable`, and

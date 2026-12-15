@@ -4,7 +4,8 @@
  *
  * The grammar is closed: only `risk`, `country`, `exposed`, `tor`, `example`,
  * `port`, `ip`, `blocklisted`, `blocklist`, `abuse_min`, `reported`,
- * `network` (ipv4|ipv6|onion|i2p|cjdns, comma-separated) and `reachable`
+ * `network` (ipv4|ipv6|onion|i2p|cjdns, comma-separated), `client`
+ * (core|knots|btcd|bcoin|other, comma-separated) and `reachable`
  * (hours, 1-720) and `fresh` (`true` = the default fresh-only scope, `all` /
  * `false` = every node) are accepted. A bare IP is shorthand for `ip=<addr>`; other bare words warn. Unknown keys produce diagnostics but are not silently
  * dropped — `tokensToFilters` returns a `warnings` array so the UI can
@@ -28,6 +29,7 @@ export type ExplorerFilters = Pick<
   | "abuse_min"
   | "reported"
   | "network"
+  | "client"
   | "reachable_within_hours"
   // Merged in by the Explorer from the parsed `scope` (fresh by default).
   | "fresh"
@@ -48,6 +50,7 @@ export interface ParseResult {
 
 const VALID_RISK = new Set<RiskLevel>(["CRITICAL", "HIGH", "MEDIUM", "LOW"]);
 const VALID_NETWORKS = ["ipv4", "ipv6", "onion", "i2p", "cjdns"];
+const VALID_CLIENTS = ["core", "knots", "btcd", "bcoin", "other"];
 const OVERLAY_ADDR_RE = /^([a-z2-7]{56}\.onion|[a-z2-7]{52,56}\.b32\.i2p)$/i;
 
 function parseBool(value: string): boolean | "invalid" {
@@ -137,6 +140,16 @@ export function tokensToFilters(tokens: QueryToken[]): ParseResult {
           break;
         }
         filters.network = nets.join(",");
+        break;
+      }
+      case "client": {
+        const clients = t.value.toLowerCase().split(",").map((v) => v.trim()).filter(Boolean);
+        const bad = clients.filter((c) => !VALID_CLIENTS.includes(c));
+        if (clients.length === 0 || bad.length > 0) {
+          warnings.push(`client=${t.value}: must be ${VALID_CLIENTS.join("|")} (comma-separated)`);
+          break;
+        }
+        filters.client = clients.join(",");
         break;
       }
       case "reachable": {

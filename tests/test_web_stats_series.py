@@ -107,6 +107,7 @@ NEW_PAYLOAD = {
     "asn_top10": {"AS-NEW": 3},
     "country_top10": {"DE": 2},
     "concentration_base": "reachable",
+    "client_dist": {"core": 4, "knots": 1},
 }
 OLD_PAYLOAD = {  # pre-phase-2: old concentration base, no by_net
     "version_dist": {"29.1": 5},
@@ -148,6 +149,13 @@ class TestStatsSeriesMaps:
         ]
         assert any("bitnod.es (ayeowch/bitnodes crawler)" in a
                    for a in body["attribution"])
+
+    def test_client_dist_series_starts_with_the_key(self, client, db_session):
+        """#132: days before the key existed are omitted, not zero."""
+        _seed_snapshots(db_session)
+        body = client.get("/api/v1/stats/series/maps?name=client_dist&days=30").json()
+        assert body["points"] == [{"date": "2026-12-05", "values": {"core": 4, "knots": 1}}]
+        assert client.get("/api/v1/stats/series/maps?name=client_dist&network=ipv4").status_code == 400
 
     def test_unknown_map_400_lists_available(self, client, db_session):
         resp = client.get("/api/v1/stats/series/maps?name=foo")

@@ -201,6 +201,14 @@ relink excluded **1,189 non-Core nodes** and resolved 3,606 wrong links.
   (`version_dist_by_net`) starts at the phase-2 deploy; earlier days have
   global figures only. A key that leaves a top-10 leaves a gap in its series,
   not a zero.
+- Implementation (#132): `client_dist` counts reachable nodes by
+  implementation (`core`, `knots`, `btcd`, `bcoin`, `other`, and `unknown`
+  without a user agent), from the same rows and evidence as `version_dist`.
+  Knots is Core-family, so `version_dist` keeps it on its base version
+  (`/Satoshi:29.3.0/Knots:…/` → `29.3.0`); `version_dist_by_client` splits
+  each version by implementation. Both keys start at the #132 deploy; earlier
+  days are omitted from the series, not shown as zero. CVE exposure is still
+  computed on the base version for Core and Knots alike.
 - Time-to-patch (`GET /api/v1/stats/series/cve-exposure`): the per-day
   affected share is derived from the day's version distribution × the
   catalog's current affected ranges, over reachable Core nodes **with a known

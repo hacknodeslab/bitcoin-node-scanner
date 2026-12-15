@@ -141,6 +141,11 @@ describe("TrendsView", () => {
     expect(screen.queryAllByTestId("chart-error").length).toBe(0);
   });
 
+  it("shows the implementations card (#132)", () => {
+    render(<TrendsView />);
+    expect(screen.getByTestId("chart-card-implementations (reachable)")).not.toBeNull();
+  });
+
   it("switches version adoption between share and count", () => {
     render(<TrendsView />);
     const card = screen.getByTestId("chart-card-core version adoption (reachable)");

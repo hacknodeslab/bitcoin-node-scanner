@@ -114,6 +114,10 @@ function pillsFor(node: NodeOut, rule: FreshRule) {
   if (isTorNode(node)) out.push(<Pill key="tor" kind="TOR" />);
   if (node.network === "i2p") out.push(<Pill key="net" kind="TAG" label="I2P" />);
   if (node.network === "cjdns") out.push(<Pill key="net" kind="TAG" label="CJDNS" />);
+  // Implementation (#132): Core is the default and gets no pill.
+  if (node.client && node.client !== "core" && node.client !== "other") {
+    out.push(<Pill key="client" kind="TAG" label={node.client.toUpperCase()} />);
+  }
   if (node.is_vulnerable && node.risk_level) {
     out.push(
       <Pill key="cve" kind="CVE" severity={RISK_TO_CVE_SEVERITY[node.risk_level]} />,

@@ -107,6 +107,22 @@ class TestComputeSnapshot:
         payload = json.loads(snap["payload_json"])
         assert payload["reachable_delta"] == 1 - 10
 
+    def test_client_dist_and_version_by_client(self, db_session):
+        """#132: implementation split over the same reachable rows."""
+        _make_node(db_session, "1.1.1.1", network="ipv4", ua="/Satoshi:29.3.0/")
+        _make_node(db_session, "2.2.2.2", network="ipv4", ua="/Satoshi:29.3.0/Knots:20260210/")
+        _make_node(db_session, "3.3.3.3", network="ipv4", ua="/btcwire:0.5.0/btcd:0.24.2/")
+        _make_node(db_session, "4.4.4.4", network="ipv4", reachable=False, ua="/Satoshi:28.0/")
+        db_session.commit()
+
+        payload = json.loads(compute_snapshot(db_session, now=NOW)["payload_json"])
+        assert payload["client_dist"] == {"core": 1, "knots": 1, "btcd": 1}
+        assert sum(payload["client_dist"].values()) == sum(payload["version_dist"].values())
+        assert payload["version_dist_by_client"]["knots"] == {"29.3.0": 1}
+        assert payload["version_dist_by_client"]["core"] == {"29.3.0": 1}
+        # version_dist still merges Core and Knots on the base version
+        assert payload["version_dist"]["29.3.0"] == 2
+
     def test_version_dist_by_net_sums_to_version_dist(self, db_session):
         # openspec time-series-phase-2: per-network breakdown, computed in the
         # same loop so the equality holds by construction — NULL network lands

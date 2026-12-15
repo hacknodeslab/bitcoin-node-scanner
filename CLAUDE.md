@@ -63,7 +63,7 @@ python -m src.db.cli db-import-nostr output/nostr_relays_<ts>.json  # Load a Nos
 python -m src.db.cli enrich-geo          # Retroactively enrich geo data
 python -m src.db.cli db-link-cves        # (Re)build node→CVE links from cve_entries
 python -m src.db.cli db-link-cves --scan-id 5  # limit to nodes of one scan
-python -m src.db.cli db-reclassify --dry-run   # recompute risk_level / has_exposed_rpc and the stored Core version (from the user-agent) with the current rules (before/after counts)
+python -m src.db.cli db-reclassify --dry-run   # recompute risk_level / has_exposed_rpc, the stored Core version and the implementation (`client`, from the user-agent) with the current rules (before/after counts)
 python -m src.db.cli db-reclassify             # …and write them (run after rule changes, then db-link-cves)
 python -m src.db.cli db-mark-examples    # Reconcile is_example flag against canonical IP list
 python -m src.db.cli db-seed-examples    # Upsert canonical example nodes (idempotent demo data)
@@ -129,7 +129,7 @@ Repository pattern in `db/repositories/` abstracts all queries. `db/scanner_inte
 ### Web API (`src/web/`)
 
 FastAPI app mounted at `src/web/main.py`. Authentication via API key + CSRF (`auth.py`). Routers:
-- `GET /api/v1/nodes` — Paginated, filterable node list (filters: `risk_level`, `country`, `exposed`, `tor`, `is_example`, `port`, `ip`, `blocklisted=true`, `blocklist=<id>`, `abuse_min=<0-100>`, `reported=true`, `network`, `reachable_within_hours`, `fresh=true`; the reputation ones join `ip_reputation` and are mirrored as query-bar keys and palette commands. In the query bar a bare IP is shorthand for `ip=`). Each node payload includes `is_example: bool`.
+- `GET /api/v1/nodes` — Paginated, filterable node list (filters: `risk_level`, `country`, `exposed`, `tor`, `is_example`, `port`, `ip`, `blocklisted=true`, `blocklist=<id>`, `abuse_min=<0-100>`, `reported=true`, `network`, `client` (core/knots/btcd/bcoin/other), `reachable_within_hours`, `fresh=true`; the reputation ones join `ip_reputation` and are mirrored as query-bar keys and palette commands. In the query bar a bare IP is shorthand for `ip=`). Each node payload includes `is_example: bool`.
 - `GET /api/v1/stats` — Aggregate statistics; `scope=fresh|all` (default `all`). The dashboard defaults to fresh nodes (reachable ≤ `PEER_FRESH_HOURS` or scanned ≤ `STALE_THRESHOLD_DAYS`, rule in `src/node_freshness.py`); `fresh=all` in the query bar or the STALE tile shows every node. Non-scan writers must pin `last_seen` (`update_derived_fields`).
 - `POST /api/v1/scans`, `GET /api/v1/scans/{job_id}` — Background scan jobs
 - `GET /api/v1/vulnerabilities` — CVE lookups

@@ -24,6 +24,7 @@ from ...risk.classifier import (
     weights_from_env,
 )
 from ...peers.sightings import NETWORKS
+from ...node_identity import CLIENTS
 from ..auth import is_risk_token, require_api_key
 
 router = APIRouter()
@@ -75,6 +76,8 @@ class NodeOut(BaseModel):
     network: Optional[str] = None
     version: Optional[str] = None
     user_agent: Optional[str] = None
+    # Implementation from the user-agent: core | knots | btcd | bcoin | other (#132).
+    client: Optional[str] = None
     protocol_version: Optional[int] = None
     services: Optional[str] = None
     # Per-IP risk summary (gated — unset unless X-API-Key ∈ RISK_ACCESS_TOKENS)
@@ -207,6 +210,7 @@ def _node_out_kwargs(n: Node, unlocked: bool = False) -> dict:
         network=getattr(n, "network", None),
         version=n.version,
         user_agent=n.user_agent,
+        client=getattr(n, "client", None),
         protocol_version=n.protocol_version,
         services=n.services,
         is_dev_version=n.is_dev_version,
@@ -387,6 +391,7 @@ def list_nodes(
     port: Annotated[Optional[int], Query(description="Filter by exact port number")] = None,
     ip: Annotated[Optional[str], Query(description="Filter by exact IP address")] = None,
     network: Annotated[Optional[str], Query(description="Comma-separated networks: ipv4, ipv6, onion, i2p, cjdns")] = None,
+    client: Annotated[Optional[str], Query(description="Comma-separated implementations: core, knots, btcd, bcoin, other")] = None,
     reachable_within_hours: Annotated[Optional[int], Query(ge=1, le=720, description="Only nodes a peer source saw answer a P2P handshake within this many hours")] = None,
     fresh: Annotated[Optional[Literal["true"]], Query(description="Only fresh nodes: reachable within PEER_FRESH_HOURS or scanned within STALE_THRESHOLD_DAYS. Only `true` is supported.")] = None,
     blocklisted: Annotated[Optional[bool], Query(description="Only nodes whose IP is on at least one public blocklist. Only `true` is supported.")] = None,
@@ -492,6 +497,17 @@ def list_nodes(
         conds.append(Node.port == port)
     if ip:
         conds.append(Node.ip == ip)
+    clients: List[str] = []
+    if client:
+        clients = [c.strip().lower() for c in client.split(",") if c.strip()]
+        unknown_clients = [c for c in clients if c not in CLIENTS]
+        if unknown_clients or not clients:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Unknown client '{','.join(unknown_clients) or client}'. "
+                       f"Expected any of: {', '.join(CLIENTS)}.",
+            )
+        conds.append(Node.client.in_(clients))
     if networks:
         conds.append(Node.network.in_(networks))
     if reachable_within_hours is not None:

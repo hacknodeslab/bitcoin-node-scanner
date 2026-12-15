@@ -176,6 +176,14 @@ describe("NodeTable", () => {
     expect(row.querySelector('[data-pill-kind="CVE"]')).toBeNull();
   });
 
+  it("Knots node shows a KNOTS pill; Core shows none (#132)", () => {
+    const knots: NodeOut = { ...NODE_LOW, id: 50, ip: "5.0.0.1", client: "knots" };
+    const core: NodeOut = { ...NODE_LOW, id: 51, ip: "5.0.0.2", client: "core" };
+    render(<NodeTable nodes={[knots, core]} />);
+    expect(screen.getByTestId("node-row-5.0.0.1").textContent).toContain("KNOTS");
+    expect(screen.getByTestId("node-row-5.0.0.2").textContent).not.toContain("KNOTS");
+  });
+
   it("hides the CVES column in the public view (no risk token)", () => {
     clearRiskToken();
     render(<NodeTable nodes={[NODE_VULN, NODE_LOW]} />);
