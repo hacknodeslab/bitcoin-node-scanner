@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import {
   useCveExposure,
   useMapsSeries,
@@ -65,7 +66,12 @@ function NetworkSplitCard() {
 
 function VersionAdoptionCard() {
   const { maps, error, isLoading } = useMapsSeries("version_dist");
-  const { dates, series } = alignMaps(maps?.points ?? [], SERIES_COLORS, 8);
+  // version_dist is a complete distribution: a version absent on a day with
+  // a snapshot had 0 nodes, so the stack stays drawable on every such day.
+  const { dates, series } = alignMaps(maps?.points ?? [], SERIES_COLORS, 8, { absentAsZero: true });
+  // Share-of-total is the default: it surfaces "who is still on old releases"
+  // at a glance, regardless of whether the denominator grows.
+  const [share, setShare] = useState(true);
   return (
     <ChartCard
       title="core version adoption (reachable)"
@@ -73,10 +79,32 @@ function VersionAdoptionCard() {
       error={error}
       empty={dates.length < 2}
       attribution={maps?.attribution}
+      actions={
+        <div role="group" aria-label="adoption scale" data-testid="adoption-toggle" className="flex">
+          {([
+            [true, "%"],
+            [false, "count"],
+          ] as const).map(([value, label]) => (
+            <button
+              key={label}
+              type="button"
+              aria-pressed={share === value}
+              data-testid={`adoption-toggle-${value ? "share" : "count"}`}
+              className={`border border-border text-meta px-[6px] py-[2px] -ml-px first:ml-0 ${
+                share === value ? "bg-surface-2 text-text" : "bg-surface text-text-dim hover:text-text"
+              }`}
+              onClick={() => setShare(value)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      }
     >
-      <LineChart
+      <StackedAreaChart
         dates={dates}
         series={series}
+        normalize={share}
         formatValue={formatCount}
         ariaLabel="Core version distribution over reachable nodes over time"
       />
@@ -100,6 +128,7 @@ function ReachableCard() {
         series={series}
         formatValue={formatCount}
         ariaLabel="Nodes reachable in 48h vs total known nodes over time"
+        legend
       />
     </ChartCard>
   );
@@ -121,6 +150,7 @@ function ExposureCountsCard() {
         series={series}
         formatValue={formatCount}
         ariaLabel="Vulnerable nodes and verified-RPC nodes over time"
+        legend
       />
     </ChartCard>
   );
@@ -154,7 +184,9 @@ function ConcentrationCard({ name, title }: { name: "asn_top10" | "country_top10
       empty={dates.length < 2}
       attribution={maps?.attribution}
     >
-      <LineChart dates={dates} series={series} formatValue={formatCount} ariaLabel={`${title} over time`} />
+      <LineChart dates={dates} series={series} formatValue={formatCount} ariaLabel={`${title} over time`}
+        legend
+      />
     </ChartCard>
   );
 }
@@ -419,6 +451,7 @@ function CveExposureCard() {
         bars={bars}
         formatValue={(v) => `${Math.round(v * 10) / 10}%`}
         ariaLabel={`Share of reachable Core nodes affected by ${displayedCve ?? cve ?? "the selected CVE"} over time, total and per network`}
+        legend
       />
       {netUnavailable.length > 0 && (
         <div className="text-meta text-warn mt-[4px]" data-testid="cve-net-error">

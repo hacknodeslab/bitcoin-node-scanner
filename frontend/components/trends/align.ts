@@ -56,11 +56,18 @@ export interface MapPoint {
  * by total over the window; every other key folds into "other". A key absent
  * on a day (e.g. fallen out of the top-10, or a day without a snapshot) is a
  * gap for that key, not a zero.
+ *
+ * `absentAsZero` is for complete distributions (version_dist lists every
+ * version of the day): on a day that has a snapshot, an absent key — and an
+ * empty "other" — is 0. Days without a snapshot stay gaps. Top-N maps
+ * (asn_top10, country_top10) must keep the default: there an absent key
+ * means "not in that day's top", which is unknown, not zero.
  */
 export function alignMaps(
   points: MapPoint[],
   colors: string[],
   topN = 8,
+  { absentAsZero = false }: { absentAsZero?: boolean } = {},
 ): { dates: string[]; series: AlignedSeries[] } {
   const totals = new Map<string, number>();
   for (const p of points) {
@@ -76,7 +83,11 @@ export function alignMaps(
   const byDate = new Map(points.map((p) => [p.date, p.values]));
   const observed = points.map((p) => p.date).sort();
   const dates = observed.length ? dayAxis(observed[0], observed[observed.length - 1]) : [];
-  const on = (d: string, key: string) => byDate.get(d)?.[key] ?? null;
+  const on = (d: string, key: string): number | null => {
+    const day = byDate.get(d);
+    if (!day) return null;
+    return day[key] ?? (absentAsZero ? 0 : null);
+  };
 
   const series: AlignedSeries[] = topKeys.map((key, i) => ({
     label: key,
@@ -102,7 +113,7 @@ export function alignMaps(
             any = true;
           }
         }
-        return any ? sum : null;
+        return any || absentAsZero ? sum : null;
       }),
     });
   }

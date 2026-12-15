@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { daysBetween, type AlignedSeries } from "./align";
+import { Legend } from "./Legend";
 
 const W = 720;
 const PADDING = { top: 8, right: 8, bottom: 20, left: 40 };
@@ -32,6 +33,7 @@ export function LineChart({
   formatValue = (v) => String(v),
   yMax,
   bars,
+  legend = false,
 }: {
   dates: string[];
   series: AlignedSeries[];
@@ -44,6 +46,8 @@ export function LineChart({
   /** Denominator bars behind the lines, scaled to their own max (never part
       of the line scale). Rendered as muted, semi-transparent blocks. */
   bars?: SeriesBars;
+  /** Render a legend with the latest value of each series below the chart. */
+  legend?: boolean;
 }) {
   const [hover, setHover] = useState<number | null>(null);
 
@@ -60,6 +64,22 @@ export function LineChart({
   const barW = n > 1 ? Math.max(4, (innerW / (n - 1)) * 0.4) : 8;
 
   const markerIdx = marker ? dates.indexOf(marker.date) : -1;
+  // Marker outside the window still gets an edge indicator (chevron + label
+  // at the nearest border), so "disclosed N days ago" stays visible.
+  const markerEdge =
+    marker && markerIdx < 0 && n > 0
+      ? marker.date < dates[0]
+        ? ("left" as const)
+        : ("right" as const)
+      : null;
+  // Last day with any value — what the legend displays.
+  let lastIdx: number | null = null;
+  for (let i = n - 1; i >= 0; i--) {
+    if (series.some((s) => s.values[i] !== null)) {
+      lastIdx = i;
+      break;
+    }
+  }
 
   function segments(values: (number | null)[]): string[] {
     const out: string[] = [];
@@ -177,6 +197,28 @@ export function LineChart({
               </text>
             </g>
           )}
+          {markerEdge && (
+            <g data-testid="series-marker-edge">
+              <line
+                x1={markerEdge === "left" ? PADDING.left : W - PADDING.right}
+                x2={markerEdge === "left" ? PADDING.left : W - PADDING.right}
+                y1={PADDING.top}
+                y2={PADDING.top + innerH}
+                stroke="var(--color-warn)"
+                strokeDasharray="4 3"
+                opacity={0.6}
+              />
+              <text
+                x={markerEdge === "left" ? PADDING.left + 4 : W - PADDING.right - 4}
+                y={PADDING.top + 9}
+                fontSize={9}
+                fill="var(--color-warn)"
+                textAnchor={markerEdge === "left" ? "start" : "end"}
+              >
+                {markerEdge === "left" ? "◀" : "▶"} {marker?.label}
+              </text>
+            </g>
+          )}
           {series.map((s) =>
             segments(s.values).map((d, i) => (
               <path
@@ -246,6 +288,7 @@ export function LineChart({
           )}
         </div>
       )}
+      {legend && <Legend series={series} latestIdx={lastIdx} formatValue={formatValue} />}
       {/* accessible data table */}
       {/* sr-only on a wrapper, not the table: a table grows to fit its
           cells despite width:1px, and the hidden 1800px table made the
