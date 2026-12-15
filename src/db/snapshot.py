@@ -14,7 +14,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlalchemy.orm import Session
 
-from ..node_identity import core_version
+from ..node_identity import client_family, core_version
 from ..peers.sightings import fresh_hours
 from .repositories import SnapshotRepository
 
@@ -91,6 +91,10 @@ def compute_snapshot_values(session: Session, now: Optional[datetime] = None) ->
     # an 'unknown' network bucket).
     version_dist: Counter = Counter()
     version_dist_by_net: Dict[str, Counter] = {}
+    # Implementation split (#132): same rows and evidence; version_dist keeps
+    # merging Core and Knots (base version), version_dist_by_client splits it.
+    client_dist: Counter = Counter()
+    version_dist_by_client: Dict[str, Counter] = {}
     rows = session.execute(text(
         "SELECT COALESCE(network, 'unknown'), user_agent, banner FROM nodes "
         "WHERE last_reachable_at >= :c"
@@ -99,6 +103,9 @@ def compute_snapshot_values(session: Session, now: Optional[datetime] = None) ->
         version = core_version(user_agent, banner) or _UNKNOWN_VERSION
         version_dist[version] += 1
         version_dist_by_net.setdefault(net, Counter())[version] += 1
+        client = client_family(user_agent, banner) or _UNKNOWN_VERSION
+        client_dist[client] += 1
+        version_dist_by_client.setdefault(client, Counter())[version] += 1
 
     # Concentration maps: same reachable base as version_dist, known values
     # only — most reachable nodes are onion/I2P with no geo/ASN, so an
@@ -140,6 +147,11 @@ def compute_snapshot_values(session: Session, now: Optional[datetime] = None) ->
         "version_dist_by_net": {
             net: dict(counts.most_common())
             for net, counts in sorted(version_dist_by_net.items())
+        },
+        "client_dist": dict(client_dist.most_common()),
+        "version_dist_by_client": {
+            client: dict(counts.most_common())
+            for client, counts in sorted(version_dist_by_client.items())
         },
         "asn_top10": asn_top10,
         "country_top10": country_top10,

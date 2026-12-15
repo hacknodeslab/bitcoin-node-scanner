@@ -63,6 +63,37 @@ def stored_core_version(user_agent: Optional[str], banner: Optional[str] = None)
     return core_version(None, banner)
 
 
+# Implementations we name; anything else with a user-agent is "other".
+CLIENTS = ("core", "knots", "btcd", "bcoin", "other")
+_KNOTS_RE = re.compile(r"/Knots:|\.knots\d", re.IGNORECASE)
+
+
+def _identity_user_agent(user_agent: Optional[str], banner: Optional[str]) -> str:
+    """Same evidence order as stored_core_version: a real P2P user-agent
+    (``/.../``) wins; else the banner's ``User-Agent:`` line."""
+    ua = (user_agent or "").strip()
+    if ua.startswith("/"):
+        return ua
+    return effective_user_agent(None, banner)
+
+
+def client_family(user_agent: Optional[str], banner: Optional[str] = None) -> Optional[str]:
+    """Node implementation from the P2P user-agent (#132): ``core``,
+    ``knots`` (Core-family with a Knots marker), ``btcd``, ``bcoin``,
+    ``other``, or None when there is no user-agent at all."""
+    ua = _identity_user_agent(user_agent, banner)
+    if not ua:
+        return None
+    if _CORE_UA_RE.match(ua):
+        return "knots" if _KNOTS_RE.search(ua) else "core"
+    lower = ua.lower()
+    if "/btcd:" in lower:
+        return "btcd"
+    if lower.startswith("/bcoin:"):
+        return "bcoin"
+    return "other"
+
+
 _PROTOCOL_VERSION_RE = re.compile(r"^\s*(\d{5,6})\s*$")
 
 

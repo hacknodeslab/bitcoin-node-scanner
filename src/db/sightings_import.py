@@ -34,7 +34,7 @@ from sqlalchemy.orm import Session
 
 from ..analyzer import compute_risk_level, is_dev_core_version, node_has_exposed_rpc
 from ..example_ips import is_example_ip
-from ..node_identity import core_version
+from ..node_identity import client_family, core_version
 from ..peers.sightings import MAX_SOURCE, Sighting, clip_fields, fresh_cutoff, merge, normalise
 from .importer import is_vulnerable_node, merge_tag
 from .models import Node, NodeSighting
@@ -175,6 +175,7 @@ class _SightingsImport:
             ip=address, port=port, network=network,
             ip_numeric=_ip_numeric(address, network),
             user_agent=user_agent,
+            client=client_family(user_agent, None),
             version=_version_from(user_agent, None),
             protocol_version=ua_s.protocol_version if ua_s else None,
             services=ua_s.services if ua_s else None,
@@ -198,6 +199,7 @@ class _SightingsImport:
         if _takes_user_agent(node, ua_s):
             user_agent = ua_s.user_agent
             values.update(user_agent=user_agent,
+                          client=client_family(user_agent, None),
                           version=_version_from(user_agent, node.version),
                           protocol_version=ua_s.protocol_version or node.protocol_version,
                           services=ua_s.services or node.services)

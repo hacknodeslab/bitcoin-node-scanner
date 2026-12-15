@@ -72,6 +72,9 @@ class Node(Base):
     # Bitcoin node information
     version: Mapped[Optional[str]] = mapped_column(String(100))
     user_agent: Mapped[Optional[str]] = mapped_column(String(255))
+    # Implementation from the user-agent (node_identity.client_family, #132):
+    # core | knots | btcd | bcoin | other; None without a user-agent.
+    client: Mapped[Optional[str]] = mapped_column(String(16), index=True)
     banner: Mapped[Optional[str]] = mapped_column(Text)
     protocol_version: Mapped[Optional[int]] = mapped_column(Integer)
     services: Mapped[Optional[str]] = mapped_column(String(50))

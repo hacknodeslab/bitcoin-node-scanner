@@ -16,7 +16,7 @@ from sqlalchemy import select
 
 from ..analyzer import is_dev_core_version, node_has_exposed_rpc
 from ..example_ips import is_example_ip
-from ..node_identity import protocol_version_from, stored_core_version
+from ..node_identity import client_family, protocol_version_from, stored_core_version
 from ..peers.sightings import network_of
 from .connection import get_db_session, is_database_configured, init_db
 from .importer import vuln_id_list
@@ -134,7 +134,7 @@ class DatabaseScannerMixin:
         enrichment_tags = enrichment.get("tags") or tags  # prefer enrichment tags if present
         enrichment_os = enrichment.get("os") or node_data.get("os") or None
 
-        return {
+        mapped = {
             "ip": ip,
             "ip_numeric": self._ip_to_int(ip) if ip else None,
             "network": network_of(str(ip)) if ip else None,
@@ -157,6 +157,7 @@ class DatabaseScannerMixin:
             # a stored (handshake) protocol version.
             "protocol_version": protocol_version_from(node_data.get("version")),
             "user_agent": node_data.get("product"),
+            "client": client_family(node_data.get("product"), node_data.get("banner")),
             "banner": node_data.get("banner"),
             # Enrichment fields
             "hostname": hostnames[0] if hostnames else None,
@@ -168,6 +169,10 @@ class DatabaseScannerMixin:
             "tags_json": json.dumps(enrichment_tags) if enrichment_tags else None,
             "open_ports_json": json.dumps(all_services) if all_services else None,
         }
+        # No user-agent in this result: keep the stored implementation (#132).
+        if mapped["client"] is None:
+            del mapped["client"]
+        return mapped
 
     def _start_scan_session(self, queries: List[str]) -> Optional[Scan]:
         """
