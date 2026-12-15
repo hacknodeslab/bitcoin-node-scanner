@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { mutate } from "swr";
 import { QueryBarController } from "./QueryBarController";
@@ -49,23 +49,52 @@ export function Explorer() {
     return Number.isInteger(raw) && raw > 0 ? raw : null;
   });
   const ipParam = searchParams.get("ip");
-  useEffect(() => {
-    if (selectedId !== null || !ipParam) return;
-    let cancelled = false;
+
+  // The `?ip=` lookup is async: its result only applies while the user has
+  // not picked, switched or closed a node since it started (an obsolete
+  // answer must never replace a newer selection). Failures and unknown IPs
+  // are shown with a retry, never swallowed.
+  const ipLookupLive = useRef(false);
+  const [ipLinkError, setIpLinkError] = useState<"not-found" | "failed" | null>(null);
+  const resolveIpLink = useCallback(() => {
+    if (!ipParam) return;
+    ipLookupLive.current = true;
     getNodeByIp(ipParam)
       .then((n) => {
-        if (!cancelled && n) setSelectedId(n.id);
+        if (!ipLookupLive.current) return;
+        ipLookupLive.current = false;
+        if (n) setSelectedId(n.id);
+        else setIpLinkError("not-found");
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!ipLookupLive.current) return;
+        ipLookupLive.current = false;
+        setIpLinkError("failed");
+      });
+  }, [ipParam]);
+  useEffect(() => {
+    if (selectedId === null) resolveIpLink();
     return () => {
-      cancelled = true;
+      ipLookupLive.current = false;
     };
     // Resolve the legacy deep link once, on mount.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  const retryIpLink = useCallback(() => {
+    setIpLinkError(null);
+    resolveIpLink();
+  }, [resolveIpLink]);
+
+  // Every explicit selection (table, sliver, close) supersedes a pending
+  // `?ip=` lookup.
+  const selectNode = useCallback((id: number | null) => {
+    ipLookupLive.current = false;
+    setIpLinkError(null);
+    setSelectedId(id);
+  }, []);
 
   const { visited, push: pushVisited } = useVisitedNodes();
-  const openNode = useCallback((n: NodeOut | VisitedNode) => setSelectedId(n.id), []);
+  const openNode = useCallback((n: NodeOut | VisitedNode) => selectNode(n.id), [selectNode]);
 
   // Gated risk surface (design.md D8): a session risk token unlocks badges,
   // the `risk_min` filter and the disclaimer. Without it the explorer renders
@@ -173,6 +202,37 @@ export function Explorer() {
             ) : null}
           </div>
         ) : null}
+        {ipLinkError && ipParam ? (
+          <div
+            role="alert"
+            data-testid="ip-link-error"
+            className="flex items-center gap-[14px] px-[14px] py-[6px] border-b border-border text-meta text-alert"
+          >
+            <span>
+              {ipLinkError === "not-found"
+                ? `no node with ip ${ipParam}`
+                : `could not open the node for ip ${ipParam}`}
+            </span>
+            {ipLinkError === "failed" ? (
+              <button
+                type="button"
+                onClick={retryIpLink}
+                data-testid="ip-link-retry"
+                className="text-dim hover:text-text cursor-pointer"
+              >
+                retry
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => setIpLinkError(null)}
+              data-testid="ip-link-dismiss"
+              className="text-dim hover:text-text cursor-pointer"
+            >
+              dismiss
+            </button>
+          </div>
+        ) : null}
         <NodeTable
           filters={tableFilters}
           selectedId={selectedId}
@@ -184,10 +244,10 @@ export function Explorer() {
       <NodeDetailDrawer
         nodeId={selectedId}
         onOpenChange={(o) => {
-          if (!o) setSelectedId(null);
+          if (!o) selectNode(null);
         }}
         sliverNodes={visited}
-        onActivateNode={setSelectedId}
+        onActivateNode={selectNode}
         onNodeLoaded={pushVisited}
       />
       <CommandPaletteRoot />
