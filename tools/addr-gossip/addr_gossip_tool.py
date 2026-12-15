@@ -34,6 +34,7 @@ import json
 import os
 import re
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
@@ -220,34 +221,39 @@ def _roll_day(agg: "Aggregator", day: str, state_path: Path, out_dir: Path) -> N
     save_state(agg, state_path)
 
 
-DAY_CHECK_EVERY = 1000  # lines between wall-clock day checks
+CHECKPOINT_SECONDS = 60
 
 
 def cmd_consume(args) -> int:
     """Fold logger stdout (stdin) into the state file. Runs for days as a
-    service: the UTC day is re-checked while reading, and a finished day is
-    written to addr-gossip/<day>.jsonl.gz before the aggregate is reset."""
+    service: the UTC day is checked before folding every ADDR line, so a
+    record always lands in the day it was seen, and a finished day is written
+    to addr-gossip/<day>.jsonl.gz before the aggregate is reset. (A quiet feed
+    never blocks the export: `upload` closes a day the consumer left open.)"""
     state_path = Path(args.state)
     out_dir = Path(args.out_dir)
     agg = load_state(state_path)
     _roll_day(agg, _utc_day(), state_path, out_dir)
     lines = records = 0
     checkpoint = 0
+    last_save = time.monotonic()
     for line in sys.stdin:
         lines += 1
-        if lines % DAY_CHECK_EVERY == 0:
-            today = _utc_day()
-            if today != agg.day:
-                _roll_day(agg, today, state_path, out_dir)
         parsed = parse_logger_line(line)
         if parsed is None:
             continue
+        today = _utc_day()
+        if today != agg.day:
+            _roll_day(agg, today, state_path, out_dir)
         peer, recs = parsed
         agg.add(peer, recs)
         records += len(recs)
         checkpoint += 1
-        if checkpoint % 10000 == 0:
+        # Save by volume or by time, so the state on disk is never more than
+        # CHECKPOINT_SECONDS behind (upload may export a day from it).
+        if checkpoint % 10000 == 0 or time.monotonic() - last_save >= CHECKPOINT_SECONDS:
             save_state(agg, state_path)
+            last_save = time.monotonic()
     save_state(agg, state_path)
     print(f"addr-gossip consume: {lines} lines, {records} addr records, "
           f"{len(agg.tuples)} tuples (day {agg.day})", file=sys.stderr)
@@ -271,16 +277,24 @@ def s3_key(prefix: str, day: str) -> Tuple[str, str]:
     reads `<site prefix>addr-gossip/<day>.jsonl.gz`."""
     prefix = prefix.rstrip("/") + "/"
     bucket, _, path_part = prefix.replace("s3://", "", 1).partition("/")
-    if path_part.endswith("addr-gossip/"):
+    # Tolerate a prefix that already ends in the addr-gossip/ segment, but
+    # only a whole segment (s3://b/site-addr-gossip/ is a site name).
+    if path_part == "addr-gossip/" or path_part.endswith("/addr-gossip/"):
         path_part = path_part[: -len("addr-gossip/")]
     return bucket, f"{path_part}addr-gossip/{day}.jsonl.gz"
 
 
 def cmd_upload(args) -> int:
-    """Upload a finished day (default: yesterday UTC, closed by the consumer
-    at rollover). Never uploads the day still being collected."""
+    """Upload a finished day (default: yesterday UTC). The consumer writes the
+    file when it sees the first ADDR line of the next day; if the feed was
+    quiet since midnight the state still holds that day, complete, and it is
+    exported from there. Never uploads the day still being collected."""
     day = args.day or (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%d")
     file_path = Path(args.out_dir) / "addr-gossip" / f"{day}.jsonl.gz"
+    if not file_path.is_file() and day < _utc_day():
+        agg = load_state(Path(args.state))
+        if agg.day == day:
+            write_export(agg, day, Path(args.out_dir))
     if not file_path.is_file():
         print(f"addr-gossip upload: no export for {day} at {file_path}", file=sys.stderr)
         return 1

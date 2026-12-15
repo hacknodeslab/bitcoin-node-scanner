@@ -518,10 +518,10 @@ class TestCliImportAddrGossip:
 
 def test_consume_rolls_over_mid_run_and_writes_finished_day(tmp_path, monkeypatch):
     """A long-running consumer closes the day when the UTC day changes."""
-    # start-up check → 12-14; the check before line 3 sees 12-15.
-    days = iter(["2026-12-14"] + ["2026-12-15"] * 10)
+    # start-up → 12-14, first ADDR line → 12-14, second ADDR line → 12-15:
+    # the day is checked before every ADDR line, whatever the traffic.
+    days = iter(["2026-12-14", "2026-12-14"] + ["2026-12-15"] * 10)
     monkeypatch.setattr(tool, "_utc_day", lambda: next(days))
-    monkeypatch.setattr(tool, "DAY_CHECK_EVERY", 3)
     lines = [LOGGER_LINE, LOGGER_OTHER, LOGGER_OTHER, LOGGER_ONION]
     monkeypatch.setattr(sys, "stdin", iter(l + "\n" for l in lines))
     state = tmp_path / "state.json"
@@ -540,6 +540,10 @@ def test_consume_rolls_over_mid_run_and_writes_finished_day(tmp_path, monkeypatc
 def test_s3_key_matches_ct_layout():
     for prefix in ("s3://b/node01/", "s3://b/node01", "s3://b/node01/addr-gossip/"):
         assert tool.s3_key(prefix, "2026-12-14") == ("b", "node01/addr-gossip/2026-12-14.jsonl.gz")
+    # only a whole segment is stripped
+    assert tool.s3_key("s3://b/site-addr-gossip/", "2026-12-14") == (
+        "b", "site-addr-gossip/addr-gossip/2026-12-14.jsonl.gz")
+    assert tool.s3_key("s3://b/addr-gossip/", "2026-12-14") == ("b", "addr-gossip/2026-12-14.jsonl.gz")
 
 
 def test_upload_defaults_to_yesterday_and_refuses_missing_file(tmp_path, capsys):
@@ -547,3 +551,30 @@ def test_upload_defaults_to_yesterday_and_refuses_missing_file(tmp_path, capsys)
                           "s3_prefix": "s3://b/node01/", "state": str(tmp_path / "s.json")})()
     assert tool.cmd_upload(args) == 1
     assert "no export for" in capsys.readouterr().err
+
+
+def test_upload_closes_a_day_left_open_by_a_quiet_feed(tmp_path, monkeypatch):
+    """No ADDR line since midnight: the state still holds yesterday, complete."""
+    monkeypatch.setattr(tool, "_utc_day", lambda: "2026-12-15")
+    agg = tool.Aggregator()
+    agg.rollover("2026-12-14")
+    agg.add("1", tool.parse_logger_line(LOGGER_LINE)[1])
+    tool.save_state(agg, tmp_path / "state.json")
+    calls = []
+    monkeypatch.setitem(sys.modules, "boto3", None)  # force the aws-cli path
+    monkeypatch.setattr("subprocess.run", lambda cmd, check: calls.append(cmd))
+    args = type("A", (), {"day": "2026-12-14", "out_dir": str(tmp_path),
+                          "s3_prefix": "s3://b/node01/", "state": str(tmp_path / "state.json")})()
+    assert tool.cmd_upload(args) == 0
+    assert (tmp_path / "addr-gossip" / "2026-12-14.jsonl.gz").is_file()
+    assert calls[0][-1] == "s3://b/node01/addr-gossip/2026-12-14.jsonl.gz"
+
+
+def test_upload_never_exports_the_current_day(tmp_path, monkeypatch):
+    monkeypatch.setattr(tool, "_utc_day", lambda: "2026-12-15")
+    agg = tool.Aggregator()
+    agg.rollover("2026-12-15")
+    tool.save_state(agg, tmp_path / "state.json")
+    args = type("A", (), {"day": "2026-12-15", "out_dir": str(tmp_path),
+                          "s3_prefix": "s3://b/node01/", "state": str(tmp_path / "state.json")})()
+    assert tool.cmd_upload(args) == 1

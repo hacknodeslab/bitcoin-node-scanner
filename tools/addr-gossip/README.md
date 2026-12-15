@@ -11,7 +11,7 @@ export (openspec `addr-gossip-export`, issue #103).
   (`… message: inbound from id=… addr=… (conn_type=…): AddrV2([...])`) into a
   JSON state file. Outbound lines and non-ADDR events are dropped.
 - `export` — writes `addr-gossip/YYYY-MM-DD.jsonl.gz` under `--out-dir`.
-- `upload` — export + upload to the S3 prefix (same bucket/prefix pattern as
+- `upload` — upload a completed day's export (default: yesterday UTC) to the S3 prefix; if the consumer left that day open because the feed was quiet, it is exported from the state first. It never uploads the day still being collected (same bucket/prefix pattern as
   the connectivity export; `addr-gossip/` is appended).
 
 ## Wiring on node01
@@ -32,9 +32,9 @@ python3 addr_gossip_tool.py upload --state /var/lib/addr-gossip/state.json \
     --s3-prefix s3://hacknodes-peer-observer-exports/node01/
 ```
 
-The state file is checkpointed every 10k parsed records, so a restart loses
-at most that many events. The consumer re-checks the UTC day every 1000 lines and, on change, writes
-`addr-gossip/<day>.jsonl.gz` for the finished day before resetting.
+The state file is checkpointed every 10k parsed records or every 60 s,
+whichever comes first, so a restart loses at most a minute of events. The consumer checks the UTC day before folding each ADDR line and, on change,
+writes `addr-gossip/<day>.jsonl.gz` for the finished day before resetting.
 
 ## Export format (consumed by `src/peers/addr_gossip.py` on the CT)
 
