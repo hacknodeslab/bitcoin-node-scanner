@@ -7,10 +7,11 @@ export (openspec `addr-gossip-export`, issue #103).
 `addr_gossip_tool.py` (stdlib only, Python 3.10+) has three subcommands:
 
 - `consume` — reads the stdout of peer-observer's Rust `logger` tool
-  (`--messages`) on stdin and folds inbound ADDR/ADDRV2 lines into a JSON
-  state file. Outbound lines and non-ADDR events are dropped.
+  (`--messages`) on stdin and folds inbound ADDR/ADDRV2 lines
+  (`… message: inbound from id=… addr=… (conn_type=…): AddrV2([...])`) into a
+  JSON state file. Outbound lines and non-ADDR events are dropped.
 - `export` — writes `addr-gossip/YYYY-MM-DD.jsonl.gz` under `--out-dir`.
-- `upload` — export + upload to the S3 prefix (same bucket/prefix pattern as
+- `upload` — upload a completed day's export (default: yesterday UTC) to the S3 prefix; if the consumer left that day open because the feed was quiet, it is exported from the state first. It never uploads the day still being collected (same bucket/prefix pattern as
   the connectivity export; `addr-gossip/` is appended).
 
 ## Wiring on node01
@@ -18,19 +19,22 @@ export (openspec `addr-gossip-export`, issue #103).
 Consumer (systemd, see `addr-gossip-consumer.service`):
 
 ```
-logger --nats-address 127.0.0.1:1234 --messages | \
+logger --nats-address 127.0.0.1:4222 --messages | \
     python3 addr_gossip_tool.py consume --state /var/lib/addr-gossip/state.json
 ```
 
-Daily upload at 00:05 UTC (cron or systemd timer):
+Daily upload at 00:05 UTC (cron or systemd timer). It uploads yesterday's
+file, which the consumer writes when the UTC day rolls over; the prefix is the
+site prefix (`addr-gossip/` is appended):
 
 ```
 python3 addr_gossip_tool.py upload --state /var/lib/addr-gossip/state.json \
-    --s3-prefix s3://hacknodes-peer-observer-exports/node01/addr-gossip/
+    --s3-prefix s3://hacknodes-peer-observer-exports/node01/
 ```
 
-The state file is checkpointed every 10k parsed records, so a restart loses
-at most that many events. Day rollover finalizes the previous day to disk.
+The state file is checkpointed every 10k parsed records or every 60 s,
+whichever comes first, so a restart loses at most a minute of events. The consumer checks the UTC day before folding each ADDR line and, on change,
+writes `addr-gossip/<day>.jsonl.gz` for the finished day before resetting.
 
 ## Export format (consumed by `src/peers/addr_gossip.py` on the CT)
 
@@ -42,7 +46,7 @@ One JSON object per line, aggregated per `(address, port, services)`:
  "count": 12, "relayed_by": 4}
 ```
 
-- `address`: IPv4/IPv6 literal, or `.onion`/`.i2p` forms like our sightings.
+- `address`: IPv4/IPv6 literal, or `<base32>.onion` / `<base32>.b32.i2p` like our sightings.
 - `count`: ADDR messages seen for the tuple that day.
 - `relayed_by`: distinct peers that relayed it.
 
