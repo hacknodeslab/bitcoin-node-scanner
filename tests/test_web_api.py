@@ -511,7 +511,9 @@ class TestNodeGeoEndpoint:
         assert d["country_code"] == "US" and d["asn"] == "AS15169"
         for field in ("city", "subdivision", "latitude", "longitude"):
             assert field not in d, field
-        assert r.headers["Vary"] == "X-API-Key"
+        # Vary is a list (CORS may add Origin): X-API-Key must be one of them.
+        vary = {v.strip().lower() for v in r.headers["Vary"].split(",")}
+        assert "x-api-key" in vary
 
     def test_returns_404_for_unknown_node(self, client):
         r = client.get("/api/v1/nodes/99999/geo", headers=HEADERS)
