@@ -19,8 +19,8 @@ UI strings, the README and the docs outside `openspec/` SHALL NOT describe the p
 - **THEN** a test fails if the rendered layout metadata, the brand mark or the README's first 20 lines contain "scanner", "recon" or "audit" outside an exempt identifier
 
 ### Requirement: The two components link to each other
-The dashboard footer SHALL link to the crawler dashboard at `https://pesquisa.hacknodes.xyz`, labelled as the crawler component of HackNodes Pesquisa.
+The dashboard footer SHALL link to the crawler at `https://crawler.hacknodes.xyz`, labelled as the crawler component of HackNodes Pesquisa.
 
 #### Scenario: Crawler link
 - **WHEN** any dashboard page renders
-- **THEN** the footer contains a link to `https://pesquisa.hacknodes.xyz` with an accessible name that mentions the crawler
+- **THEN** the footer contains a link to `https://crawler.hacknodes.xyz` with an accessible name that mentions the crawler
