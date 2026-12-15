@@ -115,12 +115,13 @@ class TestNodesEndpoint:
         assert r.status_code == 200
         assert len(r.json()) == 2
 
-    def test_filter_by_risk_level(self, client, db_session):
+    def test_filter_by_risk_level(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
         db_session.add(_make_node("1.1.1.1", risk_level="CRITICAL"))
         db_session.add(_make_node("2.2.2.2", risk_level="LOW"))
         db_session.commit()
 
-        r = client.get("/api/v1/nodes?risk_level=CRITICAL", headers=HEADERS)
+        r = client.get("/api/v1/nodes?risk_level=CRITICAL", headers=RISK_HEADERS)
         assert r.status_code == 200
         data = r.json()
         assert len(data) == 1
@@ -203,12 +204,12 @@ class TestNodesEndpoint:
         assert len(r.json()) == 2
 
     def test_x_total_count_filtered(self, client, db_session):
-        db_session.add(_make_node("1.1.1.1", risk_level="CRITICAL"))
-        db_session.add(_make_node("2.2.2.2", risk_level="CRITICAL"))
-        db_session.add(_make_node("3.3.3.3", risk_level="LOW"))
+        db_session.add(_make_node("1.1.1.1", port=8333))
+        db_session.add(_make_node("2.2.2.2", port=8333))
+        db_session.add(_make_node("3.3.3.3", port=8332))
         db_session.commit()
 
-        r = client.get("/api/v1/nodes?risk_level=CRITICAL&limit=1", headers=HEADERS)
+        r = client.get("/api/v1/nodes?port=8333&limit=1", headers=HEADERS)
         assert r.status_code == 200
         assert r.headers["X-Total-Count"] == "2"
         assert len(r.json()) == 1
@@ -264,7 +265,8 @@ class TestNodesEndpoint:
         r = client.get("/api/v1/nodes?is_example=maybe", headers=HEADERS)
         assert r.status_code == 422
 
-    def test_filter_combines_risk_level_and_is_example(self, client, db_session):
+    def test_filter_combines_risk_level_and_is_example(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
         db_session.add(_make_node("1.1.1.1", risk_level="CRITICAL", is_example=False))
         db_session.add(_make_node("192.0.2.7", risk_level="CRITICAL", is_example=True))
         db_session.add(_make_node("2.2.2.2", risk_level="LOW", is_example=False))
@@ -272,7 +274,7 @@ class TestNodesEndpoint:
 
         r = client.get(
             "/api/v1/nodes?risk_level=CRITICAL&is_example=false",
-            headers=HEADERS,
+            headers=RISK_HEADERS,
         )
         assert r.status_code == 200
         data = r.json()
@@ -469,7 +471,7 @@ class TestScansEndpoint:
 
 
 class TestNodeGeoEndpoint:
-    def test_returns_geo_for_known_node(self, client, db_session):
+    def _geo_node(self, db_session):
         node = Node(
             ip="8.8.8.8",
             port=8333,
@@ -486,8 +488,12 @@ class TestNodeGeoEndpoint:
         )
         db_session.add(node)
         db_session.commit()
+        return node
 
-        r = client.get(f"/api/v1/nodes/{node.id}/geo", headers=HEADERS)
+    def test_returns_geo_for_known_node(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
+        node = self._geo_node(db_session)
+        r = client.get(f"/api/v1/nodes/{node.id}/geo", headers=RISK_HEADERS)
         assert r.status_code == 200
         d = r.json()
         assert d["ip"] == "8.8.8.8"
@@ -495,6 +501,19 @@ class TestNodeGeoEndpoint:
         assert d["city"] == "Mountain View"
         assert d["latitude"] == pytest.approx(37.386)
         assert d["asn"] == "AS15169"
+
+    def test_precise_location_gated_without_risk_token(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
+        node = self._geo_node(db_session)
+        r = client.get(f"/api/v1/nodes/{node.id}/geo", headers=HEADERS)
+        assert r.status_code == 200
+        d = r.json()
+        assert d["country_code"] == "US" and d["asn"] == "AS15169"
+        for field in ("city", "subdivision", "latitude", "longitude"):
+            assert field not in d, field
+        # Vary is a list (CORS may add Origin): X-API-Key must be one of them.
+        vary = {v.strip().lower() for v in r.headers["Vary"].split(",")}
+        assert "x-api-key" in vary
 
     def test_returns_404_for_unknown_node(self, client):
         r = client.get("/api/v1/nodes/99999/geo", headers=HEADERS)
@@ -553,9 +572,10 @@ class TestNodeSortingAndFiltering:
         assert r.status_code == 200
         assert len(r.json()) == 1
 
-    def test_country_and_risk_level_combined(self, client, db_session):
+    def test_country_and_risk_level_combined(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
         self._add_nodes(db_session)
-        r = client.get("/api/v1/nodes?country=Germany&risk_level=HIGH", headers=HEADERS)
+        r = client.get("/api/v1/nodes?country=Germany&risk_level=HIGH", headers=RISK_HEADERS)
         assert r.status_code == 200
         assert len(r.json()) == 0  # Germany node is LOW
 
@@ -1961,16 +1981,57 @@ class TestNodePublicFieldsAlwaysPresent:
 
     PUBLIC = {
         "id", "ip", "port", "network", "version", "user_agent", "protocol_version",
-        "services", "risk_level", "is_vulnerable", "is_dev_version", "is_example",
-        "country_code", "country_name", "city", "subdivision", "asn", "asn_name",
-        "geo_country_code", "geo_country_name", "latitude", "longitude",
+        "services", "is_dev_version", "is_example",
+        "country_code", "country_name", "asn", "asn_name",
+        "geo_country_code", "geo_country_name",
         "first_seen", "last_seen", "last_reachable_at", "hostname", "tags",
     }
+    # Per-IP exploitability, risk, precise location and Shodan data
+    # (docs/data-policy.md): only with a RISK_ACCESS_TOKENS token.
     GATED = {
+        "risk_level", "is_vulnerable",
+        "city", "subdivision", "latitude", "longitude",
         "banner", "os_info", "isp", "org", "open_ports", "vulns", "cpe",
         "has_exposed_rpc", "cve_count", "top_cve",
         "risk_flags", "risk_score", "risk_details", "risk_updated_at",
     }
+    # Detail-only, gated too.
+    DETAIL_GATED = {"cves", "reputation", "sightings"}
+
+    def test_every_model_field_is_classified(self):
+        """A new field must be put in PUBLIC or GATED (and in the data
+        policy) before it can ship."""
+        from src.web.routers.nodes import NodeDetailOut, NodeGeoOut, NodeOut
+        assert set(NodeOut.model_fields) == self.PUBLIC | self.GATED
+        assert set(NodeDetailOut.model_fields) == self.PUBLIC | self.GATED | self.DETAIL_GATED
+        assert set(NodeGeoOut.model_fields) <= self.PUBLIC | self.GATED
+        assert not self.PUBLIC & self.GATED
+
+    def test_list_with_risk_token_emits_gated_fields(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
+        self._bare_node(db_session)
+        r = client.get("/api/v1/nodes", headers=RISK_HEADERS)
+        assert r.status_code == 200
+        node = r.json()[0]
+        assert self.PUBLIC | self.GATED <= set(node), (self.PUBLIC | self.GATED) - set(node)
+
+    def test_detail_with_risk_token_emits_gated_fields(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
+        node = self._bare_node(db_session)
+        r = client.get(f"/api/v1/nodes/{node.id}", headers=RISK_HEADERS)
+        assert r.status_code == 200
+        body = r.json()
+        want = self.PUBLIC | self.GATED | self.DETAIL_GATED
+        assert want <= set(body), want - set(body)
+
+    def test_anonymous_risk_filter_and_sort_are_refused(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
+        self._bare_node(db_session)
+        for q in ("risk_level=HIGH", "sort_by=risk_level"):
+            r = client.get(f"/api/v1/nodes?{q}", headers=HEADERS)
+            assert r.status_code == 401, q
+            assert "risk access token" in r.json()["detail"]
+        assert client.get("/api/v1/nodes?sort_by=risk_level", headers=RISK_HEADERS).status_code == 200
 
     def _bare_node(self, db_session):
         node = Node(ip="10.9.0.1", port=8333, is_vulnerable=False,

@@ -235,3 +235,35 @@ export function parseQueryToFilters(input: string): ParseResult {
   }
   return result;
 }
+
+/**
+ * Filters the backend only accepts with a risk token (401 otherwise), keyed by
+ * the query-bar key that sets each one.
+ */
+const GATED_FILTER_KEYS: ReadonlyArray<[keyof ExplorerFilters, string]> = [
+  ["risk_level", "risk"],
+  ["exposed", "exposed"],
+  ["blocklisted", "blocklisted"],
+  ["blocklist", "blocklist"],
+  ["abuse_min", "abuse_min"],
+  ["reported", "reported"],
+];
+
+/**
+ * Without a risk token, drop the gated filters (the request would 401) and
+ * explain each one with a warning instead of failing the whole table.
+ */
+export function withoutGatedFilters(filters: ExplorerFilters): {
+  filters: ExplorerFilters;
+  warnings: string[];
+} {
+  const out: ExplorerFilters = { ...filters };
+  const warnings: string[] = [];
+  for (const [field, key] of GATED_FILTER_KEYS) {
+    if (out[field] !== undefined) {
+      delete out[field];
+      warnings.push(`${key}= requires a risk access token; filter ignored`);
+    }
+  }
+  return { filters: out, warnings };
+}
