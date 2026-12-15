@@ -63,7 +63,7 @@ python -m src.db.cli db-import-nostr output/nostr_relays_<ts>.json  # Load a Nos
 python -m src.db.cli enrich-geo          # Retroactively enrich geo data
 python -m src.db.cli db-link-cves        # (Re)build node→CVE links from cve_entries
 python -m src.db.cli db-link-cves --scan-id 5  # limit to nodes of one scan
-python -m src.db.cli db-reclassify --dry-run   # recompute risk_level / has_exposed_rpc with the current rules (before/after counts)
+python -m src.db.cli db-reclassify --dry-run   # recompute risk_level / has_exposed_rpc and the stored Core version (from the user-agent) with the current rules (before/after counts)
 python -m src.db.cli db-reclassify             # …and write them (run after rule changes, then db-link-cves)
 python -m src.db.cli db-mark-examples    # Reconcile is_example flag against canonical IP list
 python -m src.db.cli db-seed-examples    # Upsert canonical example nodes (idempotent demo data)

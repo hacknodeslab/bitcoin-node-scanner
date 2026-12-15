@@ -405,6 +405,80 @@ class TestImportNode:
             node = NodeRepository(session).find_by_ip_port("8.8.8.11", 8333)
             assert json.loads(node.vulns_json) == ["CVE-2099-0001", "CVE-2099-0002"]
 
+    def test_shodan_protocol_version_never_becomes_core_version(self, db_setup):
+        """#127: a host lookup has Shodan's `version` = 70016 (protocol) and the
+        user-agent only in the banner. version comes from the UA; 70016 goes
+        to protocol_version."""
+        importer = JSONImporter(verbose=False)
+        from src.db.connection import get_db_session
+        node_data = make_node_dict(
+            "8.8.8.14", version="70016",
+            banner="Bitcoin:\n  User-Agent: /Satoshi:27.0.0/\n  Version: 70016\n  Lastblock: 979947\n",
+        )
+        assert "product" not in node_data
+        with get_db_session() as session:
+            importer._import_node(NodeRepository(session), node_data)
+        with get_db_session() as session:
+            node = NodeRepository(session).find_by_ip_port("8.8.8.14", 8333)
+            assert (node.version, node.protocol_version) == ("27.0.0", 70016)
+
+    def test_non_core_service_stores_no_core_version(self, db_setup):
+        importer = JSONImporter(verbose=False)
+        from src.db.connection import get_db_session
+        node_data = make_node_dict("8.8.8.15", port=8080, version="0.6",
+                                   product="SimpleHTTPServer", banner="HTTP/1.0 200 OK")
+        with get_db_session() as session:
+            importer._import_node(NodeRepository(session), node_data)
+        with get_db_session() as session:
+            node = NodeRepository(session).find_by_ip_port("8.8.8.15", 8080)
+            assert (node.version, node.protocol_version) == (None, None)
+
+    def test_non_core_identity_clears_a_stored_core_version(self, db_setup):
+        """CodeRabbit #130: a row that turns out not to be Core loses its
+        Core version (the update loop skips None, so it is cleared explicitly)."""
+        importer = JSONImporter(verbose=False)
+        from src.db.connection import get_db_session
+        with get_db_session() as session:
+            importer._import_node(NodeRepository(session), make_node_dict("8.8.8.16", port=8332))
+        with get_db_session() as session:
+            assert NodeRepository(session).find_by_ip_port("8.8.8.16", 8332).version == "30.0.0"
+        ssh = make_node_dict("8.8.8.16", port=8332, version="7.4", product="OpenSSH",
+                             banner="SSH-2.0-OpenSSH_7.4")
+        with get_db_session() as session:
+            importer._import_node(NodeRepository(session), ssh)
+        with get_db_session() as session:
+            assert NodeRepository(session).find_by_ip_port("8.8.8.16", 8332).version is None
+
+    def test_legacy_protocol_value_in_version_moves_to_protocol_version(self, db_setup):
+        """CodeRabbit #130: a legacy row with version='70015' keeps 70015 as
+        protocol_version when an import replaces version with the Core one."""
+        from src.db.connection import get_db_session
+        from src.db.models import Node
+        with get_db_session() as session:
+            session.add(Node(ip="8.8.8.17", port=8333, version="70015", is_vulnerable=False))
+        node_data = make_node_dict("8.8.8.17")
+        node_data.pop("version")
+        with get_db_session() as session:
+            JSONImporter(verbose=False)._import_node(NodeRepository(session), node_data)
+        with get_db_session() as session:
+            node = NodeRepository(session).find_by_ip_port("8.8.8.17", 8333)
+            assert (node.version, node.protocol_version) == ("30.0.0", 70015)
+
+    def test_upsert_never_overwrites_a_stored_protocol_version(self, db_setup):
+        """CodeRabbit #130: scanner saves go through upsert(); a missing or a
+        Shodan protocol value must not replace a handshake one."""
+        from src.db.connection import get_db_session
+        with get_db_session() as session:
+            repo = NodeRepository(session)
+            for ip, proto in (("8.8.8.18", 70015), ("8.8.8.18", None), ("8.8.8.18", 70016),
+                              ("8.8.8.19", None), ("8.8.8.19", 70016)):
+                repo.upsert({"ip": ip, "port": 8333, "protocol_version": proto})
+                session.flush()
+        with get_db_session() as session:
+            repo = NodeRepository(session)
+            assert repo.find_by_ip_port("8.8.8.18", 8333).protocol_version == 70015
+            assert repo.find_by_ip_port("8.8.8.19", 8333).protocol_version == 70016
+
     def test_older_replay_keeps_vulns_and_cpe_of_newer_banner(self, db_setup):
         """The freshness guard keeps banner+identity on old replays; the
         per-banner vulns/cpe must stay with the stored banner too."""
