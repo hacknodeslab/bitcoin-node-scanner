@@ -671,7 +671,35 @@ describe("NodeDetailDrawer", () => {
       cve_count: undefined,
       top_cve: undefined,
       reputation: undefined,
+      risk_level: undefined,
+      is_vulnerable: undefined,
+      city: undefined,
+      subdivision: undefined,
+      latitude: undefined,
+      longitude: undefined,
     };
+
+    it("shows country and ASN but no precise location or risk pill", () => {
+      const node: NodeDetailOut = {
+        ...PUBLIC_NODE,
+        asn: "AS22773",
+        asn_name: "Cox Communications",
+        country_name: "United States",
+      };
+      render(
+        <NodeDetailDrawer
+          nodeId={node.id}
+          onOpenChange={() => {}}
+          detailOverride={HOOK_LOADED(node)}
+          initialTab="host"
+        />,
+      );
+      const host = screen.getByTestId("card-host");
+      expect(host.textContent).toContain("AS22773");
+      expect(host.textContent).toContain("United States");
+      expect(host.textContent).not.toContain("LAT/LON");
+      expect(document.querySelector('[data-pill-kind="RISK"]')).toBeNull();
+    });
 
     it("ports tab shows the risk-token note instead of the ports grid", () => {
       render(
