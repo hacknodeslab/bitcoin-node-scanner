@@ -30,21 +30,34 @@ DAY = "2026-12-10"
 TS1 = "2026-12-10T04:00:00Z"
 TS2 = "2026-12-10T05:00:00Z"
 
+# Real `logger --messages` output (simple_logger prefix + MessageEvent Display
+# in peer-observer shared/src/protobuf/ebpf_extractor/message.rs).
 LOGGER_LINE = (
-    "2025-06-26T12:52:08.432Z INFO  [logger] <-- from id=10162242 (conn_type=1): "
+    "2026-12-15T10:00:00.432Z INFO  [logger] message: inbound from id=10162242 "
+    "addr=203.0.113.5:8333 (conn_type=outbound-full-relay): "
     "AddrV2([Address(timestamp=1750941674, address=IPv4(198.51.100.7), port=58333, services=3081), "
     "Address(timestamp=1750941953, address=IPv6(2001:db8::1), port=8333, services=1032)])"
 )
 LOGGER_OUTBOUND = (
-    "2025-06-26T12:52:08.364Z INFO  [logger] --> to id=11937171 (conn_type=1): "
+    "2026-12-15T10:00:00.364Z INFO  [logger] message: outbound to id=11937171 "
+    "addr=[2001:db8::2]:8333 (conn_type=inbound): "
     "AddrV2([Address(timestamp=1750941674, address=IPv4(198.51.100.9), port=8333, services=3077)])"
 )
+ONION = "abcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcd.onion"
+I2P = "abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrst.b32.i2p"
 LOGGER_ONION = (
-    "2025-06-26T12:52:08.432Z INFO  [logger] <-- from id=10162242 (conn_type=1): "
-    "AddrV2([Address(timestamp=1750941674, address=TorV3(abcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdab), port=8333, services=3081)])"
+    "2026-12-15T10:00:00.432Z INFO  [logger] message: inbound from id=10162242 "
+    "addr=203.0.113.5:8333 (conn_type=outbound-full-relay): "
+    f"AddrV2([Address(timestamp=1750941674, address=TorV3({ONION}), port=8333, services=3081), "
+    f"Address(timestamp=1750941674, address=I2p({I2P}), port=0, services=3081)])"
 )
 LOGGER_OTHER = (
-    "2025-06-26T12:52:08.364Z INFO  [logger] --> to id=11937171 (conn_type=1): verack"
+    "2026-12-15T10:00:00.364Z INFO  [logger] message: outbound to id=11937171 "
+    "addr=203.0.113.5:8333 (conn_type=inbound): verack"
+)
+LOGGER_LEGACY = (
+    "2025-06-26T12:52:08.432Z INFO  [logger] <-- from id=10162242 (conn_type=1): "
+    "AddrV2([Address(timestamp=1750941674, address=IPv4(198.51.100.7), port=58333, services=3081)])"
 )
 
 
@@ -65,11 +78,24 @@ def test_parse_logger_line_drops_outbound_and_non_addr():
     assert tool.parse_logger_line(LOGGER_OTHER) is None
 
 
-def test_parse_logger_line_maps_onion():
+def test_parse_logger_line_maps_overlay_without_doubling_suffix():
+    """peer-observer already prints `.onion` / `.b32.i2p`: keep them as-is."""
     parsed = tool.parse_logger_line(LOGGER_ONION)
     assert parsed is not None
     _, records = parsed
-    assert records[0]["address"].endswith(".onion")
+    assert records[0]["address"] == ONION
+    assert records[1]["address"] == I2P
+
+
+def test_map_address_adds_missing_suffix():
+    assert tool.map_address("TorV3", "abcd") == "abcd.onion"
+    assert tool.map_address("I2p", "abcd") == "abcd.b32.i2p"
+    assert tool.map_address("Unknown", "x") is None
+
+
+def test_parse_logger_line_ignores_made_up_legacy_format():
+    """The arrow format never existed in peer-observer; don't match it."""
+    assert tool.parse_logger_line(LOGGER_LEGACY) is None
 
 
 def test_aggregator_rollover_and_counts():
@@ -488,3 +514,36 @@ class TestCliImportAddrGossip:
              patch("src.db.cli.get_db_session", _fake_session_ctx(db_session)):
             assert cmd_import_addr_gossip(_cli_args()) == 1
         assert "addr-gossip import failed: s3 down" in capsys.readouterr().out
+
+
+def test_consume_rolls_over_mid_run_and_writes_finished_day(tmp_path, monkeypatch):
+    """A long-running consumer closes the day when the UTC day changes."""
+    # start-up check → 12-14; the check before line 3 sees 12-15.
+    days = iter(["2026-12-14"] + ["2026-12-15"] * 10)
+    monkeypatch.setattr(tool, "_utc_day", lambda: next(days))
+    monkeypatch.setattr(tool, "DAY_CHECK_EVERY", 3)
+    lines = [LOGGER_LINE, LOGGER_OTHER, LOGGER_OTHER, LOGGER_ONION]
+    monkeypatch.setattr(sys, "stdin", iter(l + "\n" for l in lines))
+    state = tmp_path / "state.json"
+    args = type("A", (), {"state": str(state), "out_dir": str(tmp_path)})()
+    assert tool.cmd_consume(args) == 0
+    finished = tmp_path / "addr-gossip" / "2026-12-14.jsonl.gz"
+    assert finished.is_file()
+    with gzip.open(finished, "rt") as fh:
+        rows = [json.loads(l) for l in fh]
+    assert {r["address"] for r in rows} == {"198.51.100.7", "2001:db8::1"}
+    saved = json.loads(state.read_text())
+    assert saved["day"] == "2026-12-15"
+    assert {t["address"] for t in saved["tuples"].values()} == {ONION, I2P}
+
+
+def test_s3_key_matches_ct_layout():
+    for prefix in ("s3://b/node01/", "s3://b/node01", "s3://b/node01/addr-gossip/"):
+        assert tool.s3_key(prefix, "2026-12-14") == ("b", "node01/addr-gossip/2026-12-14.jsonl.gz")
+
+
+def test_upload_defaults_to_yesterday_and_refuses_missing_file(tmp_path, capsys):
+    args = type("A", (), {"day": None, "out_dir": str(tmp_path),
+                          "s3_prefix": "s3://b/node01/", "state": str(tmp_path / "s.json")})()
+    assert tool.cmd_upload(args) == 1
+    assert "no export for" in capsys.readouterr().err
