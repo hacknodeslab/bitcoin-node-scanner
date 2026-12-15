@@ -3,7 +3,12 @@
  * NodeListParams shape, with diagnostics for unsupported keys/values.
  */
 import { describe, it, expect } from "vitest";
-import { parseQueryToFilters, tokensToFilters, withScope } from "../query-grammar";
+import {
+  parseQueryToFilters,
+  tokensToFilters,
+  withScope,
+  withoutGatedFilters,
+} from "../query-grammar";
 
 describe("parseQueryToFilters", () => {
   it("empty input → empty filters and no warnings", () => {
@@ -244,5 +249,24 @@ describe("fresh scope", () => {
     const mixed = parseQueryToFilters("fresh=all fresh=maybe");
     expect(mixed.scope).toBe("all");
     expect(mixed.warnings[0]).toMatch(/fresh=maybe/);
+  });
+});
+
+describe("withoutGatedFilters", () => {
+  it("drops every gated filter with one warning each, keeps public ones", () => {
+    const { filters } = parseQueryToFilters(
+      "risk=high exposed=true blocklisted=true abuse_min=50 reported=true port=8333",
+    );
+    const r = withoutGatedFilters(filters);
+    expect(r.filters).toEqual({ port: 8333 });
+    expect(r.warnings).toHaveLength(5);
+    expect(r.warnings[0]).toBe("risk= requires a risk access token; filter ignored");
+  });
+
+  it("no gated filters → unchanged, no warnings", () => {
+    const { filters } = parseQueryToFilters("country=Germany network=onion");
+    const r = withoutGatedFilters(filters);
+    expect(r.filters).toEqual(filters);
+    expect(r.warnings).toEqual([]);
   });
 });

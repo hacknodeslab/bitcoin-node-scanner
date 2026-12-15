@@ -21,16 +21,19 @@ is the risk token below. Swagger UI (`/docs`) is available when
 
 Endpoint table with filters and auth notes: [docs/bitcoin-scanner.md](bitcoin-scanner.md#api).
 
-**Gated exploitability surface:** per-IP exploitability fields
+**Gated exploitability surface:** the per-IP risk summary (`risk_level`,
+`is_vulnerable`), precise location (`city`, `subdivision`, `latitude`,
+`longitude`, also on `/nodes/{id}/geo`), per-IP exploitability fields
 (`has_exposed_rpc`, `cve_count`, `top_cve`, the `cves` list on node detail),
 the Shodan-sourced enrichment fields (`open_ports`, `vulns`, `cpe`, `banner`,
 `os_info`, `isp`, `org`), the `reputation` object on node detail, the
 affected-nodes endpoint (`GET /api/v1/vulnerabilities/{cve_id}/nodes`) and
 the full-DB dump (`GET /api/v1/export`) require a risk token (`X-API-Key`
 listed in `RISK_ACCESS_TOKENS`). Without one, the fields are omitted from
-responses and the gated query params (`exposed`, `risk_flag`, `risk_min`,
-`blocklisted`, `blocklist`, `abuse_min`, `reported`, `sort_by=cve_count`)
-return 401. `tags` and `hostname` stay public — they carry the Tor signal,
+responses and the gated query params (`risk_level`, `exposed`, `risk_flag`,
+`risk_min`, `blocklisted`, `blocklist`, `abuse_min`, `reported`,
+`sort_by=risk_level`, `sort_by=cve_count`) return 401. Country and ASN per
+node stay public. `tags` and `hostname` stay public — they carry the Tor signal,
 already exposed as an aggregate. Aggregates stay outside the risk-token
 gate: `affected_node_count` in the catalog is anonymous, and `/api/v1/stats`
 is available to any dashboard (`WEB_API_KEY`) request.

@@ -49,20 +49,24 @@ export interface NodeOut {
   user_agent: string | null;
   protocol_version: number | null;
   services: string | null;
-  risk_level: RiskLevel | null;
-  is_vulnerable: boolean;
+  /**
+   * Gated per-IP risk summary and precise location — present only with a
+   * risk token (`RISK_ACCESS_TOKENS`). Absent on the public dashboard.
+   */
+  risk_level?: RiskLevel | null;
+  is_vulnerable?: boolean;
+  city?: string | null;
+  subdivision?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
   is_dev_version: boolean;
   is_example: boolean;
   country_code: string | null;
   country_name: string | null;
-  city: string | null;
-  subdivision: string | null;
   asn: string | null;
   asn_name: string | null;
   geo_country_code: string | null;
   geo_country_name: string | null;
-  latitude: number | null;
-  longitude: number | null;
   first_seen: string | null;
   last_seen: string | null;
   /** Newest P2P handshake seen by a peer source; null if only Shodan saw it. */
@@ -128,12 +132,13 @@ export interface NodeGeoOut {
   country_name: string | null;
   geo_country_code: string | null;
   geo_country_name: string | null;
-  city: string | null;
-  subdivision: string | null;
-  latitude: number | null;
-  longitude: number | null;
   asn: string | null;
   asn_name: string | null;
+  /** Gated precise location (risk token only). */
+  city?: string | null;
+  subdivision?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
 }
 
 /** `fresh`: only nodes reachable within `fresh_rule.reachable_hours` or scanned within `fresh_rule.scanned_days`. */

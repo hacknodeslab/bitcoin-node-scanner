@@ -152,6 +152,30 @@ describe("NodeTable", () => {
     expect(lowRow.querySelector('[data-testid="cve-count"]')?.textContent).toBe("—");
   });
 
+  it("shows the RISK column only with a risk token", () => {
+    setRiskToken("risk-token");
+    const { unmount } = render(<NodeTable nodes={[NODE_LOW]} />);
+    expect(screen.getByTestId("sort-risk")).toBeTruthy();
+    expect(screen.getByTestId("node-row-1.1.1.1").textContent).toContain("LOW");
+    unmount();
+
+    clearRiskToken();
+    render(<NodeTable nodes={[NODE_LOW]} />);
+    expect(screen.queryByTestId("sort-risk")).toBeNull();
+    expect(screen.getByTestId("node-row-1.1.1.1").textContent).not.toContain("LOW");
+  });
+
+  it("public payload without risk fields renders no CVE pill", () => {
+    const publicNode: NodeOut = {
+      ...NODE_VULN,
+      risk_level: undefined,
+      is_vulnerable: undefined,
+    };
+    render(<NodeTable nodes={[publicNode]} />);
+    const row = screen.getByTestId("node-row-5.5.5.5");
+    expect(row.querySelector('[data-pill-kind="CVE"]')).toBeNull();
+  });
+
   it("hides the CVES column in the public view (no risk token)", () => {
     clearRiskToken();
     render(<NodeTable nodes={[NODE_VULN, NODE_LOW]} />);

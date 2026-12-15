@@ -240,12 +240,15 @@ Bitcoin endpoints (under the shared API-key / CSRF auth — see the [API referen
 enrichment data requires a risk access token (an `X-API-Key` value listed in the backend
 `RISK_ACCESS_TOKENS` env var). Without such a token:
 
-- `GET /api/v1/nodes` and `GET /api/v1/nodes/{id}` omit `has_exposed_rpc`, `cve_count`,
-  `top_cve` and the Shodan-sourced fields `open_ports`, `vulns`, `cpe`, `banner`,
+- `GET /api/v1/nodes` and `GET /api/v1/nodes/{id}` omit `risk_level`, `is_vulnerable`,
+  the precise location (`city`, `subdivision`, `latitude`, `longitude`), `has_exposed_rpc`,
+  `cve_count`, `top_cve` and the Shodan-sourced fields `open_ports`, `vulns`, `cpe`, `banner`,
   `os_info`, `isp`, `org` from every entry. `tags` and `hostname` stay public — they
   carry the Tor signal, already exposed as an aggregate (`tor` filter, `tor_count`).
-- The `exposed`, `risk_flag`, `risk_min`, `blocklisted`, `blocklist`, `abuse_min`,
-  `reported` filters and `sort_by=cve_count` are rejected with **401** (never silently
+  Country (Shodan and MaxMind) and ASN stay public.
+- `GET /api/v1/nodes/{id}/geo` omits `city`, `subdivision`, `latitude` and `longitude`.
+- The `risk_level`, `exposed`, `risk_flag`, `risk_min`, `blocklisted`, `blocklist`, `abuse_min`,
+  `reported` filters, `sort_by=risk_level` and `sort_by=cve_count` are rejected with **401** (never silently
   ignored). All other filters and sort keys stay public.
 - `GET /api/v1/nodes/{id}` additionally omits the `cves` array (`include_resolved` has
   no effect) and the `reputation` object.
@@ -262,9 +265,9 @@ With a risk token the responses are exactly as before. Responses vary by `X-API-
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/api/v1/nodes` | List scanned nodes (`risk_level`, `country`, `tor`, `is_example`, `ip`, `sort_by`, `sort_dir`, `limit`, `offset`). Gated params (risk token): `exposed`, `risk_flag`, `risk_min`, `blocklisted=true`, `blocklist=<id>`, `abuse_min=<0-100>`, `reported=true`, `sort_by=cve_count` |
+| GET | `/api/v1/nodes` | List scanned nodes (`country`, `tor`, `is_example`, `ip`, `sort_by`, `sort_dir`, `limit`, `offset`). Gated params (risk token): `risk_level`, `sort_by=risk_level`, `exposed`, `risk_flag`, `risk_min`, `blocklisted=true`, `blocklist=<id>`, `abuse_min=<0-100>`, `reported=true`, `sort_by=cve_count` |
 | GET | `/api/v1/nodes/countries` | Distinct country names |
-| GET | `/api/v1/nodes/{id}/geo` | Geo + ASN detail for a single node |
+| GET | `/api/v1/nodes/{id}/geo` | Country + ASN for a single node; city, subdivision and coordinates only with a risk token |
 | GET | `/api/v1/stats` | Aggregate statistics (TOTAL / EXPOSED / STALE / TOR / OK + by_risk_level, by_country) |
 | GET | `/api/v1/vulnerabilities` | CVE catalogue (from the NVD) |
 | GET | `/api/v1/vulnerabilities/{cve_id}/nodes` | Nodes linked to a CVE — **risk token required** |

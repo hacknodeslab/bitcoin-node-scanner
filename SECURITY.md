@@ -25,10 +25,14 @@ report a problem or opt out.
   level, country, version distribution, freshness of each data source, and
   aggregate vulnerability figures (e.g. affected-node counts per CVE). These
   are served either anonymously (CVE catalog counts) or under the dashboard
-  API key, which ships in the public frontend bundle.
-- **Gated (risk access token):** per-IP exploitability data — the CVE list and
-  count for a specific node, whether a specific node exposes its RPC port, and
-  the node lists linked to a specific CVE. This tier exists for researchers
+  API key, which ships in the public frontend bundle. Per node, only what a
+  public crawler would show: address, port, network, software version and
+  user agent, country and ASN.
+- **Gated (risk access token):** per-IP exploitability data — the risk level
+  and vulnerable flag of a specific node, its CVE list and count, whether it
+  exposes its RPC port, and the node lists linked to a specific CVE — plus a
+  node's precise location (city, subdivision, coordinates), since many nodes
+  run at home. This tier exists for researchers
   and node operators with a legitimate need; tokens are granted on request
   and can be revoked.
 - **Never published:** raw scan banners beyond what Shodan already displays,
