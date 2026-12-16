@@ -15,7 +15,7 @@ from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlalchemy.orm import Session
 
 from ..node_distro import fingerprint, has_identity_fields, is_tarpit, load_rules, tarpit_threshold
-from ..node_identity import client_family, core_version
+from ..node_identity import client_family, core_version, knots_build
 from ..peers.sightings import fresh_hours
 from .repositories import SnapshotRepository
 
@@ -142,6 +142,10 @@ def compute_snapshot_values(session: Session, now: Optional[datetime] = None) ->
     # merging Core and Knots (base version), version_dist_by_client splits it.
     client_dist: Counter = Counter()
     version_dist_by_client: Dict[str, Counter] = {}
+    # Knots builds per network ("<base>/<build>"), same rows: the exposure
+    # series uses them to apply Knots-specific fixes (#134,
+    # config/knots_fixes.json) that the base version alone cannot express.
+    knots_build_dist_by_net: Dict[str, Counter] = {}
     rows = session.execute(text(
         "SELECT COALESCE(network, 'unknown'), user_agent, banner FROM nodes "
         "WHERE last_reachable_at >= :c"
@@ -153,6 +157,12 @@ def compute_snapshot_values(session: Session, now: Optional[datetime] = None) ->
         client = client_family(user_agent, banner) or _UNKNOWN_VERSION
         client_dist[client] += 1
         version_dist_by_client.setdefault(client, Counter())[version] += 1
+        kb = knots_build(user_agent, banner) if client == "knots" else None
+        # Only builds whose base is the version counted above: the series
+        # subtracts these from the affected count, so they must be a subset
+        # of the nodes that count went over (same evidence, #134).
+        if kb and kb[0] == version:
+            knots_build_dist_by_net.setdefault(net, Counter())[f"{kb[0]}/{kb[1]}"] += 1
 
     # Concentration maps: same reachable base as version_dist, known values
     # only — most reachable nodes are onion/I2P with no geo/ASN, so an
@@ -201,6 +211,10 @@ def compute_snapshot_values(session: Session, now: Optional[datetime] = None) ->
         "version_dist_by_client": {
             client: dict(counts.most_common())
             for client, counts in sorted(version_dist_by_client.items())
+        },
+        "knots_build_dist_by_net": {
+            net: dict(counts.most_common())
+            for net, counts in sorted(knots_build_dist_by_net.items())
         },
         "asn_top10": asn_top10,
         "country_top10": country_top10,

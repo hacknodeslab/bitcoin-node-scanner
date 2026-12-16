@@ -9,6 +9,23 @@ API and data model may still change between minor versions.
 
 ### Added
 
+- CVE exposure per implementation (#134).
+  - **Knots fixes:** `config/knots_fixes.json` records Core advisories that
+    Knots fixed on a base Core still lists as affected. The only entry so
+    far is CVE-2025-46598, fixed in Knots 29.2.knots20251110 and in Core only
+    in 30.0. Fixed Knots builds no longer get that CVE linked, and they leave
+    the exposure series from the first snapshot with the new
+    `knots_build_dist_by_net` key.
+  - **Split:** `/stats/series/cve-exposure` takes `client=core|knots`, and
+    the trends exposure card can split its lines by implementation instead
+    of by network.
+  - **After deploy:** the daily ingestion's `db-link-cves` stage drops the
+    links of fixed Knots nodes on its next run. Node↔CVE links are derived
+    state, rebuilt from the catalog and node identities, so reverting the
+    rule and relinking restores them. To apply the correction sooner, run
+    `db-link-cves` by hand, with the operator's approval.
+  - **Per point:** exposure points for a CVE with a Knots fix carry
+    `knots_corrected`, since coverage need not be contiguous.
 - Trends CVE cards (#80, #83).
   - **Markers:** the exposure chart marks the date a release first shipped
     the fix (`cve_entries.fix_released`, migration

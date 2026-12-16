@@ -268,12 +268,19 @@ function CveExposureCard() {
   const paramValid = urlCve && advisoryItems.some((i) => i.cve_id === urlCve) ? urlCve : null;
   const cve = paramValid ?? advisoryItems[0]?.cve_id ?? null;
 
-  // Four fixed hook calls (hooks rules): the total feeds the headline, the
-  // three network lines are the per-net breakdown the endpoint already serves.
+  // Lines split by network (default) or by implementation (#134), backed by
+  // ?split=impl. Six fixed hook calls (hooks rules): the total feeds the
+  // headline; the hidden split gets a null CVE, so it does not fetch.
+  const [splitParam, setSplitParam] = useUrlParam("split");
+  const split = splitParam === "impl" ? "impl" : "network";
+  const netCve = split === "network" ? cve : null;
+  const implCve = split === "impl" ? cve : null;
   const total = useCveExposure(cve);
-  const clearnet = useCveExposure(cve, 90, "clearnet");
-  const onion = useCveExposure(cve, 90, "onion");
-  const i2p = useCveExposure(cve, 90, "i2p");
+  const clearnet = useCveExposure(netCve, 90, "clearnet");
+  const onion = useCveExposure(netCve, 90, "onion");
+  const i2p = useCveExposure(netCve, 90, "i2p");
+  const core = useCveExposure(implCve, 90, undefined, "core");
+  const knots = useCveExposure(implCve, 90, undefined, "knots");
   const exposure = total.exposure;
 
   // keepPreviousData can retain the PREVIOUS CVE in any hook while the new
@@ -287,11 +294,24 @@ function CveExposureCard() {
   const switching = !!cve && !!displayedCve && cve !== displayedCve && !total.error;
   const catalogItem = advisoryItems.find((i) => i.cve_id === displayedCve) ?? null;
 
+  const splitLines =
+    split === "impl"
+      ? [
+          { label: "core", color: "var(--color-ok)", exp: core.exposure },
+          { label: "knots", color: "var(--color-accent)", exp: knots.exposure },
+        ]
+      : [
+          { label: "clearnet", color: "var(--color-ok)", exp: clearnet.exposure },
+          { label: "onion", color: "var(--color-accent)", exp: onion.exposure },
+          { label: "i2p", color: "var(--color-warn)", exp: i2p.exposure },
+        ];
   const lines = [
-    { label: "all networks", color: "var(--color-alert)", exp: exposure },
-    { label: "clearnet", color: "var(--color-ok)", exp: clearnet.exposure },
-    { label: "onion", color: "var(--color-accent)", exp: onion.exposure },
-    { label: "i2p", color: "var(--color-warn)", exp: i2p.exposure },
+    {
+      label: split === "impl" ? "all implementations" : "all networks",
+      color: "var(--color-alert)",
+      exp: exposure,
+    },
+    ...splitLines,
   ].filter((l): l is { label: string; color: string; exp: CveExposureOut } =>
     !!l.exp && l.exp.cve === displayedCve,
   );
@@ -305,11 +325,18 @@ function CveExposureCard() {
     const byDate = new Map(l.exp.points.map((p) => [p.date, p.affected_pct]));
     return { label: l.label, color: l.color, values: dates.map((d) => byDate.get(d) ?? null) };
   });
-  const netUnavailable = [
-    ["clearnet", clearnet.error],
-    ["onion", onion.error],
-    ["i2p", i2p.error],
-  ]
+  const netUnavailable = (
+    split === "impl"
+      ? [
+          ["core", core.error],
+          ["knots", knots.error],
+        ]
+      : [
+          ["clearnet", clearnet.error],
+          ["onion", onion.error],
+          ["i2p", i2p.error],
+        ]
+  )
     .filter(([, e]) => e)
     .map(([n]) => n as string);
 
@@ -342,9 +369,24 @@ function CveExposureCard() {
   // disclosure usually follows months later (#80).
   const disclosedDate = exposure?.published?.slice(0, 10);
   const fixDate = exposure?.fix_released?.slice(0, 10);
+  // Knots shipped this fix on a base Core lists as affected (#134): from
+  // `applied_from` on, fixed Knots builds leave the numerator. Marked when it
+  // falls inside the window, since earlier days could not tell builds apart.
+  const knotsFix = exposure?.knots_fix ?? null;
+  const knotsMarker =
+    knotsFix?.applied_from && dates.length > 0 && knotsFix.applied_from > dates[0]
+      ? [
+          {
+            date: knotsFix.applied_from,
+            label: "knots builds counted",
+            color: "var(--color-accent)",
+          },
+        ]
+      : [];
   const markers = [
     ...(fixDate ? [{ date: fixDate, label: "fix released", color: "var(--color-ok)" }] : []),
     ...(disclosedDate ? [{ date: disclosedDate, label: "disclosure" }] : []),
+    ...knotsMarker,
   ];
   // Drill-down to the explorer filtered by this CVE (#83). Node↔CVE links are
   // per-IP exploitability data: gated, so anonymous visitors get a hint.
@@ -374,6 +416,16 @@ function CveExposureCard() {
       }
       actions={
         <div className="flex items-center gap-[8px]">
+          <select
+            aria-label="split lines by"
+            data-testid="cve-split"
+            className="bg-surface-2 border border-border text-text text-meta px-[6px] py-[2px]"
+            value={split}
+            onChange={(e) => setSplitParam(e.target.value === "impl" ? "impl" : null)}
+          >
+            <option value="network">by network</option>
+            <option value="impl">by implementation</option>
+          </select>
           <label htmlFor="cve-select" className="text-meta text-dim uppercase">
             cve
           </label>
@@ -515,7 +567,8 @@ function CveExposureCard() {
       )}
       {netUnavailable.length > 0 && (
         <div className="text-meta text-warn mt-[4px]" data-testid="cve-net-error">
-          network series unavailable: {netUnavailable.join(", ")}
+          {split === "impl" ? "implementation" : "network"} series unavailable:{" "}
+          {netUnavailable.join(", ")}
         </div>
       )}
       <div className="text-[10px] text-dim mt-[4px]">
@@ -524,6 +577,15 @@ function CveExposureCard() {
         range correction changes the whole curve, never one day; they are
         representative for advisories published after 2026-12-05. catalog:{" "}
         {exposure?.catalog_version ?? "—"}
+        {knotsFix && (
+          <span data-testid="cve-knots-fix">
+            {" "}
+            · Knots ≥ {knotsFix.fixed_from} ships this fix (Knots release notes)
+            {knotsFix.applied_from
+              ? ` and is counted as not affected from ${knotsFix.applied_from}.`
+              : "; the correction is not yet applied to this history (no snapshot records Knots builds yet)."}
+          </span>
+        )}
       </div>
     </ChartCard>
   );

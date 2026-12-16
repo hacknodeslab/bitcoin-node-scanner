@@ -208,7 +208,27 @@ relink excluded **1,189 non-Core nodes** and resolved 3,606 wrong links.
   (`/Satoshi:29.3.0/Knots:…/` → `29.3.0`); `version_dist_by_client` splits
   each version by implementation. Both keys start at the #132 deploy; earlier
   days are omitted from the series, not shown as zero. CVE exposure is still
-  computed on the base version for Core and Knots alike.
+  computed on the base version for Core and Knots alike, with one exception.
+- Knots-specific fixes (#134): Knots usually ships a Core fix with the Core
+  release it is based on, so its base version decides exposure. When the
+  Knots release notes say a fix shipped on a base that Core still lists as
+  affected, `config/knots_fixes.json` records the first fixed Knots build.
+  - **Current entry:** only CVE-2025-46598. Core fixed it in 30.0; Knots
+    fixed it in 29.2.knots20251110.
+  - **Ordering:** a Knots node counts as fixed when its (base version, Knots
+    build) is at or after that release. The build alone does not order
+    releases: 29.3 to 29.5.1 all carry `20260508`.
+  - **Where it applies:** the node↔CVE links (and thus the explorer and the
+    affected-nodes drill-down) and the exposure series.
+  - **Series history:** the series need `knots_build_dist_by_net` (Knots
+    builds per network) in the snapshot, so the correction applies from the
+    first snapshot that has it. Earlier days stay on base versions. The
+    chart marks that day and its footnote names the fix.
+  - **Scale:** on 2026-12-16 this moves most of the ~3,000 reachable Knots
+    nodes out of CVE-2025-46598's affected set.
+  - **Split:** the exposure endpoint also takes `client=core|knots` (all
+    networks only), from `version_dist_by_client`; that split starts on
+    2026-12-15, the #132 deploy.
 - Node distributions and exposed LND (node-distro-fingerprint,
   2026-12-16): `distro_dist` counts reachable nodes that have Shodan
   service data by the **verified** rules in

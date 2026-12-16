@@ -349,6 +349,10 @@ export interface CveExposureOut {
   /** max(cve_entries.fetched_at): pins the catalog the series derives from. */
   catalog_version: string | null;
   warning: string | null;
+  /** Implementation the series is restricted to (#134); null = all. */
+  client?: "core" | "knots" | null;
+  /** Knots fixed this CVE on a base Core lists as affected (#134). */
+  knots_fix?: { fixed_from: string; applied_from: string | null } | null;
   points: CveExposurePoint[];
 }
 
