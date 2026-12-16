@@ -127,17 +127,17 @@ def test_tarpits_excluded_and_rules_counted():
     raspiblitz = [_svc(8333, "bitcoin"),
                   dict(_svc(443, "https", "nginx"), http_title="RaspiBlitz No WebUI"),
                   _svc(8080, "https"), _svc(10009, "auto")]
-    umbrel = [_svc(8333, "bitcoin"), dict(_svc(80, "http"), http_title="Umbrel")]
+    btcpay = [_svc(8333, "bitcoin"), dict(_svc(80, "http"), http_title="BTCPay Server")]
     tarpit = [_svc(p, "auto") for p in range(1, 300)]
-    s = cr.summarise([row(raspiblitz), row(umbrel), row(tarpit)])
+    s = cr.summarise([row(raspiblitz), row(btcpay), row(tarpit)])
     assert s["tarpits"] == 1
     assert s["with_ports"] == 2
     assert s["sig_nodes"] == {(443, 8080, 10009): 1, (80,): 1}  # no tarpit signature
-    assert s["rule_nodes"] == {"lnd-api-exposed": 1, "raspiblitz": 1, "umbrel": 1}
+    assert s["rule_nodes"] == {"lnd-api-exposed": 1, "raspiblitz": 1, "btcpay": 1}
     assert s["identity_fields"] == 2
     out = cr.render(s)
     assert "tarpits excluded (>100 open ports): 1" in out
-    assert "Umbrel *" in out and "RaspiBlitz *" not in out
+    assert "BTCPay Server *" in out and "RaspiBlitz *" not in out
 
 
 def test_summarise_empty():

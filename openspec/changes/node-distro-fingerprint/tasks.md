@@ -8,7 +8,7 @@
 - [x] 2.1 Create `config/node_distro_fingerprints.json` with `raspiblitz` (verified, source: #103 ground truth) and `lnd-api-exposed` (verified). Add `umbrel`, `mynode`, `start9`, `btcpay` and `nodl` as `verified: false`, each with the source to check.
 - [x] 2.2 `src/node_distro.py`: rule loader with validation (source required; distribution rules need a non-port condition), `fingerprint(services)`, and `is_tarpit(services, threshold)` with `FINGERPRINT_TARPIT_PORTS` (default 100).
 - [x] 2.3 Tests: the RaspiBlitz fixture from #103 (no IPs, no addresses) matches `raspiblitz` and `lnd-api-exposed`; port-only 80/443/8080/10009 matches no distribution; a 150-port host matches nothing; invalid rules fail to load.
-- [ ] 2.4 Check each unverified rule against the distribution's own docs or source (default page title, ports, certificate). Set `verified: true` only with a citation in `source`.
+- [x] 2.4 Check each unverified rule against the distribution's own docs or source (default page title, ports, certificate). Set `verified: true` only with a citation in `source`. Done 2026-12-16: umbrel (title "Umbrel"), start9 (title "StartOS"), mynode (certificate O=MyNode) verified from source; btcpay stays unverified (the anonymous root redirects to a generic "Sign in"), and so does nodl (no public source).
 
 ## 3. Co-exposure report
 

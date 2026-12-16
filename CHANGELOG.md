@@ -14,8 +14,9 @@ API and data model may still change between minor versions.
     its TLS certificate subject and issuer. They were already received, so
     this costs no extra credits; they are token-gated with `open_ports`.
   - Config-driven rules (`config/node_distro_fingerprints.json`) recognise
-    `raspiblitz` and `lnd-api-exposed` (verified), plus unverified
-    Umbrel/myNode/Start9/BTCPay/Nodl.
+    `raspiblitz`, `umbrel`, `start9`, `mynode` and `lnd-api-exposed`
+    (verified against ground truth or each project's source), plus
+    unverified BTCPay and Nodl.
   - Tarpit hosts (more than `FINGERPRINT_TARPIT_PORTS`, default 100, open
     ports) are excluded.
   - The daily snapshot gains `distro_dist`, `distro_base`, `tarpit_count`

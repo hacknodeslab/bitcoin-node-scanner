@@ -93,8 +93,22 @@ class TestServiceIdentityFields:
 class TestRules:
     def test_shipped_rules_load(self, rules):
         ids = {r["id"]: r for r in rules}
-        assert ids["raspiblitz"]["verified"] and ids["lnd-api-exposed"]["verified"]
-        assert not ids["umbrel"]["verified"]
+        for rid in ("raspiblitz", "lnd-api-exposed", "umbrel", "start9", "mynode"):
+            assert ids[rid]["verified"], rid
+        assert not ids["btcpay"]["verified"] and not ids["nodl"]["verified"]
+
+    @pytest.mark.parametrize("services, expected", [
+        ([_svc(80, "http", http_title="Umbrel")], "umbrel"),
+        ([_svc(443, "https", http_title="StartOS")], "start9"),
+        ([_svc(443, "https", http_title="StartOS Setup")], "start9"),
+        ([_svc(443, "https", tls_subject_o="MyNode", tls_issuer_o="MyNode")], "mynode"),
+    ])
+    def test_verified_distro_signatures(self, rules, services, expected):
+        assert fingerprint(services, rules) == [expected]
+
+    def test_verified_titles_are_exact(self, rules):
+        assert fingerprint([_svc(80, http_title="Umbrella Corp")], rules) == []
+        assert fingerprint([_svc(80, http_title="Login")], rules) == []
 
     def test_raspiblitz_ground_truth(self, rules):
         assert set(fingerprint(RASPIBLITZ, rules)) >= {"raspiblitz", "lnd-api-exposed"}
@@ -177,14 +191,14 @@ class TestSnapshotDistro:
         self._node(db_session, "198.51.100.2", [_svc(p) for p in (8333, 8080, 10009)])
         self._node(db_session, "198.51.100.3", [_svc(p) for p in range(1, 200)])
         self._node(db_session, "198.51.100.4", [_svc(8333, "bitcoin"),
-                                                _svc(80, http_title="Umbrel")])
+                                                _svc(443, http_title="BTCPay Server")])
         self._node(db_session, "198.51.100.5", None)                   # no Shodan data
         self._node(db_session, "198.51.100.6", RASPIBLITZ, reachable=False)
         db_session.commit()
 
         payload = json.loads(compute_snapshot(db_session, now=NOW)["payload_json"])
 
-        # umbrel matches node 4 but is unverified: not public.
+        # btcpay matches node 4 but is unverified: not public.
         assert payload["distro_dist"] == {"lnd-api-exposed": 2, "raspiblitz": 1}
         assert payload["distro_base"] == 3
         assert payload["tarpit_count"] == 1

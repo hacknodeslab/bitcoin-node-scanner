@@ -212,10 +212,24 @@ relink excluded **1,189 non-Core nodes** and resolved 3,606 wrong links.
 - Node distributions and exposed LND (node-distro-fingerprint,
   2026-12-16): `distro_dist` counts reachable nodes that have Shodan
   service data by the **verified** rules in
-  `config/node_distro_fingerprints.json`. At launch those are `raspiblitz`
-  and `lnd-api-exposed`; Umbrel, myNode, Start9, BTCPay and Nodl stay
-  unverified until checked against their own docs or source, and only the
-  co-exposure report shows them.
+  `config/node_distro_fingerprints.json`. A rule is verified when its
+  evidence is shown to come from that distribution, by our own ground truth
+  or by the project's source code, cited in the rule.
+  - **Verified at launch:**
+    - `raspiblitz`: ground truth, issue #103;
+    - `umbrel`: page title "Umbrel";
+    - `start9`: page title "StartOS";
+    - `mynode`: HTTPS certificate O=MyNode;
+    - `lnd-api-exposed`.
+  - **Unverified:**
+    - BTCPay: its anonymous root redirects to a generic "Sign in" page;
+    - Nodl: no public source.
+
+    Only the co-exposure report shows unverified rules.
+  - **Precision over recall:** verification is about precision. When a
+    verified rule fires, it is that distribution. Recall is low: a
+    distribution is only counted when its UI or certificate is exposed and
+    Shodan recorded it.
   - **Evidence:** Shodan's HTTP title and `Server` header and the TLS
     certificate subject and issuer of each service. A port alone never names
     a distribution. `lnd-api-exposed` means 10009 and 8080 open together, or
