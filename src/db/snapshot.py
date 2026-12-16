@@ -14,6 +14,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlalchemy.orm import Session
 
+from ..node_distro import fingerprint, has_identity_fields, is_tarpit, load_rules, tarpit_threshold
 from ..node_identity import client_family, core_version
 from ..peers.sightings import fresh_hours
 from .repositories import SnapshotRepository
@@ -47,6 +48,52 @@ def _previous_reachable(session: Session, day: str) -> Optional[int]:
     except (OperationalError, ProgrammingError):
         session.rollback()
         return None
+
+
+def _distro_counts(session: Session, reach_cutoff: str) -> Optional[Dict]:
+    """Distribution / exposure fingerprint counts (openspec
+    node-distro-fingerprint): reachable nodes with Shodan service data,
+    tarpits excluded, verified rules only, no zero entries. None (keys left
+    out) if the rules cannot be loaded — a bad config must not break the
+    snapshot — or if no base node carries identity fields yet."""
+    try:
+        rules = [r for r in load_rules() if r["verified"]]
+    except Exception as exc:
+        logger.warning("fingerprint rules unavailable, distro keys skipped: %s", exc)
+        return None
+    threshold = tarpit_threshold()
+    dist: Counter = Counter()
+    base = tarpits = coverage = 0
+    rows = session.execute(text(
+        "SELECT open_ports_json FROM nodes "
+        "WHERE last_reachable_at >= :c AND open_ports_json IS NOT NULL"
+    ), {"c": reach_cutoff}).fetchall()
+    for (raw,) in rows:
+        try:
+            services = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(services, list):
+            continue
+        if is_tarpit(services, threshold):
+            tarpits += 1
+            continue
+        base += 1
+        if has_identity_fields(services):
+            coverage += 1
+        dist.update(fingerprint(services, rules, threshold))
+    if coverage == 0:
+        # No base node carries a title, server or certificate yet: either the
+        # DB predates this feature (a backfill from an old backup) or no
+        # host has been looked up since the deploy. Leave the keys out so the
+        # history starts with real evidence, never with a port-only count.
+        return None
+    return {
+        "distro_dist": dict(dist.most_common()),
+        "distro_base": base,
+        "tarpit_count": tarpits,
+        "distro_fields_coverage": coverage,
+    }
 
 
 def compute_snapshot_values(session: Session, now: Optional[datetime] = None) -> Dict:
@@ -142,6 +189,8 @@ def compute_snapshot_values(session: Session, now: Optional[datetime] = None) ->
     except Exception as exc:
         logger.debug("addr-gossip fleet summary unavailable: %s", exc)
 
+    distro = _distro_counts(session, reach_cutoff)
+
     payload = {
         "version_dist": dict(version_dist.most_common()),
         "version_dist_by_net": {
@@ -161,6 +210,8 @@ def compute_snapshot_values(session: Session, now: Optional[datetime] = None) ->
     }
     if addr_gossip_fleets is not None:
         payload["addr_gossip_fleets"] = addr_gossip_fleets
+    if distro is not None:
+        payload.update(distro)
 
     values = {
         "date": day,

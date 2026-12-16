@@ -32,7 +32,7 @@ to the response models without being classified here.
 | `city`, `subdivision`, `latitude`, `longitude` | | ✓ | Precise location: many nodes run at home, so it locates a person |
 | `has_exposed_rpc`, `cve_count`, `top_cve`, `cves` | | ✓ | Per-node exploitability |
 | `risk_flags`, `risk_score`, `risk_details`, `risk_updated_at` | | ✓ | Infrastructure risk classification |
-| `banner`, `os_info`, `isp`, `org`, `open_ports`, `vulns`, `cpe` | | ✓ | Shodan per-host data (ToS) and exploitability |
+| `banner`, `os_info`, `isp`, `org`, `open_ports`, `vulns`, `cpe` | | ✓ | Shodan per-host data (ToS) and exploitability. `open_ports` entries also carry each service's HTTP title and server and its TLS certificate subject and issuer (node-distro-fingerprint): these name a node's distribution and locate an exposed Lightning control plane |
 | `reputation`, `sightings` | | ✓ | Per-IP reputation and per-source coverage are per-node records |
 
 Accepted residual risk: versions are public and the CVE catalog with

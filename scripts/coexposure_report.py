@@ -13,10 +13,18 @@ The database is the app's own: DATABASE_URL from the environment, else from
 no file path on the command line (CLI path confinement, src/safe_paths.py),
 only supports SQLite, and opens it read-only.
 
+Hosts that answer on more than FINGERPRINT_TARPIT_PORTS (default 100) ports
+are tarpits or honeypots, not nodes: they are left out of every count below
+and reported as excluded. The node-distribution rules
+(config/node_distro_fingerprints.json) are counted too, verified or not; the
+public snapshot only carries the verified ones. Both come from
+src/node_distro.py, loaded by path (stdlib only, no `src` package import).
+
 Caveats: Shodan vulns and OpenSSH versions are matched on upstream version
 strings, so distro backports (Debian/Ubuntu) show up as false positives; and
 behind NAT the extra services may belong to the router, not the node host.
 """
+import importlib.util
 import json
 import os
 import re
@@ -31,6 +39,23 @@ from typing import Iterable, List, Optional
 # The portable suffix is optional (Shodan may store "7.4" or "8.9p1 ..."),
 # but longer dotted numbers such as "1.8.9" or "8.9.1" are not versions.
 OPENSSH_VER = re.compile(r"(?<![\d.])(\d{1,2}\.\d{1,2})(?:p\d|(?![\d.]))")
+
+def _load_node_distro():
+    """src/node_distro.py by path: next to this script when run as a file,
+    else from the current directory (the repo root, for `python3 -`)."""
+    here = globals().get("__file__")
+    roots = ([Path(here).resolve().parent.parent] if here and here != "<stdin>" else []) + [Path.cwd()]
+    for root in roots:
+        path = root / "src" / "node_distro.py"
+        if path.is_file():
+            spec = importlib.util.spec_from_file_location("node_distro", path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            return module
+    raise FileNotFoundError("src/node_distro.py not found; run from the repo root")
+
+
+node_distro = _load_node_distro()
 
 DEFAULT_DATABASE_URL = "sqlite:///./bitcoin_scanner.db"
 SQLITE_PREFIX = "sqlite:///"
@@ -105,13 +130,33 @@ def openssh_bucket(product_version: str) -> str:
     return m.group(1) if m else "other"
 
 
-def summarise(rows: Iterable[tuple]) -> dict:
-    """Aggregate counts over node rows (see QUERY for the column order)."""
+def summarise(rows: Iterable[tuple], rules: Optional[list] = None) -> dict:
+    """Aggregate counts over node rows (see QUERY for the column order).
+
+    Tarpits (more open ports than FINGERPRINT_TARPIT_PORTS) are excluded from
+    every count and reported in `tarpits`."""
     rows = list(rows)
-    with_ports = [r for r in rows if r[2]]
+    if rules is None:
+        rules = node_distro.load_rules()
+    threshold = node_distro.tarpit_threshold(
+        os.environ.get("FINGERPRINT_TARPIT_PORTS")
+        or _dotenv_value("FINGERPRINT_TARPIT_PORTS", Path.cwd() / ".env"))
+    with_ports, tarpits = [], 0
+    for r in rows:
+        if not r[2]:
+            continue
+        if node_distro.is_tarpit(_json_list(r[2]) or [], threshold):
+            tarpits += 1
+        else:
+            with_ports.append(r)
     s = {
         "total": len(rows),
         "with_ports": len(with_ports),
+        "tarpits": tarpits,
+        "tarpit_threshold": threshold,
+        "rules": {r["id"]: (r["label"], r["verified"]) for r in rules},
+        "rule_nodes": Counter(),
+        "identity_fields": 0,
         "core": sum(1 for r in with_ports if (r[1] or "").startswith("/Satoshi:")),
         "reachable": sum(1 for r in with_ports if r[6]),
         "checked_range": None,
@@ -141,6 +186,9 @@ def summarise(rows: Iterable[tuple]) -> dict:
         services = _json_list(ports_json)
         if services is None:
             continue
+        s["rule_nodes"].update(node_distro.fingerprint(services, rules, threshold))
+        if node_distro.has_identity_fields(services):
+            s["identity_fields"] += 1
         others = [
             svc for svc in services
             if isinstance(svc, dict)
@@ -181,6 +229,7 @@ def render(s: dict) -> str:
     out = [
         f"clearnet nodes: {s['total']}",
         f"  with open_ports_json: {s['with_ports']}  (Core UA: {s['core']})",
+        f"  tarpits excluded (>{s['tarpit_threshold']} open ports): {s['tarpits']}",
     ]
     if s["checked_range"]:
         out.append(f"  shodan_checked_at range: {s['checked_range'][0]} .. {s['checked_range'][1]}")
@@ -202,6 +251,10 @@ def render(s: dict) -> str:
     out += [f"  {v[:50]:50s} {c}" for v, c in s["ssh_ver"].most_common(25)]
     out.append("\nHTTP products (services):")
     out += [f"  {v[:50]:50s} {c}" for v, c in s["http_prod"].most_common(25)]
+    out.append(f"\nnode fingerprints (rules; * = unverified, not in the public snapshot);"
+               f" nodes with title/server/cert fields: {s['identity_fields']}")
+    out += [f"  {s['rules'][rid][0] + ('' if s['rules'][rid][1] else ' *'):24s} {pct(c)}"
+            for rid, c in s["rule_nodes"].most_common()]
     out.append(f"\nnodes with Shodan host vulns: {pct(s['vuln_nodes'])}")
     out += [f"  {v:20s} {c}" for v, c in s["vulns"].most_common(20)]
     out.append("\nos_info:")
