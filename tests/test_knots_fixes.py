@@ -144,6 +144,10 @@ class TestSnapshotAndSeries:
         assert ipv4["points"][-1]["affected_pct"] == 50.0        # 2 of 4 clearnet
         onion = exposure_series(db_session, "CVE-2025-46598", days=90, network="onion")
         assert onion["points"][-1]["affected_pct"] == 0.0
+        # CodeRabbit #141: an empty population still says whether it was corrected
+        ipv6 = exposure_series(db_session, "CVE-2025-46598", days=90, network="ipv6")
+        assert ipv6["points"][-1] == {"date": "2026-12-16", "affected_pct": None,
+                                      "reachable_core": 0, "knots_corrected": True}
 
     def test_series_by_client(self, db_session):
         self._seed(db_session)
