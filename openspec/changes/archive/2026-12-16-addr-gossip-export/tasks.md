@@ -20,8 +20,8 @@
 
 ## 4. RaspiBlitz ground truth (issue #103)
 
-- [ ] 4.1 From the LAN, scan our own RaspiBlitz (port list, banners, HTTP titles on 80/443/11111) and document the fingerprint in a comment on issue #103.
-- [ ] 4.2 If the fingerprint shows a distinctive externally-visible port, add it to `ADDR_GOSSIP_FLEET_PORTS` with its label.
+- [x] 4.1 From the LAN, scan our own RaspiBlitz (port list, banners, HTTP titles on 80/443/11111) and document the fingerprint in a comment on issue #103.
+- [x] 4.2 If the fingerprint shows a distinctive externally-visible port, add it to `ADDR_GOSSIP_FLEET_PORTS` with its label. — Nothing to add: a stock RaspiBlitz is Tor + I2P only, so it has no clearnet fleet port (fingerprint in #103).
 
 ## 5. Tests and verification
 
