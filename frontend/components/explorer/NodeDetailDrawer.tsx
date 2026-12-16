@@ -20,9 +20,7 @@ import type { ReputationOut } from "@/lib/api/types";
 import { formatEndpoint, type VisitedNode } from "@/lib/visited-nodes";
 import { shortAddress } from "./NodeTable";
 
-function severityToCveSeverity(
-  severity: string | null | undefined,
-): CveSeverity {
+function severityToCveSeverity(severity: string | null | undefined): CveSeverity {
   switch ((severity ?? "").toUpperCase()) {
     case "CRITICAL":
       return "critical";
@@ -80,11 +78,7 @@ function composeSubtitle(node: {
 }): string | null {
   const segments: string[] = [];
   if (node.version) segments.push(node.version);
-  const locality = composeLocality(
-    node.city,
-    node.subdivision,
-    node.country_name,
-  );
+  const locality = composeLocality(node.city, node.subdivision, node.country_name);
   if (locality) segments.push(locality);
   if (
     node.geo_country_code &&
@@ -139,11 +133,7 @@ function buildHostMetadataRows(node: {
   if (node.isp) rows.push({ key: "ISP", value: node.isp });
   if (node.org) rows.push({ key: "ORG", value: node.org });
   if (node.hostname) rows.push({ key: "HOSTNAME", value: node.hostname });
-  const shodanGeo = composeLocality(
-    node.city,
-    node.subdivision,
-    node.country_name,
-  );
+  const shodanGeo = composeLocality(node.city, node.subdivision, node.country_name);
   if (shodanGeo) rows.push({ key: "GEO (Shodan)", value: shodanGeo });
   if (node.geo_country_code && node.geo_country_name) {
     rows.push({ key: "GEO (MaxMind)", value: node.geo_country_name });
@@ -158,10 +148,7 @@ function buildHostMetadataRows(node: {
 }
 
 /** Coarse "Nd ago" / "Nh ago" age for reputation timestamps. */
-function relativeAge(
-  value: string | null | undefined,
-  now: number = Date.now(),
-): string | null {
+function relativeAge(value: string | null | undefined, now: number = Date.now()): string | null {
   if (!value) return null;
   // Backend timestamps are naive UTC; anchor them so the browser TZ can't skew them.
   const iso = /[zZ]|[+-]\d{2}:?\d{2}$/.test(value) ? value : `${value}Z`;
@@ -184,13 +171,7 @@ function hasReputationData(reputation: ReputationOut): boolean {
   );
 }
 
-function ReputationCard({
-  reputation,
-  ip,
-}: {
-  reputation: ReputationOut;
-  ip: string;
-}) {
+function ReputationCard({ reputation, ip }: { reputation: ReputationOut; ip: string }) {
   const rows: { key: string; value: ReactNode }[] = [];
   if (reputation.abuse_confidence_score !== null) {
     rows.push({
@@ -225,11 +206,7 @@ function ReputationCard({
                   data-testid={`blocklist-link-${list}`}
                   className="hover:opacity-80 focus-visible:outline focus-visible:outline-1 focus-visible:outline-primary"
                 >
-                  <Pill
-                    kind="BLOCKLIST"
-                    list={list}
-                    className="underline-offset-2 hover:underline"
-                  />
+                  <Pill kind="BLOCKLIST" list={list} className="underline-offset-2 hover:underline" />
                 </a>
               ) : (
                 <Pill key={list} kind="BLOCKLIST" list={list} />
@@ -246,9 +223,7 @@ function ReputationCard({
       value: (
         <>
           {enriched}
-          {reputation.stale ? (
-            <span className="text-warn"> · data may be stale</span>
-          ) : null}
+          {reputation.stale ? <span className="text-warn"> · data may be stale</span> : null}
         </>
       ),
     });
@@ -287,12 +262,7 @@ async function copyToClipboard(text: string) {
   }
 }
 
-export type DrawerTab =
-  | "ports"
-  | "vulnerabilities"
-  | "host"
-  | "sightings"
-  | "reputation";
+export type DrawerTab = "ports" | "vulnerabilities" | "host" | "sightings" | "reputation";
 
 export interface NodeDetailDrawerProps {
   /** When `null`, the drawer is closed. Setting a node id opens it (#128). */
@@ -373,8 +343,7 @@ export function NodeDetailDrawer({
   // as a false zero.
   const openPorts = asOpenPorts(node?.open_ports);
   const cveList = (node?.cves ?? []).filter((c) => c.resolved_at === null);
-  const portCountLabel =
-    node?.open_ports == null ? "—" : String(openPorts.length);
+  const portCountLabel = node?.open_ports == null ? "—" : String(openPorts.length);
   const cveCountLabel = node?.cves === undefined ? "—" : String(cveList.length);
   const cveCount = cveList.length;
 
@@ -393,12 +362,9 @@ export function NodeDetailDrawer({
       sliverItems={sliverItems}
       sliverLabel="VISITED"
     >
-      <DrawerTitle className="sr-only">
-        Node detail {node ? formatEndpoint(node.ip, node.port) : ""}
-      </DrawerTitle>
+      <DrawerTitle className="sr-only">Node detail {node ? formatEndpoint(node.ip, node.port) : ""}</DrawerTitle>
       <DrawerDescription className="sr-only">
-        Inspect the selected node. Switch nodes via the sliver. Press Esc to
-        close.
+        Inspect the selected node. Switch nodes via the sliver. Press Esc to close.
       </DrawerDescription>
 
       {/* Header */}
@@ -447,10 +413,7 @@ export function NodeDetailDrawer({
           {node?.is_example ? <Pill kind="EXAMPLE" /> : null}
           {node?.is_dev_version ? <Pill kind="DEV" /> : null}
           {node?.risk_level ? (
-            <Pill
-              kind="RISK"
-              severity={severityToCveSeverity(node.risk_level)}
-            />
+            <Pill kind="RISK" severity={severityToCveSeverity(node.risk_level)} />
           ) : null}
           {tagPills.map((p, i) => (
             <Pill key={`${p.kind}-${i}`} {...p} />
@@ -481,9 +444,7 @@ export function NodeDetailDrawer({
 
       {/* Body */}
       {detail.isLoading ? (
-        <div className="px-[16px] py-[12px] text-meta text-muted">
-          · loading detail…
-        </div>
+        <div className="px-[16px] py-[12px] text-meta text-muted">· loading detail…</div>
       ) : detail.error ? (
         <div role="alert" className="px-[16px] py-[12px] text-meta text-alert">
           · failed to load detail
@@ -509,27 +470,18 @@ export function NodeDetailDrawer({
             </div>
           ) : null}
 
-          <Tabs
-            defaultValue={initialTab}
-            className="flex-1 min-h-0 flex flex-col"
-          >
+          <Tabs defaultValue={initialTab} className="flex-1 min-h-0 flex flex-col">
             <TabsList>
               <TabsTrigger value="ports">
                 ports
-                <span
-                  className="ml-[6px] text-dim"
-                  data-testid="tab-count-ports"
-                >
+                <span className="ml-[6px] text-dim" data-testid="tab-count-ports">
                   {portCountLabel}
                 </span>
               </TabsTrigger>
               <TabsTrigger value="vulnerabilities">
                 vulnerabilities
                 <span
-                  className={cn(
-                    "ml-[6px]",
-                    cveCount > 0 ? "text-alert" : "text-dim",
-                  )}
+                  className={cn("ml-[6px]", cveCount > 0 ? "text-alert" : "text-dim")}
                   data-testid="tab-count-vulns"
                 >
                   {cveCountLabel}
@@ -553,21 +505,14 @@ export function NodeDetailDrawer({
                       · not scanned by Shodan yet
                     </CardRow>
                   ) : openPorts.length === 0 ? (
-                    <CardRow className="text-meta text-muted">
-                      · no open ports recorded
-                    </CardRow>
+                    <CardRow className="text-meta text-muted">· no open ports recorded</CardRow>
                   ) : (
                     <div className="grid grid-cols-3 gap-[1px] bg-border-dim">
                       {openPorts.map((p, i) => (
-                        <div
-                          key={i}
-                          className="bg-surface px-[12px] py-[8px] text-body-sm"
-                        >
+                        <div key={i} className="bg-surface px-[12px] py-[8px] text-body-sm">
                           <span className="text-text">{p.port ?? "—"}</span>
                           {p.service ? (
-                            <span className="text-muted ml-[6px]">
-                              {p.service}
-                            </span>
+                            <span className="text-muted ml-[6px]">{p.service}</span>
                           ) : null}
                         </div>
                       ))}
@@ -584,23 +529,13 @@ export function NodeDetailDrawer({
                       · CVE details require a risk token
                     </CardRow>
                   ) : cveList.length === 0 ? (
-                    <CardRow className="text-meta text-muted">
-                      · no vulnerabilities recorded
-                    </CardRow>
+                    <CardRow className="text-meta text-muted">· no vulnerabilities recorded</CardRow>
                   ) : (
                     <div className="px-[12px] py-[8px] flex flex-wrap gap-[6px]">
                       {cveList.map((cve) => (
-                        <span
-                          key={cve.cve_id}
-                          className="flex items-center gap-[6px]"
-                        >
-                          <Pill
-                            kind="CVE"
-                            severity={severityToCveSeverity(cve.severity)}
-                          />
-                          <span className="text-meta text-muted">
-                            {cve.cve_id}
-                          </span>
+                        <span key={cve.cve_id} className="flex items-center gap-[6px]">
+                          <Pill kind="CVE" severity={severityToCveSeverity(cve.severity)} />
+                          <span className="text-meta text-muted">{cve.cve_id}</span>
                         </span>
                       ))}
                     </div>
@@ -612,9 +547,7 @@ export function NodeDetailDrawer({
                 <Card data-testid="card-host">
                   <CardLabel>host metadata</CardLabel>
                   {hostRows.length === 0 ? (
-                    <CardRow className="text-meta text-muted">
-                      · no host metadata available
-                    </CardRow>
+                    <CardRow className="text-meta text-muted">· no host metadata available</CardRow>
                   ) : (
                     <div className="flex flex-col">
                       {hostRows.map((row, i) => (
@@ -622,18 +555,14 @@ export function NodeDetailDrawer({
                           key={row.key}
                           className={cn(
                             "flex items-baseline gap-[12px] px-[12px] py-[6px] text-body-sm",
-                            i < hostRows.length - 1
-                              ? "border-b border-border-dim"
-                              : "",
+                            i < hostRows.length - 1 ? "border-b border-border-dim" : "",
                           )}
                           data-testid={`host-row-${row.key.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}
                         >
                           <span className="text-muted text-meta uppercase tracking-[0.3px] w-[120px] shrink-0">
                             {row.key}
                           </span>
-                          <span className="text-text-dim break-all">
-                            {row.value}
-                          </span>
+                          <span className="text-text-dim break-all">{row.value}</span>
                         </div>
                       ))}
                     </div>
@@ -659,9 +588,7 @@ export function NodeDetailDrawer({
                           key={s.source}
                           className={cn(
                             "flex items-baseline gap-[12px] px-[12px] py-[6px] text-body-sm",
-                            i < sightings.length - 1
-                              ? "border-b border-border-dim"
-                              : "",
+                            i < sightings.length - 1 ? "border-b border-border-dim" : "",
                           )}
                           data-testid={`sighting-${s.source}`}
                         >
@@ -692,9 +619,7 @@ export function NodeDetailDrawer({
                 ) : (
                   <Card data-testid="card-reputation-empty">
                     <CardLabel>reputation</CardLabel>
-                    <CardRow className="text-meta text-muted">
-                      · not enriched yet
-                    </CardRow>
+                    <CardRow className="text-meta text-muted">· not enriched yet</CardRow>
                   </Card>
                 )}
               </TabsContent>
