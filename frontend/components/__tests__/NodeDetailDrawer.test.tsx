@@ -219,6 +219,11 @@ describe("NodeDetailDrawer", () => {
     expect(screen.getByText("VISITED")).toBeTruthy();
     expect(screen.getByText("1.2.3.4:8333")).toBeTruthy();
     expect(screen.getByText("[2001:db8::1]:8333")).toBeTruthy();
+    // #69: long IPv6 rows are clipped to the column, full text on hover.
+    const v6 = screen.getByText("[2001:db8::1]:8333");
+    expect(v6.className).toContain("truncate");
+    expect(v6.getAttribute("title")).toBe("[2001:db8::1]:8333");
+    expect(v6.closest("aside")?.className).toContain("overflow-hidden");
     fireEvent.click(screen.getByText("1.2.3.4:50001"));
     expect(onActivateNode).toHaveBeenCalledWith(7);
   });
