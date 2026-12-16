@@ -22,8 +22,12 @@ Key = Tuple[Tuple[int, ...], str]
 
 
 def _version_tuple(version: str) -> Tuple[int, ...]:
+    """Four components, zero-padded: 29.2, 29.2.0 and 29.2.0.0 compare equal,
+    so equivalent bases go on to compare their builds."""
     parts = [int(p) for p in version.split(".")]
-    return tuple(parts + [0] * (3 - len(parts)))[:4]
+    if len(parts) > 4:
+        raise ValueError(version)
+    return tuple(parts + [0] * (4 - len(parts)))
 
 
 def build_key(base: str, build: str) -> Optional[Key]:
@@ -43,13 +47,18 @@ def load_fixes(path: Optional[str] = None) -> Dict[str, Key]:
     except (OSError, ValueError) as exc:
         logger.warning("knots fixes not loaded: %s", exc)
         return {}
+    fixes = data.get("fixes") if isinstance(data, dict) else None
+    if not isinstance(fixes, dict):
+        logger.warning("knots fixes not loaded: no 'fixes' object")
+        return {}
     out: Dict[str, Key] = {}
-    for cve_id, entry in (data.get("fixes") or {}).items():
-        m = _FIXED_FROM_RE.match(str((entry or {}).get("fixed_from", "")))
-        if not m or not str((entry or {}).get("source", "")).strip():
+    for cve_id, entry in fixes.items():
+        m = _FIXED_FROM_RE.match(str(entry.get("fixed_from", ""))) if isinstance(entry, dict) else None
+        key = build_key(m.group(1), m.group(2)) if m else None
+        if key is None or not str(entry.get("source", "")).strip():
             logger.warning("knots fixes: skipping malformed entry %s", cve_id)
             continue
-        out[cve_id.upper()] = build_key(m.group(1), m.group(2))
+        out[str(cve_id).upper()] = key
     return out
 
 

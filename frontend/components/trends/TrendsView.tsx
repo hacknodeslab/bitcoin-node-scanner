@@ -580,9 +580,10 @@ function CveExposureCard() {
         {knotsFix && (
           <span data-testid="cve-knots-fix">
             {" "}
-            · Knots ≥ {knotsFix.fixed_from} ships this fix (Knots release notes) and is
-            counted as not affected
-            {knotsFix.applied_from ? ` from ${knotsFix.applied_from}` : ""}.
+            · Knots ≥ {knotsFix.fixed_from} ships this fix (Knots release notes)
+            {knotsFix.applied_from
+              ? ` and is counted as not affected from ${knotsFix.applied_from}.`
+              : "; the correction is not yet applied to this history (no snapshot records Knots builds yet)."}
           </span>
         )}
       </div>

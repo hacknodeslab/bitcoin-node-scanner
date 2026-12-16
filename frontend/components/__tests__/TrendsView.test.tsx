@@ -633,6 +633,18 @@ describe("cve exposure card: implementation split (#134)", () => {
     expect(card.textContent).toContain("knots builds counted");
   });
 
+  it("says when the Knots correction has not started yet", () => {
+    exposureResult = {
+      exposure: { ...exposureOut, knots_fix: { fixed_from: "29.2.0/20251110", applied_from: null } },
+      error: null,
+      isLoading: false,
+    };
+    render(<TrendsView />);
+    const note = screen.getByTestId("cve-knots-fix");
+    expect(note.textContent).toContain("not yet applied");
+    expect(note.textContent).not.toContain("counted as not affected");
+  });
+
   it("no Knots note for CVEs without a Knots fix", () => {
     render(<TrendsView />);
     expect(screen.queryByTestId("cve-knots-fix")).toBeNull();

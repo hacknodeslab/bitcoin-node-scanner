@@ -47,6 +47,9 @@ class TestRule:
         ("29.1.0", "20250903", False),
         ("28.1.0", "20250305", False),
         ("29.1", "20250903", False),     # two-part base pads to 29.1.0
+        ("29.2.0.0", "20251010", False),  # CodeRabbit #141: 4-part base equals 29.2.0
+        ("29.2.0.0", "20251110", True),
+        ("29.2.0.1", "20251010", True),   # a real fourth component is later
     ])
     def test_order_is_base_then_build(self, base, build, fixed):
         assert knots_fixed("CVE-2025-46598", base, build) is fixed
@@ -62,6 +65,23 @@ class TestRule:
             "CVE-3": {"fixed_from": "29.2.0/20251110", "source": "s"},
         }}))
         assert list(load_fixes(str(p))) == ["CVE-3"]
+
+    @pytest.mark.parametrize("payload", [
+        [], {"fixes": []}, {"fixes": "x"}, {"nope": {}},
+    ])
+    def test_wrong_container_types_mean_no_fixes(self, tmp_path, payload):
+        """CodeRabbit #141: valid JSON of the wrong shape must not raise."""
+        p = tmp_path / "f.json"
+        p.write_text(json.dumps(payload))
+        assert load_fixes(str(p)) == {}
+
+    def test_non_object_entry_skipped_neighbours_kept(self, tmp_path):
+        p = tmp_path / "f.json"
+        p.write_text(json.dumps({"fixes": {
+            "CVE-BAD": "x",
+            "CVE-OK": {"fixed_from": "29.2.0/20251110", "source": "s"},
+        }}))
+        assert list(load_fixes(str(p))) == ["CVE-OK"]
 
     def test_unreadable_file_means_no_fixes(self, tmp_path):
         assert load_fixes(str(tmp_path / "missing.json")) == {}
@@ -134,6 +154,39 @@ class TestSnapshotAndSeries:
         assert core["knots_fix"] is None
         assert knots["points"][-1]["affected_pct"] == pytest.approx(33.3)
         assert knots["points"][-1]["reachable_core"] == 3
+
+    def test_build_only_evidence_is_not_recorded(self, db_session):
+        """CodeRabbit #141: a node whose version is not derivable must not put
+        a Knots build in the snapshot (it would be subtracted from nothing)."""
+        _node(db_session, "198.51.100.9", "Bitcoin Core")   # label, not a UA
+        db_session.commit()
+        n = db_session.query(Node).filter_by(ip="198.51.100.9").one()
+        n.banner = "Bitcoin:\n  User-Agent: /Satoshi:29.3.0/Knots:20260210/\n"
+        _node(db_session, "198.51.100.10", "/Satoshi:30.0.0/")
+        db_session.add(_entry())
+        db_session.commit()
+        payload = json.loads(compute_snapshot(db_session, now=NOW)["payload_json"])
+        version_total = sum(payload["version_dist"].values())
+        builds_total = sum(sum(v.values()) for v in payload["knots_build_dist_by_net"].values())
+        knots_versions = sum(payload["version_dist_by_client"].get("knots", {}).values())
+        assert builds_total <= knots_versions <= version_total
+        r = exposure_series(db_session, "CVE-2025-46598", days=90)
+        assert r["points"][-1]["affected_pct"] >= 0
+
+    def test_applied_from_is_independent_of_the_window(self, db_session):
+        """CodeRabbit #141: the boundary is the first snapshot with builds, not
+        the first day of the requested window."""
+        db_session.add(_entry())
+        repo = SnapshotRepository(db_session)
+        for day in ("2026-12-10", "2026-12-11", "2026-12-12"):
+            repo.upsert({"date": day, "nodes_total": 1, "created_at": NOW,
+                         "payload_json": json.dumps({
+                             "version_dist": {"29.3.0": 1},
+                             "knots_build_dist_by_net": {"ipv4": {"29.3.0/20260210": 1}}})})
+        db_session.commit()
+        r = exposure_series(db_session, "CVE-2025-46598", days=1)
+        assert [p["date"] for p in r["points"]] == ["2026-12-12"]
+        assert r["knots_fix"]["applied_from"] == "2026-12-10"
 
     def test_days_without_builds_stay_uncorrected(self, db_session):
         """A snapshot from before #134 cannot tell Knots builds apart."""

@@ -132,9 +132,16 @@ def exposure_series(
     applies_knots = knots_fixed_from is not None and client in (None, "knots")
     if applies_knots:
         base, build = knots_fixed_from
+        # The boundary is the first snapshot that records Knots builds, found
+        # independently of the requested window and of any empty population.
+        first_with_builds = session.execute(
+            select(func.min(DailySnapshot.date))
+            .where(DailySnapshot.payload_json.like('%"knots_build_dist_by_net"%'))
+        ).scalar()
+        shown_base = ".".join(map(str, base[:3] if base[3:] == (0,) else base))
         result["knots_fix"] = {
-            "fixed_from": f"{'.'.join(map(str, base))}/{build}",
-            "applied_from": None,
+            "fixed_from": f"{shown_base}/{build}",
+            "applied_from": first_with_builds,
         }
     if not matchable:
         return result
@@ -169,14 +176,15 @@ def exposure_series(
         )
         builds = _knots_builds(payload, network) if applies_knots else None
         if builds is not None:
-            if result["knots_fix"]["applied_from"] is None:
-                result["knots_fix"]["applied_from"] = date
             affected -= sum(
                 c for key, c in builds.items()
                 if "/" in key
                 and matcher.matches_for(key.split("/", 1)[0])
                 and knots_fixed(entry.cve_id, *key.split("/", 1))
             )
+            # Defensive: a build can only be subtracted if its node was
+            # counted (the snapshot guarantees it); never report below zero.
+            affected = max(affected, 0)
         points.append({
             "date": date,
             "affected_pct": round(100.0 * affected / reachable_core, 1),

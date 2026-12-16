@@ -158,7 +158,10 @@ def compute_snapshot_values(session: Session, now: Optional[datetime] = None) ->
         client_dist[client] += 1
         version_dist_by_client.setdefault(client, Counter())[version] += 1
         kb = knots_build(user_agent, banner) if client == "knots" else None
-        if kb:
+        # Only builds whose base is the version counted above: the series
+        # subtracts these from the affected count, so they must be a subset
+        # of the nodes that count went over (same evidence, #134).
+        if kb and kb[0] == version:
             knots_build_dist_by_net.setdefault(net, Counter())[f"{kb[0]}/{kb[1]}"] += 1
 
     # Concentration maps: same reachable base as version_dist, known values

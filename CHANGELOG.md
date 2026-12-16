@@ -19,8 +19,9 @@ API and data model may still change between minor versions.
   - **Split:** `/stats/series/cve-exposure` takes `client=core|knots`, and
     the trends exposure card can split its lines by implementation instead
     of by network.
-  - **After deploy:** run `db-link-cves` to drop the links of fixed Knots
-    nodes.
+  - **After deploy:** with the operator's approval, back up the database
+    (`scripts/deploy.sh` does not), then run `db-link-cves` to drop the links
+    of fixed Knots nodes. The backup is the rollback point.
 - Trends CVE cards (#80, #83).
   - **Markers:** the exposure chart marks the date a release first shipped
     the fix (`cve_entries.fix_released`, migration
