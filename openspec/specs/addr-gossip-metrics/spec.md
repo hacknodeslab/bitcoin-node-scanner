@@ -1,7 +1,7 @@
 # addr-gossip-metrics Specification
 
 ## Purpose
-TBD - created by archiving change addr-gossip-export. Update Purpose after archive.
+Store the daily addr-gossip aggregates from peer-observer on the CT (`addr_gossip_observations`) and serve public, aggregate-only fleet metrics: distinct announced addresses per known fleet port, split by network, plus a services histogram (`GET /api/v1/addr-gossip/fleets`). There are no per-sender or per-address views.
 ## Requirements
 ### Requirement: Import addr-gossip exports into a dedicated table
 

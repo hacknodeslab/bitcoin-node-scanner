@@ -1,7 +1,7 @@
 # peer-observer-addr-export Specification
 
 ## Purpose
-TBD - created by archiving change addr-gossip-export. Update Purpose after archive.
+On the peer-observer node, aggregate the ADDR/ADDRV2 messages it receives by UTC day (address, port, services, first and last seen, times seen, distinct relaying peers), without recording who sent each message. Upload each closed day to the S3 export prefix for the observatory's daily import.
 ## Requirements
 ### Requirement: Capture ADDR/ADDRV2 events on peer-observer node01
 
