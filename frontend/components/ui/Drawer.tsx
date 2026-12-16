@@ -52,7 +52,7 @@ export function Drawer({
           )}
         >
           {sliverItems && sliverItems.length > 0 ? (
-            <aside className="w-[180px] border-r border-border shrink-0 opacity-100">
+            <aside className="w-[180px] min-w-0 overflow-hidden border-r border-border shrink-0 opacity-100">
               <div className="px-[12px] py-[8px] text-label uppercase text-dim border-b border-border tracking-[0.6px]">
                 {sliverLabel}
               </div>
@@ -61,8 +61,11 @@ export function Drawer({
                   <li
                     key={item.id}
                     onClick={item.onActivate}
+                    // Long labels (IPv6 endpoints, ~40 chars) are clipped to the
+                    // 180px column with an ellipsis; the full one is the tooltip (#69).
+                    title={item.label}
                     className={cn(
-                      "px-[12px] py-[8px] border-b border-border-dim cursor-pointer text-body-sm",
+                      "px-[12px] py-[8px] border-b border-border-dim cursor-pointer text-body-sm truncate",
                       item.active
                         ? // Active row: full opacity, surface bg, 2px primary left border.
                           "opacity-100 bg-surface border-l-2 border-l-primary text-text"
