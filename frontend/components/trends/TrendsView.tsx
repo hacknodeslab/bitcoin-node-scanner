@@ -9,6 +9,7 @@ import {
 } from "@/lib/hooks";
 import { Pill, type CveSeverity } from "@/components/ui/Pill";
 import type { CveExposureOut } from "@/lib/api/types";
+import { useRiskToken } from "@/lib/risk-token";
 import { alignMaps, alignSeries, dayAxis, daysBetween } from "./align";
 import { BarChart } from "./BarChart";
 import { ChartCard } from "./ChartCard";
@@ -335,11 +336,20 @@ function CveExposureCard() {
   const denomByDate = new Map((exposure?.points ?? []).map((p) => [p.date, p.reachable_core]));
   const bars = { label: "reachable core", values: dates.map((d) => denomByDate.get(d) ?? null) };
 
-  // The marker carries the real disclosure date even when it falls outside
-  // the window: LineChart only draws it when visible, and the tooltip
-  // computes days-since from the real date.
-  const markerDate = exposure?.published?.slice(0, 10);
-  const marker = markerDate ? { date: markerDate, label: "disclosure" } : undefined;
+  // Markers carry the real dates even when they fall outside the window:
+  // LineChart draws them when visible (edge chevron otherwise), and the
+  // tooltip computes days-since from the real dates. The fix ships first;
+  // disclosure usually follows months later (#80).
+  const disclosedDate = exposure?.published?.slice(0, 10);
+  const fixDate = exposure?.fix_released?.slice(0, 10);
+  const markers = [
+    ...(fixDate ? [{ date: fixDate, label: "fix released", color: "var(--color-ok)" }] : []),
+    ...(disclosedDate ? [{ date: disclosedDate, label: "disclosure" }] : []),
+  ];
+  // Drill-down to the explorer filtered by this CVE (#83). Node↔CVE links are
+  // per-IP exploitability data: gated, so anonymous visitors get a hint.
+  const riskToken = useRiskToken();
+  const affectedHref = displayedCve ? `/?q=${encodeURIComponent(`cve=${displayedCve}`)}` : null;
 
   const rangesText = exposure ? formatRanges(exposure.affected_ranges) : "";
   const severity = catalogItem ? SEVERITY_TO_CVE[catalogItem.severity?.toUpperCase() ?? ""] : undefined;
@@ -469,7 +479,7 @@ function CveExposureCard() {
       <LineChart
         dates={dates}
         series={series}
-        marker={marker}
+        markers={markers}
         height={220}
         yMax={100}
         bars={bars}
@@ -477,15 +487,43 @@ function CveExposureCard() {
         ariaLabel={`Share of reachable Core nodes affected by ${displayedCve ?? cve ?? "the selected CVE"} over time, total and per network`}
         legend
       />
+      {(fixDate || disclosedDate) && (
+        <div
+          className="flex flex-wrap justify-between gap-x-[12px] border-t border-dashed border-border-dim mt-[6px] pt-[4px] text-[10px] text-dim"
+          data-testid="cve-timeline"
+        >
+          {fixDate && <span className="text-ok">⚑ fix released {fixDate}</span>}
+          {disclosedDate && <span className="text-warn">⚑ disclosed {disclosedDate}</span>}
+          {dates.length > 0 && (
+            <span>
+              history {dates[0]} → {dates[dates.length - 1]}
+              {[fixDate, disclosedDate].some((d) => d && d < dates[0]) &&
+                " · earlier markers fall before the window"}
+            </span>
+          )}
+          {affectedHref &&
+            (riskToken ? (
+              <a href={affectedHref} className="underline hover:text-text" data-testid="cve-affected-link">
+                view affected nodes →
+              </a>
+            ) : (
+              <span title="Node↔CVE links are per-IP data" data-testid="cve-affected-gated">
+                affected nodes: risk token required
+              </span>
+            ))}
+        </div>
+      )}
       {netUnavailable.length > 0 && (
         <div className="text-meta text-warn mt-[4px]" data-testid="cve-net-error">
           network series unavailable: {netUnavailable.join(", ")}
         </div>
       )}
       <div className="text-[10px] text-dim mt-[4px]">
-        bars = reachable core (denominator); marker = disclosure date (the fix
-        ships earlier); curves are representative for advisories published
-        after 2026-12-05. catalog: {exposure?.catalog_version ?? "—"}
+        bars = reachable core (denominator); markers = fix released and
+        disclosure dates; curves are recomputed with the current catalog, so a
+        range correction changes the whole curve, never one day; they are
+        representative for advisories published after 2026-12-05. catalog:{" "}
+        {exposure?.catalog_version ?? "—"}
       </div>
     </ChartCard>
   );

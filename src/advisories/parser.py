@@ -42,6 +42,24 @@ _FIXED_PATTERNS = [
     # "This was fixed in Bitcoin Core 0.12"
     re.compile(rf"fixed in Bitcoin Core (?:version\s+)?({_VER})", re.IGNORECASE),
 ]
+# Timeline entry dating a fixed release: "2025-10-10 - Bitcoin Core 30.0 is
+# released with a fix", "2026-10-27 Bitcoin Core 31.2 and 32.1 are released
+# with a fix", "2025-09-04 - Version 29.1 is released with the fix". The
+# earliest such date is when a fix first shipped (openspec / issue #80).
+_FIX_RELEASED_RE = re.compile(
+    rf"(\d{{4}}-\d{{2}}-\d{{2}})\s*[-–]?\s*(?:Bitcoin Core\s+)?(?:[Vv]ersions?\s+)?"
+    rf"{_VER_LIST}\s+(?:is|are)\s+released with (?:a|the) fix",
+    re.IGNORECASE,
+)
+# Prose form: "A fix was released on October 10th 2025 in Bitcoin Core
+# v30.0", "a fix for which was released on September 14th, 2021".
+_MONTHS = {m: i for i, m in enumerate(
+    ("january", "february", "march", "april", "may", "june", "july", "august",
+     "september", "october", "november", "december"), start=1)}
+_FIX_RELEASED_PROSE_RE = re.compile(
+    r"fix\b[^.]{0,40}?\breleased on\s+([A-Za-z]+)\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})",
+    re.IGNORECASE,
+)
 _LOWER_BOUND_RE = re.compile(
     rf"(After|Since) Bitcoin Core ({_VER}) and before", re.IGNORECASE
 )
@@ -62,6 +80,7 @@ class Advisory:
     severity: str  # CRITICAL | HIGH | MEDIUM | LOW | UNKNOWN
     affected_versions: List[Dict[str, str]] = field(default_factory=list)
     description: str = ""
+    fix_released: Optional[date] = None  # earliest "released with a fix" in the timeline
 
 
 def advisory_paths(index_html: str) -> List[Tuple[str, date]]:
@@ -181,6 +200,24 @@ def affected_versions(text: str) -> List[Dict[str, str]]:
     return []
 
 
+def fix_released(text: str) -> Optional[date]:
+    """Earliest timeline date on which a release shipped the fix, if stated."""
+    dates = []
+    for m in _FIX_RELEASED_RE.finditer(text):
+        try:
+            dates.append(date.fromisoformat(m.group(1)))
+        except ValueError:
+            continue
+    for m in _FIX_RELEASED_PROSE_RE.finditer(text):
+        month = _MONTHS.get(m.group(1).lower())
+        try:
+            if month:
+                dates.append(date(int(m.group(3)), month, int(m.group(2))))
+        except ValueError:
+            continue
+    return min(dates) if dates else None
+
+
 def parse_advisory(page_html: str, path: str, published: date) -> Advisory:
     tm = _TITLE_RE.search(page_html)
     title = html.unescape(tm.group(1)).strip() if tm else path
@@ -199,4 +236,5 @@ def parse_advisory(page_html: str, path: str, published: date) -> Advisory:
         severity=sev.group(1).upper() if sev else "UNKNOWN",
         affected_versions=ranges,
         description=f"{title}. {first_paragraph}"[:2000],
+        fix_released=fix_released(text),
     )

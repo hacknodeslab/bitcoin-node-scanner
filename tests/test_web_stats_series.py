@@ -1,6 +1,6 @@
 """Integration tests for GET /api/v1/stats/series (openspec add-aggregated-time-series)."""
 import os
-from datetime import datetime
+from datetime import date, datetime
 
 os.environ["WEB_API_KEY"] = "integration-test-key"
 os.environ["DATABASE_URL"] = "sqlite://"
@@ -131,6 +131,7 @@ def _seed_cve(db_session, source="both", affected='[{"end_exc": "30.0"}]'):
     db_session.add(CVEEntry(
         cve_id="CVE-2025-62861", source=source, severity="HIGH",
         published=datetime(2026, 11, 6), fetched_at=datetime(2026, 12, 3, 6, 0),
+        fix_released=date(2025, 10, 10),
         affected_versions=affected,
         advisory_url="https://bitcoincore.org/en/2026/11/06/disclose-cve-2025-62861/",
     ))
@@ -216,6 +217,7 @@ class TestCveExposure:
         assert body["cve"] == "CVE-2025-62861"
         assert body["published"] == "2026-11-06T00:00:00"
         assert body["advisory_url"].endswith("disclose-cve-2025-62861/")
+        assert body["fix_released"] == "2025-10-10"
         assert body["catalog_version"] == "2026-12-03T06:00:00"
         assert body["matchable"] is True
         assert body["warning"] is None

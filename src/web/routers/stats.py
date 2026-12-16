@@ -336,6 +336,7 @@ class CveExposureOut(BaseModel):
     published: Optional[str] = None
     source: str
     advisory_url: Optional[str] = None
+    fix_released: Optional[str] = None  # first release with the fix (advisory timeline), #80
     affected_ranges: List[Union[Dict, str]]  # dicts; legacy rows may hold raw CPE strings
     matchable: bool
     catalog_version: Optional[str] = None

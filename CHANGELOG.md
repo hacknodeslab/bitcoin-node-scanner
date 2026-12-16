@@ -9,6 +9,18 @@ API and data model may still change between minor versions.
 
 ### Added
 
+- Trends CVE cards (#80, #83).
+  - **Markers:** the exposure chart marks the date a release first shipped
+    the fix (`cve_entries.fix_released`, migration
+    `015_add_cve_fix_released`, parsed from each advisory's timeline or
+    prose and overridable in `config/advisory_overrides.json`) next to the
+    disclosure date. A timeline strip lists both when they predate the
+    window.
+  - **Drill-down:** "view affected nodes →" opens the explorer with
+    `cve=<id>`, a new gated `/nodes` filter and query key (explorer deep
+    link `?q=`). The compare card's ↗ opens an advisory in the exposure card.
+  - **Colours:** compare lines are coloured by severity, with a distinct
+    fallback for a repeated severity.
 - Node distribution fingerprints (openspec `node-distro-fingerprint`).
   - Shodan host lookups now keep each service's HTTP title and server and
     its TLS certificate subject and issuer. They were already received, so

@@ -39,11 +39,12 @@ import { useRiskToken } from "@/lib/risk-token";
  *     manual button) and the command palette ("scan: start").
  */
 export function Explorer() {
-  const [appliedQuery, setAppliedQuery] = useState<string>("");
   // Deep links: `?node=<id>` opens that node (vulnerabilities page);
   // `?ip=<addr>` is still honoured and resolves to the first node with that
-  // IP. `useSearchParams` is SSR-safe, so `?node=` is in the initial state.
+  // IP; `?q=<query>` seeds the query bar (e.g. `cve=…` from the trends CVE
+  // card, #83). `useSearchParams` is SSR-safe, so they are in the initial state.
   const searchParams = useSearchParams();
+  const [appliedQuery, setAppliedQuery] = useState<string>(() => searchParams.get("q") ?? "");
   const [selectedId, setSelectedId] = useState<number | null>(() => {
     const raw = Number(searchParams.get("node"));
     return Number.isInteger(raw) && raw > 0 ? raw : null;

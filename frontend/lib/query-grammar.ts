@@ -5,7 +5,8 @@
  * The grammar is closed: only `risk`, `country`, `exposed`, `tor`, `example`,
  * `port`, `ip`, `blocklisted`, `blocklist`, `abuse_min`, `reported`,
  * `network` (ipv4|ipv6|onion|i2p|cjdns, comma-separated), `client`
- * (core|knots|btcd|bcoin|other, comma-separated) and `reachable`
+ * (core|knots|btcd|bcoin|other, comma-separated), `cve` (a CVE or BCADV id;
+ * gated) and `reachable`
  * (hours, 1-720) and `fresh` (`true` = the default fresh-only scope, `all` /
  * `false` = every node) are accepted. A bare IP is shorthand for `ip=<addr>`; other bare words warn. Unknown keys produce diagnostics but are not silently
  * dropped — `tokensToFilters` returns a `warnings` array so the UI can
@@ -30,6 +31,7 @@ export type ExplorerFilters = Pick<
   | "reported"
   | "network"
   | "client"
+  | "cve"
   | "reachable_within_hours"
   // Merged in by the Explorer from the parsed `scope` (fresh by default).
   | "fresh"
@@ -51,6 +53,7 @@ export interface ParseResult {
 const VALID_RISK = new Set<RiskLevel>(["CRITICAL", "HIGH", "MEDIUM", "LOW"]);
 const VALID_NETWORKS = ["ipv4", "ipv6", "onion", "i2p", "cjdns"];
 const VALID_CLIENTS = ["core", "knots", "btcd", "bcoin", "other"];
+const CVE_ID_RE = /^(CVE-\d{4}-\d{4,7}|BCADV-\d{8}-[0-9a-f]{5})$/i;
 const OVERLAY_ADDR_RE = /^([a-z2-7]{56}\.onion|[a-z2-7]{52,56}\.b32\.i2p)$/i;
 
 function parseBool(value: string): boolean | "invalid" {
@@ -150,6 +153,18 @@ export function tokensToFilters(tokens: QueryToken[]): ParseResult {
           break;
         }
         filters.client = clients.join(",");
+        break;
+      }
+      case "cve": {
+        const id = t.value.trim();
+        if (!CVE_ID_RE.test(id)) {
+          warnings.push(`cve=${t.value}: must be CVE-YYYY-NNNN or BCADV-YYYYMMDD-xxxxx`);
+          break;
+        }
+        // CVE ids are uppercase; BCADV hashes keep their lowercase suffix.
+        filters.cve = id.toUpperCase().startsWith("BCADV-")
+          ? `BCADV-${id.slice(6, 14)}-${id.slice(15).toLowerCase()}`
+          : id.toUpperCase();
         break;
       }
       case "reachable": {
@@ -260,6 +275,7 @@ const GATED_FILTER_KEYS: ReadonlyArray<[keyof ExplorerFilters, string]> = [
   ["blocklist", "blocklist"],
   ["abuse_min", "abuse_min"],
   ["reported", "reported"],
+  ["cve", "cve"],
 ];
 
 /**

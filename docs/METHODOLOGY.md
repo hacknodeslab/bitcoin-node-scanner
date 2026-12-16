@@ -262,11 +262,19 @@ relink excluded **1,189 non-Core nodes** and resolved 3,606 wrong links.
   catalog's current affected ranges, over reachable Core nodes **with a known
   version** (the `unknown` bucket mixes non-Core software with unversioned
   Core nodes and is excluded from numerator and denominator). The chart
-  marker is the advisory's **disclosure** date: Core discloses issues when
-  the last affected version reaches end-of-life, often months after the fix
-  shipped, so adoption measured from disclosure understates real patch
-  adoption. Series are recomputed against the current catalog, so a cited
-  figure should note the response's `catalog_version`.
+  carries two markers (#80):
+  - **Fix released:** the earliest date in the advisory's timeline or prose
+    on which a Bitcoin Core release shipped the fix (`fix_released`).
+  - **Disclosure:** the advisory's date. Core discloses issues when the last
+    affected version reaches end-of-life, often months after the fix shipped,
+    so adoption measured from disclosure understates real patch adoption.
+    Both usually predate the series window and are then listed in a timeline
+    strip under the chart.
+
+  Series are recomputed against the current catalog. A range correction
+  therefore changes the whole curve at once and never shows as a one-day
+  jump, which is why there are no catalog-correction markers. A cited figure
+  should note the response's `catalog_version`.
 
 ## 7. Reproducing the figures
 

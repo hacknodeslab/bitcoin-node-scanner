@@ -279,6 +279,8 @@ export interface NodeListParams {
   network?: string;
   /** Comma-separated implementations: core, knots, btcd, bcoin, other (#132). */
   client?: string;
+  /** Only nodes with an active link to this CVE / advisory id (#83). Gated: 401 without a risk token. */
+  cve?: string;
   /** Only nodes a peer source saw answer within this many hours (1-720). */
   reachable_within_hours?: number;
   /** Only fresh nodes (reachable within PEER_FRESH_HOURS or scanned within STALE_THRESHOLD_DAYS). `true` only. */
@@ -339,6 +341,8 @@ export interface CveExposureOut {
   published: string | null;
   source: string;
   advisory_url: string | null;
+  /** First Bitcoin Core release with the fix, from the advisory timeline (#80). */
+  fix_released?: string | null;
   /** Structured ranges; legacy catalog rows may hold raw CPE 2.3 strings. */
   affected_ranges: (Record<string, unknown> | string)[];
   matchable: boolean;

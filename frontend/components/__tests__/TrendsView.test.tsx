@@ -41,6 +41,7 @@ const exposureOut: CveExposureOut = {
   ],
   matchable: true,
   catalog_version: "2026-12-03T06:00:00",
+  fix_released: "2025-10-10",
   warning: null,
   points: [
     { date: "2026-12-04", affected_pct: 40.0, reachable_core: 100 },
@@ -53,12 +54,13 @@ function cveItem(
   source: string,
   cvss_score: number | null = null,
   published = "2026-11-06T00:00:00",
+  severity = "HIGH",
 ): CVEEntryOut {
   return {
     cve_id,
     published,
     last_modified: null,
-    severity: "HIGH",
+    severity,
     cvss_score,
     description: null,
     affected_versions: null,
@@ -505,6 +507,86 @@ describe("compare advisories card", () => {
     expect(within(card).getByTestId("chart-empty").textContent).toContain(
       "select at least one advisory",
     );
+  });
+});
+
+describe("cve exposure card: markers, timeline, drill-down (#80, #83)", () => {
+  beforeEach(() => {
+    window.history.replaceState(null, "", "/");
+    window.sessionStorage.clear();
+    failingMetric = null;
+    exposureResult = { exposure: exposureOut, error: null, isLoading: false };
+    netResults = {};
+    cveResults = {};
+    catalogItems = [cveItem("CVE-2025-62861", "bitcoincore")];
+    catalogError = null;
+    catalogLoading = false;
+    compareUnavailable = [];
+  });
+
+  it("shows both dates in the timeline strip, before the window", () => {
+    render(<TrendsView />);
+    const strip = screen.getByTestId("cve-timeline");
+    expect(strip.textContent).toContain("fix released 2025-10-10");
+    expect(strip.textContent).toContain("disclosed 2026-11-06");
+    expect(strip.textContent).toContain("earlier markers fall before the window");
+    const card = screen.getByTestId("chart-card-cve exposure (reachable core)");
+    expect(card.querySelector('[data-testid="series-marker-edge"]')?.textContent).toContain(
+      "fix released · disclosure",
+    );
+  });
+
+  it("affected nodes need a risk token", () => {
+    render(<TrendsView />);
+    expect(screen.getByTestId("cve-affected-gated")).not.toBeNull();
+    expect(screen.queryByTestId("cve-affected-link")).toBeNull();
+  });
+
+  it("with a token, links to the explorer filtered by the CVE", async () => {
+    const { setRiskToken } = await import("@/lib/risk-token");
+    setRiskToken("risk-token");
+    render(<TrendsView />);
+    const link = screen.getByTestId("cve-affected-link") as HTMLAnchorElement;
+    expect(link.getAttribute("href")).toBe("/?q=cve%3DCVE-2025-62861");
+  });
+});
+
+describe("compare card: severity colours and drill-down (#83)", () => {
+  beforeEach(() => {
+    window.history.replaceState(null, "", "/");
+    exposureResult = { exposure: exposureOut, error: null, isLoading: false };
+    netResults = {};
+    cveResults = {};
+    catalogError = null;
+    catalogLoading = false;
+    compareUnavailable = [];
+  });
+
+  it("colours by severity with a distinct fallback for a repeated severity", () => {
+    catalogItems = [
+      cveItem("CVE-2025-0001", "bitcoincore", null, "2026-11-01T00:00:00", "CRITICAL"),
+      cveItem("CVE-2025-0002", "bitcoincore", null, "2026-11-02T00:00:00", "LOW"),
+      cveItem("CVE-2025-0003", "bitcoincore", null, "2026-11-03T00:00:00", "LOW"),
+    ];
+    render(<TrendsView />);
+    const swatch = (id: string) =>
+      (screen.getByTestId(`compare-${id}`).nextElementSibling as HTMLElement).style.background;
+    expect(swatch("CVE-2025-0001")).toBe("var(--color-alert)");
+    expect(swatch("CVE-2025-0002")).toBe("var(--color-ok)");
+    const third = swatch("CVE-2025-0003");
+    expect(third).not.toBe("var(--color-ok)");
+    expect(third).not.toBe("var(--color-alert)");
+  });
+
+  it("opens a compared advisory in the exposure card", () => {
+    catalogItems = [
+      cveItem("CVE-2025-0001", "bitcoincore", null, "2026-11-01T00:00:00"),
+      cveItem("CVE-2025-0002", "bitcoincore", null, "2026-11-02T00:00:00"),
+    ];
+    render(<TrendsView />);
+    fireEvent.click(screen.getByTestId("compare-open-CVE-2025-0001"));
+    expect(new URLSearchParams(window.location.search).get("cve")).toBe("CVE-2025-0001");
+    expect((screen.getByTestId("cve-select") as HTMLSelectElement).value).toBe("CVE-2025-0001");
   });
 });
 

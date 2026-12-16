@@ -3,6 +3,7 @@ GET /api/v1/nodes            — paginated node list with filtering and sorting.
 GET /api/v1/nodes/countries  — distinct country_name values for filter dropdown.
 GET /api/v1/nodes/{id}/geo   — full geo detail for a single node.
 """
+import re
 import json
 from datetime import timedelta
 from typing import Annotated, Any, Dict, List, Literal, Optional
@@ -26,6 +27,8 @@ from ...risk.classifier import (
 from ...peers.sightings import NETWORKS
 from ...node_identity import CLIENTS
 from ..auth import is_risk_token, require_api_key
+
+_CVE_ID_RE = re.compile(r"^(CVE-\d{4}-\d{4,7}|BCADV-\d{8}-[0-9a-fA-F]{5})$", re.IGNORECASE)
 
 router = APIRouter()
 
@@ -400,6 +403,7 @@ def list_nodes(
     reported: Annotated[Optional[bool], Query(description="Only nodes whose IP has at least one AbuseIPDB report. Only `true` is supported.")] = None,
     risk_flag: Annotated[Optional[List[str]], Query(description="Gated: only nodes carrying this risk flag (repeatable, AND semantics)")] = None,
     risk_min: Annotated[Optional[int], Query(ge=0, le=100, description="Gated: only nodes with risk_score >= this value")] = None,
+    cve: Annotated[Optional[str], Query(description="Gated: only nodes with an active link to this CVE or advisory id (e.g. CVE-2025-62861, BCADV-20241008-f9553)")] = None,
     sort_by: Annotated[Optional[str], Query(description="Column to sort by")] = None,
     sort_dir: Annotated[Optional[str], Query(description="Sort direction: asc_or_desc")] = "desc",
     limit: Annotated[int, Query(ge=1, le=1000)] = 100,
@@ -443,6 +447,7 @@ def list_nodes(
         or abuse_min is not None
         or reported is not None
         or (sort_by or "") == "cve_count"
+        or cve is not None
     )
     if gated_params and not risk_unlocked:
         raise HTTPException(
@@ -467,6 +472,12 @@ def list_nodes(
             # newer than the declared fastapi floor allows.
             status_code=422,
             detail=f"Unknown blocklist '{blocklist}'. Expected one of: {', '.join(BLOCKLISTS)}.",
+        )
+
+    if cve is not None and not _CVE_ID_RE.match(cve.strip()):
+        raise HTTPException(
+            status_code=422,
+            detail="cve must look like CVE-YYYY-NNNN or BCADV-YYYYMMDD-xxxxx.",
         )
 
     networks: List[str] = []
@@ -510,6 +521,19 @@ def list_nodes(
         conds.append(Node.client.in_(clients))
     if networks:
         conds.append(Node.network.in_(networks))
+    if cve is not None:
+        # Active links only; ids compared case-insensitively (BCADV hashes are
+        # lowercase, CVE ids uppercase, users type either).
+        conds.append(
+            select(NodeVulnerability.node_id)
+            .where(
+                NodeVulnerability.node_id == Node.id,
+                NodeVulnerability.resolved_at.is_(None),
+                func.upper(NodeVulnerability.cve_id) == cve.strip().upper(),
+            )
+            .correlate(Node)
+            .exists()
+        )
     if reachable_within_hours is not None:
         conds.append(Node.last_reachable_at >= _utcnow() - timedelta(hours=reachable_within_hours))
     if fresh:
