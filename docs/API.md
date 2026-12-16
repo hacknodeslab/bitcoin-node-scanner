@@ -31,8 +31,10 @@ affected-nodes endpoint (`GET /api/v1/vulnerabilities/{cve_id}/nodes`) and
 the full-DB dump (`GET /api/v1/export`) require a risk token (`X-API-Key`
 listed in `RISK_ACCESS_TOKENS`). Without one, the fields are omitted from
 responses and the gated query params (`risk_level`, `exposed`, `risk_flag`,
-`risk_min`, `blocklisted`, `blocklist`, `abuse_min`, `reported`,
-`sort_by=risk_level`, `sort_by=cve_count`) return 401. Country and ASN per
+`risk_min`, `blocklisted`, `blocklist`, `abuse_min`, `reported`, `cve`,
+`sort_by=risk_level`, `sort_by=cve_count`) return 401. `cve=<id>` (a CVE or
+`BCADV-…` id, any case; 422 if malformed) lists the nodes with an active link
+to it; the trends CVE card links there as `/?q=cve=<id>`. Country and ASN per
 node stay public. `tags` and `hostname` stay public — they carry the Tor signal,
 already exposed as an aggregate. Aggregates stay outside the risk-token
 gate: `affected_node_count` in the catalog is anonymous, and `/api/v1/stats`

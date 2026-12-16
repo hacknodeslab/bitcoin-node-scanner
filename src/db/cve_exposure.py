@@ -101,6 +101,7 @@ def exposure_series(
         "published": entry.published.isoformat() if entry.published else None,
         "source": entry.source,
         "advisory_url": entry.advisory_url,
+        "fix_released": entry.fix_released.isoformat() if entry.fix_released else None,
         "affected_ranges": ranges,
         "matchable": matchable,
         "catalog_version": catalog_version(session),

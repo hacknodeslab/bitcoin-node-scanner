@@ -16,6 +16,7 @@ from src.advisories.parser import (
     Advisory,
     advisory_paths,
     affected_versions,
+    fix_released,
     parse_advisory,
     ranges_from_fixed,
 )
@@ -79,6 +80,29 @@ def test_fixed_with_backport_timeline():
         {"end_exc": "29.0"},
         {"start_inc": "29.0", "end_exc": "29.1"},
     ]
+
+
+def test_fix_released_from_timeline_and_prose():
+    """#80: the earliest date a release shipped the fix."""
+    timeline = parse_advisory(fixture("fixed_with_backport_timeline"),
+                              "/en/2025/10/24/disclose-cve-2025-54605/", date(2025, 10, 24))
+    assert timeline.fix_released == date(2025, 9, 4)       # 29.1 before 30.0
+    prose = parse_advisory(fixture("fixed_in_single"),
+                           "/en/2025/10/24/disclose-cve-2025-46598/", date(2025, 10, 24))
+    assert prose.fix_released == date(2025, 10, 10)       # "released on October 10th 2025"
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("2026-10-27 Bitcoin Core 31.2 and 32.1 are released with a fix", date(2026, 10, 27)),
+    ("2025-10-10 - Bitcoin Core 30.0 is released with a fix 2025-10-14 - "
+     "Bitcoin Core 29.2 is released with a fix", date(2025, 10, 10)),
+    ("a fix for which was released on September 14th, 2021 in Bitcoin Core", date(2021, 9, 14)),
+    ("2023-05-25 - v25.0 is released", None),             # no "with a fix"
+    ("a fix was released on Smarch 3rd 2021", None),        # not a month
+    ("2025-13-40 - Bitcoin Core 30.0 is released with a fix", None),
+])
+def test_fix_released_patterns(text, expected):
+    assert fix_released(text) == expected
 
 
 def test_before_versions_list():
@@ -337,6 +361,21 @@ def test_advisory_published_survives_later_nvd_refresh(session):
 
 
 @pytest.mark.advisory_source
+def test_fix_released_merged_into_catalog(session):
+    adv_service.refresh_advisories(session, client=FixtureClient())
+    assert session.get(CVEEntryModel, "CVE-2025-46598").fix_released == date(2025, 10, 10)
+
+
+def test_fix_released_override():
+    advs = adv_service.apply_overrides(
+        [_adv("/en/x/", date(2026, 1, 1), "CVE-2026-0001"),
+         _adv("/en/y/", date(2026, 1, 1), "CVE-2026-0002")],
+        {"/en/x/": {"fix_released": "2025-12-01"}, "/en/y/": {"fix_released": "nope"}},
+    )
+    assert advs[0].fix_released == date(2025, 12, 1)
+    assert advs[1].fix_released is None
+
+
 def test_override_applied(session):
     adv_service.refresh_advisories(session, client=FixtureClient())
     row = session.get(CVEEntryModel, "CVE-2018-17144")

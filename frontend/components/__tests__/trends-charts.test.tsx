@@ -275,3 +275,48 @@ describe("trends charts — legend & normalize", () => {
     expect(paths.every((d) => (d.match(/L/g) ?? []).length >= 5)).toBe(true);
   });
 });
+
+describe("LineChart markers (#80)", () => {
+  const dates = ["2026-12-04", "2026-12-05", "2026-12-06"];
+  const series = [{ label: "a", color: "red", values: [1, 2, 3] }];
+
+  it("draws every in-window marker and groups out-of-window ones per side", () => {
+    const { container } = render(
+      <LineChart
+        dates={dates}
+        series={series}
+        ariaLabel="t"
+        markers={[
+          { date: "2025-10-10", label: "fix released" },
+          { date: "2026-11-06", label: "disclosure" },
+          { date: "2026-12-05", label: "catalog" },
+        ]}
+      />,
+    );
+    expect(container.querySelectorAll('[data-testid="series-marker"]').length).toBe(1);
+    const edges = container.querySelectorAll('[data-testid="series-marker-edge"]');
+    expect(edges.length).toBe(1);
+    expect(edges[0].textContent).toContain("fix released · disclosure");
+  });
+
+  it("the tooltip counts days since each marker", () => {
+    const { container, getByTestId } = render(
+      <LineChart
+        dates={dates}
+        series={series}
+        ariaLabel="t"
+        markers={[
+          { date: "2026-12-01", label: "fix released" },
+          { date: "2026-12-04", label: "disclosure" },
+        ]}
+      />,
+    );
+    const svg = container.querySelector("svg") as SVGSVGElement;
+    svg.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, width: 720, height: 180, right: 720, bottom: 180, x: 0, y: 0 }) as DOMRect;
+    fireEvent.mouseMove(svg, { clientX: 715, clientY: 50 });
+    const tip = getByTestId("chart-tooltip").textContent ?? "";
+    expect(tip).toContain("since fix released");
+    expect(tip).toContain("since disclosure");
+  });
+});

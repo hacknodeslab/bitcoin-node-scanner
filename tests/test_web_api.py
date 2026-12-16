@@ -2086,3 +2086,50 @@ class TestClientDimension:
 
     def test_unknown_client_is_422(self, client, db_session):
         assert client.get("/api/v1/nodes?client=geth", headers=HEADERS).status_code == 422
+
+
+class TestCveFilter:
+    """#83: `cve=` lists the nodes with an active link to a CVE (gated)."""
+
+    def _seed(self, db_session):
+        a = _make_node("10.8.0.1")
+        b = _make_node("10.8.0.2")
+        c = _make_node("10.8.0.3")
+        db_session.add_all([a, b, c])
+        db_session.add_all([
+            CVEEntry(cve_id="CVE-2025-62861", severity="HIGH", fetched_at=datetime(2026, 12, 3)),
+            CVEEntry(cve_id="BCADV-20241008-f9553", severity="LOW", fetched_at=datetime(2026, 12, 3)),
+        ])
+        db_session.commit()
+        db_session.add_all([
+            NodeVulnerability(node_id=a.id, cve_id="CVE-2025-62861"),
+            NodeVulnerability(node_id=b.id, cve_id="CVE-2025-62861",
+                              resolved_at=datetime(2026, 12, 10)),
+            NodeVulnerability(node_id=c.id, cve_id="BCADV-20241008-f9553"),
+        ])
+        db_session.commit()
+
+    def test_active_links_only(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
+        self._seed(db_session)
+        r = client.get("/api/v1/nodes?cve=cve-2025-62861", headers=RISK_HEADERS)
+        assert r.status_code == 200
+        assert [n["ip"] for n in r.json()] == ["10.8.0.1"]
+        assert r.headers["X-Total-Count"] == "1"
+
+    def test_advisory_id_any_case(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
+        self._seed(db_session)
+        r = client.get("/api/v1/nodes?cve=BCADV-20241008-F9553", headers=RISK_HEADERS)
+        assert [n["ip"] for n in r.json()] == ["10.8.0.3"]
+
+    def test_gated_without_token(self, client, db_session, monkeypatch):
+        monkeypatch.delenv("RISK_ACCESS_TOKENS", raising=False)
+        self._seed(db_session)
+        r = client.get("/api/v1/nodes?cve=CVE-2025-62861", headers=HEADERS)
+        assert r.status_code == 401
+
+    def test_malformed_id_422(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
+        r = client.get("/api/v1/nodes?cve=DROP%20TABLE", headers=RISK_HEADERS)
+        assert r.status_code == 422
