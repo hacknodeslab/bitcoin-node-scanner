@@ -644,7 +644,11 @@ export function NodeDetailDrawer({
               <TabsContent value="sightings">
                 <Card data-testid="card-sightings">
                   <CardLabel>p2p sightings</CardLabel>
-                  {sightings.length === 0 ? (
+                  {node.sightings === undefined ? (
+                    <CardRow className="text-meta text-muted">
+                      · P2P sightings require a risk token
+                    </CardRow>
+                  ) : sightings.length === 0 ? (
                     <CardRow className="text-meta text-muted">
                       · no P2P sightings recorded
                     </CardRow>

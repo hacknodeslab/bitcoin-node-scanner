@@ -831,6 +831,20 @@ describe("NodeDetailDrawer", () => {
       expect(screen.getByTestId("tab-count-vulns").textContent).toBe("—");
     });
 
+    it("sightings tab says the field is gated, not empty", () => {
+      render(
+        <NodeDetailDrawer
+          nodeId={PUBLIC_NODE.id}
+          onOpenChange={() => {}}
+          detailOverride={HOOK_LOADED({ ...PUBLIC_NODE, sightings: undefined })}
+          initialTab="sightings"
+        />,
+      );
+      const card = screen.getByTestId("card-sightings");
+      expect(card.textContent).toContain("require a risk token");
+      expect(card.textContent).not.toContain("no P2P sightings");
+    });
+
     it("hides the banner and reputation cards", () => {
       render(
         <NodeDetailDrawer
