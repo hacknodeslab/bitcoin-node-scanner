@@ -161,6 +161,16 @@ function relativeAge(value: string | null | undefined, now: number = Date.now())
   return `${Math.round(hours / 24)}d ago`;
 }
 
+/** True when the reputation row carries at least one value ReputationCard shows. */
+function hasReputationData(reputation: ReputationOut): boolean {
+  return (
+    reputation.abuse_confidence_score !== null ||
+    reputation.abuse_total_reports !== null ||
+    reputation.blocklists !== null ||
+    reputation.reputation_enriched_at !== null
+  );
+}
+
 function ReputationCard({ reputation, ip }: { reputation: ReputationOut; ip: string }) {
   const rows: { key: string; value: ReactNode }[] = [];
   if (reputation.abuse_confidence_score !== null) {
@@ -252,6 +262,8 @@ async function copyToClipboard(text: string) {
   }
 }
 
+export type DrawerTab = "ports" | "vulnerabilities" | "host" | "sightings" | "reputation";
+
 export interface NodeDetailDrawerProps {
   /** When `null`, the drawer is closed. Setting a node id opens it (#128). */
   nodeId: number | null;
@@ -265,7 +277,7 @@ export interface NodeDetailDrawerProps {
   /** Override useNodeDetail for fixtures/tests. */
   detailOverride?: ReturnType<typeof useNodeDetail>;
   /** Test escape hatch — pin the initially active tab. Production uses `ports`. */
-  initialTab?: "ports" | "vulnerabilities" | "host";
+  initialTab?: DrawerTab;
 }
 
 /**
@@ -475,12 +487,9 @@ export function NodeDetailDrawer({
                   {cveCountLabel}
                 </span>
               </TabsTrigger>
-              <TabsTrigger value="host">
-                host
-                <span className="ml-[6px] text-dim" data-testid="tab-count-host">
-                  {hostRows.length}
-                </span>
-              </TabsTrigger>
+              <TabsTrigger value="host">host</TabsTrigger>
+              <TabsTrigger value="sightings">sightings</TabsTrigger>
+              <TabsTrigger value="reputation">reputation</TabsTrigger>
             </TabsList>
 
             <div className="flex-1 min-h-0 overflow-y-auto p-[16px]">
@@ -534,7 +543,7 @@ export function NodeDetailDrawer({
                 </Card>
               </TabsContent>
 
-              <TabsContent value="host" className="flex flex-col gap-[12px]">
+              <TabsContent value="host">
                 <Card data-testid="card-host">
                   <CardLabel>host metadata</CardLabel>
                   {hostRows.length === 0 ? (
@@ -559,9 +568,20 @@ export function NodeDetailDrawer({
                     </div>
                   )}
                 </Card>
-                {sightings.length > 0 ? (
-                  <Card data-testid="card-sightings">
-                    <CardLabel>p2p sightings</CardLabel>
+              </TabsContent>
+
+              <TabsContent value="sightings">
+                <Card data-testid="card-sightings">
+                  <CardLabel>p2p sightings</CardLabel>
+                  {node.sightings === undefined ? (
+                    <CardRow className="text-meta text-muted">
+                      · P2P sightings require a risk token
+                    </CardRow>
+                  ) : sightings.length === 0 ? (
+                    <CardRow className="text-meta text-muted">
+                      · no P2P sightings recorded
+                    </CardRow>
+                  ) : (
                     <div className="flex flex-col">
                       {sightings.map((s, i) => (
                         <div
@@ -582,9 +602,26 @@ export function NodeDetailDrawer({
                         </div>
                       ))}
                     </div>
+                  )}
+                </Card>
+              </TabsContent>
+
+              <TabsContent value="reputation">
+                {node.reputation === undefined ? (
+                  <Card data-testid="card-reputation-empty">
+                    <CardLabel>reputation</CardLabel>
+                    <CardRow className="text-meta text-muted">
+                      · reputation requires a risk token
+                    </CardRow>
                   </Card>
-                ) : null}
-                {node?.reputation ? <ReputationCard reputation={node.reputation} ip={node.ip} /> : null}
+                ) : node.reputation && hasReputationData(node.reputation) ? (
+                  <ReputationCard reputation={node.reputation} ip={node.ip} />
+                ) : (
+                  <Card data-testid="card-reputation-empty">
+                    <CardLabel>reputation</CardLabel>
+                    <CardRow className="text-meta text-muted">· not enriched yet</CardRow>
+                  </Card>
+                )}
               </TabsContent>
             </div>
           </Tabs>
