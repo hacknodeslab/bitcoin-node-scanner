@@ -109,7 +109,22 @@ class TestDatabaseScannerMixinMapNodeData:
 
         mapped = scanner._map_node_data({"ip": "1.2.3.4"})
         assert mapped["country_code"] is None
-        assert mapped["version"] is None
+        assert mapped.get("version") is None
+
+    def test_no_identity_evidence_leaves_stored_identity_alone(self):
+        """CodeRabbit #133: Shodan results without product/banner carry "";
+        they must not overwrite the stored user-agent, banner, version or
+        implementation (upsert() only sets the keys it is given)."""
+        with patch("src.db.scanner_integration.is_database_configured", return_value=False):
+            scanner = DBScanner()
+
+        mapped = scanner._map_node_data({"ip": "1.2.3.4", "product": "", "banner": ""})
+        for key in ("user_agent", "banner", "version", "client"):
+            assert key not in mapped
+
+        knots = scanner._map_node_data(
+            {"ip": "1.2.3.4", "banner": "User-Agent: /Satoshi:28.1.0/Knots:20250305/"})
+        assert (knots["client"], knots["version"]) == ("knots", "28.1.0")
 
     def test_maps_example_ip_flag(self):
         with patch("src.db.scanner_integration.is_database_configured", return_value=False):

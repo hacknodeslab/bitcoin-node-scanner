@@ -449,6 +449,41 @@ class TestImportNode:
         with get_db_session() as session:
             assert NodeRepository(session).find_by_ip_port("8.8.8.16", 8332).version is None
 
+    def test_banner_only_dump_keeps_the_stored_p2p_identity(self, db_setup):
+        """CodeRabbit #133: a stored P2P user-agent (bcoin) stays on the row
+        when a dump brings only a Knots banner; client and version must be
+        read from that retained identity, as snapshots and db-reclassify do."""
+        from src.db.connection import get_db_session
+        from src.db.models import Node
+        with get_db_session() as session:
+            session.add(Node(ip="8.8.8.20", port=8333, user_agent="/bcoin:2.2.0/",
+                             client="bcoin", is_vulnerable=False))
+        node_data = make_node_dict(
+            "8.8.8.20", banner="Bitcoin:\n  User-Agent: /Satoshi:28.1.0/Knots:20250305/\n")
+        node_data.pop("product", None)
+        node_data.pop("version", None)
+        with get_db_session() as session:
+            JSONImporter(verbose=False)._import_node(NodeRepository(session), node_data)
+        with get_db_session() as session:
+            node = NodeRepository(session).find_by_ip_port("8.8.8.20", 8333)
+            assert (node.user_agent, node.client, node.version) == ("/bcoin:2.2.0/", "bcoin", None)
+
+    def test_non_bitcoin_identity_clears_a_stored_client(self, db_setup):
+        """A row that turns out not to be a Bitcoin node loses its
+        implementation too (the update loop skips None)."""
+        from src.db.connection import get_db_session
+        with get_db_session() as session:
+            importer = JSONImporter(verbose=False)
+            importer._import_node(NodeRepository(session), make_node_dict("8.8.8.21", port=8332))
+        with get_db_session() as session:
+            assert NodeRepository(session).find_by_ip_port("8.8.8.21", 8332).client == "core"
+        ssh = make_node_dict("8.8.8.21", port=8332, version="7.4", product="OpenSSH",
+                             banner="SSH-2.0-OpenSSH_7.4")
+        with get_db_session() as session:
+            JSONImporter(verbose=False)._import_node(NodeRepository(session), ssh)
+        with get_db_session() as session:
+            assert NodeRepository(session).find_by_ip_port("8.8.8.21", 8332).client is None
+
     def test_legacy_protocol_value_in_version_moves_to_protocol_version(self, db_setup):
         """CodeRabbit #130: a legacy row with version='70015' keeps 70015 as
         protocol_version when an import replaces version with the Core one."""

@@ -251,6 +251,15 @@ def import_node(
         db_data["user_agent"] = existing.user_agent
         db_data["version"] = core_version(existing.user_agent, None)
         db_data["client"] = client_family(existing.user_agent, None)
+    if existing is not None and not replay:
+        # Classify the identity the row will hold after this write: the update
+        # loop keeps stored fields this dump omits (None), so a stored P2P
+        # user-agent still wins over a banner-only dump — the same order the
+        # snapshot and db-reclassify read (CodeRabbit #133).
+        held_ua = db_data["user_agent"] or existing.user_agent
+        held_banner = db_data["banner"] or existing.banner
+        db_data["version"] = stored_core_version(held_ua, held_banner)
+        db_data["client"] = client_family(held_ua, held_banner)
     if existing is not None and existing.protocol_version is not None:
         # A protocol version from a P2P handshake is first-hand: keep it.
         db_data["protocol_version"] = None
@@ -261,8 +270,10 @@ def import_node(
     # The update loop skips None ("absent from this dump"). A derived None is
     # different when this write sets the identity: the dump carries a
     # user-agent or banner that is not Core, so a stored Core version must go.
-    clear_version = (existing is not None and not replay and db_data["version"] is None
+    sets_identity = (existing is not None and not replay
                      and bool(db_data["user_agent"] or db_data["banner"]))
+    clear_version = sets_identity and db_data["version"] is None
+    clear_client = sets_identity and db_data["client"] is None
 
     # Classify the evidence the row will hold after this write: on an update,
     # fields omitted from the dump (None) keep their stored values.
@@ -304,6 +315,8 @@ def import_node(
                 setattr(existing, key, value)
         if clear_version:
             existing.version = None
+        if clear_client:
+            existing.client = None
         if prov_tag:
             existing.tags_json = merge_tag(existing.tags_json, prov_tag)
         existing.last_seen = file_timestamp or datetime.now(timezone.utc).replace(tzinfo=None)

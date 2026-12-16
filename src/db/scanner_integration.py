@@ -169,9 +169,13 @@ class DatabaseScannerMixin:
             "tags_json": json.dumps(enrichment_tags) if enrichment_tags else None,
             "open_ports_json": json.dumps(all_services) if all_services else None,
         }
-        # No user-agent in this result: keep the stored implementation (#132).
-        if mapped["client"] is None:
-            del mapped["client"]
+        # Scanner results carry "" when Shodan has no product/banner. With no
+        # identity evidence at all, leave the stored user-agent, banner, version
+        # and implementation alone, so they keep agreeing with each other in
+        # snapshots and db-reclassify (#132, CodeRabbit #133).
+        if not (mapped["user_agent"] or mapped["banner"]):
+            for key in ("user_agent", "banner", "version", "client"):
+                del mapped[key]
         return mapped
 
     def _start_scan_session(self, queries: List[str]) -> Optional[Scan]:
