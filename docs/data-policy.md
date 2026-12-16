@@ -25,7 +25,7 @@ to the response models without being classified here.
 | Field | Public | Gated | Why |
 |-------|:------:|:-----:|-----|
 | `id`, `ip`, `port`, `network` | ✓ | | Crawler-equivalent: published per node by bitnodes-style crawlers |
-| `version`, `user_agent`, `protocol_version`, `services`, `is_dev_version` | ✓ | | From the P2P handshake; `is_dev_version` is a pure function of the user agent |
+| `version`, `user_agent`, `client`, `protocol_version`, `services`, `is_dev_version` | ✓ | | From the P2P handshake; `client` (core/knots/btcd/bcoin/other) and `is_dev_version` are pure functions of the user agent |
 | `country_code`, `country_name`, `geo_country_code`, `geo_country_name`, `asn`, `asn_name` | ✓ | | Coarse location and network; needed for the country filter |
 | `first_seen`, `last_seen`, `last_reachable_at`, `is_example`, `hostname`, `tags` | ✓ | | Reachability and the Tor signal (see below) |
 | `risk_level`, `is_vulnerable` | | ✓ | Per-node exploitability summary: together with a filter it is a target list |

@@ -270,3 +270,17 @@ describe("withoutGatedFilters", () => {
     expect(r.warnings).toEqual([]);
   });
 });
+
+describe("client= (#132)", () => {
+  it("parses a comma-separated list of implementations", () => {
+    const r = parseQueryToFilters("client=Knots,btcd");
+    expect(r.filters.client).toBe("knots,btcd");
+    expect(r.warnings).toEqual([]);
+  });
+
+  it("warns on an unknown implementation and drops the filter", () => {
+    const r = parseQueryToFilters("client=geth");
+    expect(r.filters.client).toBeUndefined();
+    expect(r.warnings[0]).toContain("client=geth");
+  });
+});

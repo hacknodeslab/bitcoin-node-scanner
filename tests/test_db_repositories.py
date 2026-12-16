@@ -168,44 +168,57 @@ class TestNodeRepository:
         """The PostgreSQL ON CONFLICT bulk path uses `is_example_ip(ip)` —
         not the caller's `is_example` value — when assembling the INSERT row.
 
-        We don't have a real PostgreSQL backend in this suite, so we patch
-        `pg_insert(...).values()` to capture the values list and assert each
-        row carries the derived flag.
+        We don't have a real PostgreSQL backend in this suite, so we capture
+        the statement instead of executing it and read the compiled INSERT
+        parameters (one ``<column>_m<row>`` per row).
         """
-        from unittest.mock import MagicMock, patch
+        from unittest.mock import patch
+        from sqlalchemy.dialects import postgresql
 
         repo = NodeRepository(session)
-        captured_values: list = []
-
-        original_pg_insert = NodeRepository.__module__  # placeholder for clarity
-
-        class _StubStmt:
-            def __init__(self, values):
-                captured_values.extend(values)
-                self.excluded = MagicMock()
-
-            def on_conflict_do_update(self, *_, **__):
-                return self
-
-        def fake_pg_insert(_table):
-            return MagicMock(values=lambda v: _StubStmt(v))
-
-        class _StubResult:
-            rowcount = 0
-
+        captured = []
         batch = [
             {"ip": "192.0.2.7", "port": 8333, "is_example": False},   # canonical
             {"ip": "8.8.8.8", "port": 8333, "is_example": True},       # rogue
             {"ip": None, "port": 8333},                                # malformed
         ]
-        with patch("src.db.repositories.node_repository.pg_insert", fake_pg_insert), \
-             patch.object(session, "execute", return_value=_StubResult()):
+        with patch.object(session, "execute", side_effect=lambda stmt: captured.append(stmt)):
             repo._bulk_upsert_postgresql(batch)
 
+        params = captured[0].compile(dialect=postgresql.dialect()).params
+        captured_values = [
+            {"ip": params[f"ip_m{i}"], "is_example": params[f"is_example_m{i}"]}
+            for i in range(len(batch))
+        ]
         by_ip = {row["ip"]: row for row in captured_values}
         assert by_ip["192.0.2.7"]["is_example"] is True
         assert by_ip["8.8.8.8"]["is_example"] is False
         assert by_ip[None]["is_example"] is False  # safe default for malformed input
+
+    def test_bulk_upsert_postgresql_writes_client_and_keeps_identity_without_evidence(self, session):
+        """CodeRabbit #133: the PostgreSQL bulk path inserts `client` and, on
+        conflict, keeps the stored identity (user-agent, banner, version,
+        client) when the incoming row has neither user-agent nor banner."""
+        from unittest.mock import patch
+        from sqlalchemy.dialects import postgresql
+
+        repo = NodeRepository(session)
+        captured = []
+        batch = [
+            {"ip": "10.9.0.1", "port": 8333, "user_agent": "/Satoshi:28.1.0/Knots:20250305/",
+             "client": "knots", "version": "28.1.0"},
+            {"ip": "10.9.0.2", "port": 8333},
+        ]
+        with patch.object(session, "execute", side_effect=lambda stmt: captured.append(stmt)):
+            repo._bulk_upsert_postgresql(batch)
+
+        sql = str(captured[0].compile(dialect=postgresql.dialect()))
+        assert "client" in sql.split("ON CONFLICT")[0]
+        conflict = sql.split("DO UPDATE SET")[1]
+        for column in ("user_agent", "banner", "version", "client"):
+            assert f"{column}=CASE WHEN (excluded.user_agent IS NULL AND excluded.banner IS NULL)" in conflict.replace(" = ", "=")
+        params = captured[0].compile(dialect=postgresql.dialect()).params
+        assert "knots" in params.values()
 
     def test_count_by_country(self, session):
         """Test counting nodes by country."""

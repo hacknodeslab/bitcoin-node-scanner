@@ -47,6 +47,8 @@ export interface NodeOut {
   network?: NodeNetwork | null;
   version: string | null;
   user_agent: string | null;
+  /** Implementation from the user-agent: core | knots | btcd | bcoin | other (#132). */
+  client?: "core" | "knots" | "btcd" | "bcoin" | "other" | null;
   protocol_version: number | null;
   services: string | null;
   /**
@@ -275,6 +277,8 @@ export interface NodeListParams {
   reported?: boolean;
   /** Comma-separated networks: ipv4, ipv6, onion, i2p, cjdns. */
   network?: string;
+  /** Comma-separated implementations: core, knots, btcd, bcoin, other (#132). */
+  client?: string;
   /** Only nodes a peer source saw answer within this many hours (1-720). */
   reachable_within_hours?: number;
   /** Only fresh nodes (reachable within PEER_FRESH_HOURS or scanned within STALE_THRESHOLD_DAYS). `true` only. */

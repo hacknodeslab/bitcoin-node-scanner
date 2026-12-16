@@ -128,3 +128,21 @@ def test_stored_core_version_real_non_core_ua_wins_over_stale_banner():
     assert stored_core_version("/bcoin:2.2.0/", banner) is None
     assert stored_core_version("  /Satoshi:28.1.0/ ", banner) == "28.1.0"
     assert stored_core_version("", banner) == "27.0.0"
+
+
+def test_client_family():
+    """#132: implementation from the P2P user-agent (stored UA wins; banner fallback)."""
+    from src.node_identity import client_family
+    assert client_family("/Satoshi:30.2.0/") == "core"
+    assert client_family("/Satoshi:28.1.0(FutureBit-Apollo-Node)/") == "core"
+    assert client_family("/Satoshi:29.3.0/Knots:20260210/") == "knots"
+    assert client_family("/Satoshi:29.1.knots20250903/") == "knots"
+    assert client_family("/btcwire:0.5.0/btcd:0.24.2/") == "btcd"
+    assert client_family("/bcoin:2.2.0/") == "bcoin"
+    assert client_family("/libbitcoin:3.8.0/") == "other"
+    assert client_family(None) is None
+    assert client_family("") is None
+    banner = "Bitcoin:\n  User-Agent: /Satoshi:28.1.0/Knots:20250305/\n"
+    assert client_family(None, banner) == "knots"
+    assert client_family("Bitcoin Core", banner) == "knots"   # label, not a UA
+    assert client_family("/bcoin:2.2.0/", banner) == "bcoin"  # real UA wins

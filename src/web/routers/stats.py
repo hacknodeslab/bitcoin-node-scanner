@@ -259,6 +259,7 @@ ATTRIBUTION_PEER_SOURCES = "alt-bitnodes / peer-observer connectivity exports (o
 
 _MAP_ATTRIBUTION = {
     "version_dist": [ATTRIBUTION_BITNODES, ATTRIBUTION_PEER_SOURCES],
+    "client_dist": [ATTRIBUTION_BITNODES, ATTRIBUTION_PEER_SOURCES],
     "asn_top10": [ATTRIBUTION_MAXMIND],
     "country_top10": [ATTRIBUTION_MAXMIND],
 }

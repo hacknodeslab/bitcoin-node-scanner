@@ -116,3 +116,18 @@ def test_reclassify_reads_version_from_banner_user_agent(Session, capsys):
     with Session() as s:
         node = s.scalars(select(Node).where(Node.ip == "10.0.0.6")).one()
         assert (node.version, node.protocol_version) == ("27.0.0", 70016)
+
+
+def test_reclassify_sets_the_implementation(Session, capsys):
+    """#132: db-reclassify fills nodes.client from the user-agent/banner."""
+    with Session() as s:
+        s.add(Node(ip="10.0.0.7", port=8333, user_agent="/Satoshi:29.3.0/Knots:20260210/",
+                   risk_level="LOW", has_exposed_rpc=False))
+        s.commit()
+    assert _run(Session, dry_run=False) == 0
+    with Session() as s:
+        clients = {n.ip: n.client for n in s.scalars(select(Node))}
+    assert clients["10.0.0.7"] == "knots"
+    assert clients["10.0.0.5"] == "core"      # /Satoshi:0.18.0/
+    assert clients["10.0.0.1"] is None        # "OpenSSH" is not a P2P user-agent: no implementation
+    assert clients["10.0.0.2"] is None        # nothing to read

@@ -64,6 +64,30 @@ function NetworkSplitCard() {
   );
 }
 
+/** Implementations over reachable nodes (#132): Core and Knots apart. */
+function ClientSplitCard() {
+  const { maps, error, isLoading } = useMapsSeries("client_dist");
+  // client_dist is a complete distribution, like version_dist.
+  const { dates, series } = alignMaps(maps?.points ?? [], SERIES_COLORS, 6, { absentAsZero: true });
+  return (
+    <ChartCard
+      title="implementations (reachable)"
+      loading={isLoading}
+      error={error}
+      empty={dates.length < 2}
+      attribution={maps?.attribution}
+    >
+      <StackedAreaChart
+        dates={dates}
+        series={series}
+        normalize
+        formatValue={formatCount}
+        ariaLabel="Node implementations (Core, Knots, others) over reachable nodes over time"
+      />
+    </ChartCard>
+  );
+}
+
 function VersionAdoptionCard() {
   const { maps, error, isLoading } = useMapsSeries("version_dist");
   // version_dist is a complete distribution: a version absent on a day with
@@ -478,6 +502,7 @@ export function TrendsView() {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-[12px]">
         <NetworkSplitCard />
         <VersionAdoptionCard />
+        <ClientSplitCard />
         <ReachableCard />
         <ExposureCountsCard />
         <ChurnCard />

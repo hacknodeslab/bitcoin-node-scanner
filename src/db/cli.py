@@ -571,12 +571,12 @@ def cmd_reclassify(args):
     from src.analyzer import compute_risk_level, is_dev_core_version, node_has_exposed_rpc
     from src.db.models import Node
     from src.db.repositories.node_repository import update_derived_fields
-    from src.node_identity import protocol_version_from, stored_core_version
+    from src.node_identity import client_family, protocol_version_from, stored_core_version
 
     batch = 1000
     before: Counter = Counter()
     after: Counter = Counter()
-    rpc_before = rpc_after = changed = versions_fixed = 0
+    rpc_before = rpc_after = changed = versions_fixed = clients_set = 0
 
     with get_db_session() as session:
         if session is None:
@@ -612,6 +612,10 @@ def cmd_reclassify(args):
                     proto = protocol_version_from(node.version)
                     if proto is not None and node.protocol_version is None:
                         values["protocol_version"] = proto
+                client = client_family(node.user_agent, node.banner)
+                if node.client != client:
+                    values["client"] = client
+                    clients_set += 1
                 if values:
                     changed += 1
                     if not args.dry_run:
@@ -630,6 +634,7 @@ def cmd_reclassify(args):
         print(f"  {level:<10}{before[level]:>8}{after[level]:>8}")
     print(f"  {'RPC exp.':<10}{rpc_before:>8}{rpc_after:>8}")
     print(f"  Version fixed: {versions_fixed}")
+    print(f"  Client set:    {clients_set}")
     print(f"  Nodes changed: {changed}")
     return 0
 

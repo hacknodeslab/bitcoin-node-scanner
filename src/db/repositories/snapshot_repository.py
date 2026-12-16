@@ -35,7 +35,7 @@ SERIES_METRICS = (
 
 # Payload maps the public map-series API may serve. version_dist also accepts
 # a network filter (served from payload.version_dist_by_net).
-SERIES_MAPS = ("version_dist", "asn_top10", "country_top10")
+SERIES_MAPS = ("version_dist", "client_dist", "asn_top10", "country_top10")
 
 # Networks a series can be filtered by; "clearnet" is an alias for ipv4+ipv6.
 NETWORKS = ("ipv4", "ipv6", "onion", "i2p", "cjdns")
@@ -136,6 +136,9 @@ class SnapshotRepository:
                         merged[version] = merged.get(version, 0) + count
                 return merged
             return by_net.get(network, {})
+        if name == "client_dist":
+            # Starts with #132; earlier days have no key and are omitted.
+            return payload.get("client_dist")
         # Concentration maps: only days computed on the reachable base.
         if payload.get("concentration_base") != CONCENTRATION_BASE:
             return None
