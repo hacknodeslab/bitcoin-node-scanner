@@ -19,6 +19,9 @@ API and data model may still change between minor versions.
 
 ### Changed
 
+- Node detail drawer: host metadata, P2P sightings and reputation are now
+  separate tabs, each with its own empty state. The host tab no longer shows
+  a count of its metadata rows.
 - **BREAKING (public API):** per-node `risk_level` and `is_vulnerable`, and
   precise location (`city`, `subdivision`, `latitude`, `longitude`), are now
   served only with a risk access token, in `/api/v1/nodes`,

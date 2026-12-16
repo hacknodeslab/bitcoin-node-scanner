@@ -233,11 +233,19 @@ describe("NodeDetailDrawer", () => {
         onNodeLoaded={onNodeLoaded}
       />,
     );
-    expect(onNodeLoaded).toHaveBeenCalledWith({ id: NODE.id, ip: NODE.ip, port: NODE.port });
+    expect(onNodeLoaded).toHaveBeenCalledWith({
+      id: NODE.id,
+      ip: NODE.ip,
+      port: NODE.port,
+    });
   });
 
   it("renders EXAMPLE badge in the header when node.is_example is true", () => {
-    const exampleNode: NodeDetailOut = { ...NODE, ip: "192.0.2.7", is_example: true };
+    const exampleNode: NodeDetailOut = {
+      ...NODE,
+      ip: "192.0.2.7",
+      is_example: true,
+    };
     render(
       <NodeDetailDrawer
         nodeId={exampleNode.id}
@@ -382,7 +390,9 @@ describe("NodeDetailDrawer", () => {
       />,
     );
     expect(screen.queryByTestId("drawer-first-seen")).toBeNull();
-    expect(screen.getByTestId("drawer-last-seen").textContent).toContain("2026-04-26");
+    expect(screen.getByTestId("drawer-last-seen").textContent).toContain(
+      "2026-04-26",
+    );
   });
 
   it("first-seen segment renders alongside last-seen when present", () => {
@@ -397,8 +407,12 @@ describe("NodeDetailDrawer", () => {
         detailOverride={HOOK_LOADED(node)}
       />,
     );
-    expect(screen.getByTestId("drawer-first-seen").textContent).toContain("2025-11-12");
-    expect(screen.getByTestId("drawer-last-seen").textContent).toContain("2026-04-26");
+    expect(screen.getByTestId("drawer-first-seen").textContent).toContain(
+      "2025-11-12",
+    );
+    expect(screen.getByTestId("drawer-last-seen").textContent).toContain(
+      "2026-04-26",
+    );
   });
 
   it("renders a banner card with the raw banner inside a <pre>", () => {
@@ -463,7 +477,9 @@ describe("NodeDetailDrawer", () => {
     expect(host.querySelector('[data-testid="host-row-isp"]')).toBeNull();
     expect(host.querySelector('[data-testid="host-row-org"]')).toBeNull();
     expect(host.querySelector('[data-testid="host-row-hostname"]')).toBeNull();
-    expect(host.querySelector('[data-testid^="host-row-geo-maxmind"]')).toBeNull();
+    expect(
+      host.querySelector('[data-testid^="host-row-geo-maxmind"]'),
+    ).toBeNull();
   });
 
   it("host card renders the empty-state message when every source field is null", () => {
@@ -495,7 +511,7 @@ describe("NodeDetailDrawer", () => {
     expect(host.textContent).toContain("· no host metadata available");
   });
 
-  it("third tab is labelled `host`", () => {
+  it("host, sightings and reputation are separate tabs; host has no count", () => {
     render(
       <NodeDetailDrawer
         nodeId={NODE.id}
@@ -503,9 +519,71 @@ describe("NodeDetailDrawer", () => {
         detailOverride={HOOK_LOADED(NODE)}
       />,
     );
-    // The trigger renders a count via tab-count-host; its sibling text is the label
-    const trigger = screen.getByTestId("tab-count-host").parentElement;
-    expect(trigger?.textContent?.toLowerCase()).toContain("host");
+    const labels = screen
+      .getAllByRole("tab")
+      .map((t) => t.textContent?.trim().toLowerCase());
+    expect(labels.slice(2)).toEqual(["host", "sightings", "reputation"]);
+    expect(screen.queryByTestId("tab-count-host")).toBeNull();
+  });
+
+  it("host tab holds only host metadata", () => {
+    render(
+      <NodeDetailDrawer
+        nodeId={NODE.id}
+        onOpenChange={() => {}}
+        detailOverride={HOOK_LOADED({
+          ...NODE,
+          sightings: [
+            {
+              source: "bitnodes",
+              first_seen: "2026-12-01T00:00:00",
+              last_seen: "2026-12-15T00:00:00",
+            },
+          ],
+        })}
+        initialTab="host"
+      />,
+    );
+    expect(screen.getByTestId("card-host")).toBeTruthy();
+    expect(screen.queryByTestId("card-sightings")).toBeNull();
+    expect(screen.queryByTestId("card-reputation")).toBeNull();
+  });
+
+  describe("sightings tab", () => {
+    it("lists each source", () => {
+      render(
+        <NodeDetailDrawer
+          nodeId={NODE.id}
+          onOpenChange={() => {}}
+          detailOverride={HOOK_LOADED({
+            ...NODE,
+            sightings: [
+              {
+                source: "bitnodes",
+                first_seen: "2026-12-01T00:00:00",
+                last_seen: "2026-12-15T00:00:00",
+              },
+            ],
+          })}
+          initialTab="sightings"
+        />,
+      );
+      expect(screen.getByTestId("sighting-bitnodes")).toBeTruthy();
+    });
+
+    it("shows an empty state when no source saw the node", () => {
+      render(
+        <NodeDetailDrawer
+          nodeId={NODE.id}
+          onOpenChange={() => {}}
+          detailOverride={HOOK_LOADED({ ...NODE, sightings: [] })}
+          initialTab="sightings"
+        />,
+      );
+      expect(screen.getByTestId("card-sightings").textContent).toContain(
+        "no P2P sightings",
+      );
+    });
   });
 
   it("L402 button click reaches fetchL402Example and surfaces the challenge note", async () => {
@@ -551,15 +629,17 @@ describe("NodeDetailDrawer", () => {
           nodeId={NODE.id}
           onOpenChange={() => {}}
           detailOverride={HOOK_LOADED({ ...NODE, reputation })}
-          initialTab="host"
+          initialTab="reputation"
         />,
       );
     }
 
     it("is absent when the node was never enriched", () => {
       renderWith(null);
-      expect(screen.getByTestId("card-host")).toBeTruthy();
       expect(screen.queryByTestId("card-reputation")).toBeNull();
+      expect(screen.getByTestId("card-reputation-empty").textContent).toContain(
+        "not enriched yet",
+      );
     });
 
     it("is absent when every source failed (row exists but carries no data)", () => {
@@ -573,6 +653,9 @@ describe("NodeDetailDrawer", () => {
         sources: { abuseipdb: "error", blocklists: "error" },
       });
       expect(screen.queryByTestId("card-reputation")).toBeNull();
+      expect(screen.getByTestId("card-reputation-empty").textContent).toContain(
+        "not enriched yet",
+      );
     });
 
     it("renders an alert pill for a high abuse score", () => {
@@ -587,13 +670,17 @@ describe("NodeDetailDrawer", () => {
 
     it("renders a warn pill for a medium score", () => {
       renderWith({ ...REP, abuse_confidence_score: 30 });
-      const warn = screen.getByTestId("card-reputation").querySelector('[data-pill-kind="ABUSE"]')!;
+      const warn = screen
+        .getByTestId("card-reputation")
+        .querySelector('[data-pill-kind="ABUSE"]')!;
       expect(warn.className).toContain("text-warn");
     });
 
     it("renders an ok pill below 25", () => {
       renderWith({ ...REP, abuse_confidence_score: 3 });
-      const ok = screen.getByTestId("card-reputation").querySelector('[data-pill-kind="ABUSE"]')!;
+      const ok = screen
+        .getByTestId("card-reputation")
+        .querySelector('[data-pill-kind="ABUSE"]')!;
       expect(ok.className).toContain("text-ok");
     });
 
@@ -602,30 +689,40 @@ describe("NodeDetailDrawer", () => {
       const pills = screen
         .getByTestId("reputation-row-blocklists")
         .querySelectorAll('[data-pill-kind="BLOCKLIST"]');
-      expect(Array.from(pills).map((p) => p.textContent)).toEqual(["feodo", "spamhaus_drop"]);
+      expect(Array.from(pills).map((p) => p.textContent)).toEqual([
+        "feodo",
+        "spamhaus_drop",
+      ]);
     });
 
     it("links each blocklist pill to its public lookup page in a new tab", () => {
-      renderWith({ ...REP, blocklists: ["spamhaus_drop", "tor_exit", "firehol_level1"] });
+      renderWith({
+        ...REP,
+        blocklists: ["spamhaus_drop", "tor_exit", "firehol_level1"],
+      });
       const spamhaus = screen.getByTestId("blocklist-link-spamhaus_drop");
       expect(spamhaus.getAttribute("href")).toBe(
         "https://check.spamhaus.org/results/?query=1.2.3.4",
       );
       expect(spamhaus.getAttribute("target")).toBe("_blank");
       expect(spamhaus.getAttribute("rel")).toBe("noopener noreferrer");
-      expect(screen.getByTestId("blocklist-link-tor_exit").getAttribute("href")).toBe(
-        "https://metrics.torproject.org/rs.html#search/1.2.3.4",
-      );
-      expect(screen.getByTestId("blocklist-link-firehol_level1").getAttribute("href")).toBe(
-        "https://iplists.firehol.org/?ipset=firehol_level1",
-      );
+      expect(
+        screen.getByTestId("blocklist-link-tor_exit").getAttribute("href"),
+      ).toBe("https://metrics.torproject.org/rs.html#search/1.2.3.4");
+      expect(
+        screen
+          .getByTestId("blocklist-link-firehol_level1")
+          .getAttribute("href"),
+      ).toBe("https://iplists.firehol.org/?ipset=firehol_level1");
     });
 
     it("renders an unknown list id as a plain pill without a link", () => {
       renderWith({ ...REP, blocklists: ["some_future_list"] });
       const row = screen.getByTestId("reputation-row-blocklists");
       expect(row.querySelector("a")).toBeNull();
-      expect(row.querySelector('[data-pill-kind="BLOCKLIST"]')!.textContent).toBe("some_future_list");
+      expect(
+        row.querySelector('[data-pill-kind="BLOCKLIST"]')!.textContent,
+      ).toBe("some_future_list");
     });
 
     it("blocklist-only enrichment shows only BLOCKLISTS and ENRICHED rows", () => {
@@ -637,9 +734,15 @@ describe("NodeDetailDrawer", () => {
         blocklists: [],
       });
       const card = screen.getByTestId("card-reputation");
-      expect(card.querySelector('[data-testid="reputation-row-abuse-score"]')).toBeNull();
-      expect(card.querySelector('[data-testid="reputation-row-reports"]')).toBeNull();
-      expect(screen.getByTestId("reputation-row-blocklists").textContent).toContain("none");
+      expect(
+        card.querySelector('[data-testid="reputation-row-abuse-score"]'),
+      ).toBeNull();
+      expect(
+        card.querySelector('[data-testid="reputation-row-reports"]'),
+      ).toBeNull();
+      expect(
+        screen.getByTestId("reputation-row-blocklists").textContent,
+      ).toContain("none");
       expect(screen.getByTestId("reputation-row-enriched")).toBeTruthy();
     });
 
@@ -652,7 +755,9 @@ describe("NodeDetailDrawer", () => {
 
     it("omits the stale hint for fresh data", () => {
       renderWith(REP);
-      expect(screen.getByTestId("reputation-row-enriched").textContent).not.toContain("stale");
+      expect(
+        screen.getByTestId("reputation-row-enriched").textContent,
+      ).not.toContain("stale");
     });
   });
 
@@ -732,11 +837,14 @@ describe("NodeDetailDrawer", () => {
           nodeId={PUBLIC_NODE.id}
           onOpenChange={() => {}}
           detailOverride={HOOK_LOADED(PUBLIC_NODE)}
-          initialTab="host"
+          initialTab="reputation"
         />,
       );
       expect(screen.queryByTestId("card-banner")).toBeNull();
       expect(screen.queryByTestId("card-reputation")).toBeNull();
+      expect(screen.getByTestId("card-reputation-empty").textContent).toContain(
+        "risk token",
+      );
     });
   });
 
