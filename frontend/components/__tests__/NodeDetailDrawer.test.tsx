@@ -495,7 +495,7 @@ describe("NodeDetailDrawer", () => {
     expect(host.textContent).toContain("· no host metadata available");
   });
 
-  it("third tab is labelled `host`", () => {
+  it("host, sightings and reputation are separate tabs; host has no count", () => {
     render(
       <NodeDetailDrawer
         nodeId={NODE.id}
@@ -503,9 +503,55 @@ describe("NodeDetailDrawer", () => {
         detailOverride={HOOK_LOADED(NODE)}
       />,
     );
-    // The trigger renders a count via tab-count-host; its sibling text is the label
-    const trigger = screen.getByTestId("tab-count-host").parentElement;
-    expect(trigger?.textContent?.toLowerCase()).toContain("host");
+    const labels = screen.getAllByRole("tab").map((t) => t.textContent?.trim().toLowerCase());
+    expect(labels.slice(2)).toEqual(["host", "sightings", "reputation"]);
+    expect(screen.queryByTestId("tab-count-host")).toBeNull();
+  });
+
+  it("host tab holds only host metadata", () => {
+    render(
+      <NodeDetailDrawer
+        nodeId={NODE.id}
+        onOpenChange={() => {}}
+        detailOverride={HOOK_LOADED({
+          ...NODE,
+          sightings: [{ source: "bitnodes", first_seen: "2026-12-01T00:00:00", last_seen: "2026-12-15T00:00:00" }],
+        })}
+        initialTab="host"
+      />,
+    );
+    expect(screen.getByTestId("card-host")).toBeTruthy();
+    expect(screen.queryByTestId("card-sightings")).toBeNull();
+    expect(screen.queryByTestId("card-reputation")).toBeNull();
+  });
+
+  describe("sightings tab", () => {
+    it("lists each source", () => {
+      render(
+        <NodeDetailDrawer
+          nodeId={NODE.id}
+          onOpenChange={() => {}}
+          detailOverride={HOOK_LOADED({
+            ...NODE,
+            sightings: [{ source: "bitnodes", first_seen: "2026-12-01T00:00:00", last_seen: "2026-12-15T00:00:00" }],
+          })}
+          initialTab="sightings"
+        />,
+      );
+      expect(screen.getByTestId("sighting-bitnodes")).toBeTruthy();
+    });
+
+    it("shows an empty state when no source saw the node", () => {
+      render(
+        <NodeDetailDrawer
+          nodeId={NODE.id}
+          onOpenChange={() => {}}
+          detailOverride={HOOK_LOADED({ ...NODE, sightings: [] })}
+          initialTab="sightings"
+        />,
+      );
+      expect(screen.getByTestId("card-sightings").textContent).toContain("no P2P sightings");
+    });
   });
 
   it("L402 button click reaches fetchL402Example and surfaces the challenge note", async () => {
@@ -551,15 +597,15 @@ describe("NodeDetailDrawer", () => {
           nodeId={NODE.id}
           onOpenChange={() => {}}
           detailOverride={HOOK_LOADED({ ...NODE, reputation })}
-          initialTab="host"
+          initialTab="reputation"
         />,
       );
     }
 
     it("is absent when the node was never enriched", () => {
       renderWith(null);
-      expect(screen.getByTestId("card-host")).toBeTruthy();
       expect(screen.queryByTestId("card-reputation")).toBeNull();
+      expect(screen.getByTestId("card-reputation-empty").textContent).toContain("not enriched yet");
     });
 
     it("is absent when every source failed (row exists but carries no data)", () => {
@@ -573,6 +619,7 @@ describe("NodeDetailDrawer", () => {
         sources: { abuseipdb: "error", blocklists: "error" },
       });
       expect(screen.queryByTestId("card-reputation")).toBeNull();
+      expect(screen.getByTestId("card-reputation-empty").textContent).toContain("not enriched yet");
     });
 
     it("renders an alert pill for a high abuse score", () => {
@@ -726,17 +773,32 @@ describe("NodeDetailDrawer", () => {
       expect(screen.getByTestId("tab-count-vulns").textContent).toBe("—");
     });
 
+    it("sightings tab says the field is gated, not empty", () => {
+      render(
+        <NodeDetailDrawer
+          nodeId={PUBLIC_NODE.id}
+          onOpenChange={() => {}}
+          detailOverride={HOOK_LOADED({ ...PUBLIC_NODE, sightings: undefined })}
+          initialTab="sightings"
+        />,
+      );
+      const card = screen.getByTestId("card-sightings");
+      expect(card.textContent).toContain("require a risk token");
+      expect(card.textContent).not.toContain("no P2P sightings");
+    });
+
     it("hides the banner and reputation cards", () => {
       render(
         <NodeDetailDrawer
           nodeId={PUBLIC_NODE.id}
           onOpenChange={() => {}}
           detailOverride={HOOK_LOADED(PUBLIC_NODE)}
-          initialTab="host"
+          initialTab="reputation"
         />,
       );
       expect(screen.queryByTestId("card-banner")).toBeNull();
       expect(screen.queryByTestId("card-reputation")).toBeNull();
+      expect(screen.getByTestId("card-reputation-empty").textContent).toContain("risk token");
     });
   });
 
