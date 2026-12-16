@@ -118,6 +118,28 @@ def test_summarise(db_file):
     assert s["os"]["Linux"] == 1
 
 
+def test_tarpits_excluded_and_rules_counted():
+    """node-distro-fingerprint: a >100-port host is left out of every count;
+    rules are counted (unverified ones marked), aggregates only."""
+    def row(services, ua="/Satoshi:29.2.0/"):
+        return (8333, ua, json.dumps(services), None, None, None, None)
+
+    raspiblitz = [_svc(8333, "bitcoin"),
+                  dict(_svc(443, "https", "nginx"), http_title="RaspiBlitz No WebUI"),
+                  _svc(8080, "https"), _svc(10009, "auto")]
+    umbrel = [_svc(8333, "bitcoin"), dict(_svc(80, "http"), http_title="Umbrel")]
+    tarpit = [_svc(p, "auto") for p in range(1, 300)]
+    s = cr.summarise([row(raspiblitz), row(umbrel), row(tarpit)])
+    assert s["tarpits"] == 1
+    assert s["with_ports"] == 2
+    assert s["sig_nodes"] == {(443, 8080, 10009): 1, (80,): 1}  # no tarpit signature
+    assert s["rule_nodes"] == {"lnd-api-exposed": 1, "raspiblitz": 1, "umbrel": 1}
+    assert s["identity_fields"] == 2
+    out = cr.render(s)
+    assert "tarpits excluded (>100 open ports): 1" in out
+    assert "Umbrel *" in out and "RaspiBlitz *" not in out
+
+
 def test_summarise_empty():
     s = cr.summarise([])
     assert s["total"] == 0 and s["checked_range"] is None

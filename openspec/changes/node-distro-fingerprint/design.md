@@ -29,12 +29,13 @@ Prod data on 2026-12-16: 263 nodes have 10009 open, and 217 of them have more th
 
 **D2. Rules live in `config/node_distro_fingerprints.json` and are evaluated by a pure function.** `src/node_distro.py` exposes `fingerprint(services) -> list[rule_id]` and `is_tarpit(services, threshold) -> bool`. A rule has:
 - an `id`, a `label` and a `source` (a URL or "ground truth #103");
+- `kind`: `distro` or `exposure`;
 - `verified: bool`;
-- `match`: a list of conditions, all of which must hold.
+- `match`: a list of alternative groups; the rule matches when every condition of at least one group holds. This keeps "10009 and 8080 open, **or** an LND certificate" in one rule.
 
 A condition names a `port` (optional) and at least one of `title` / `server` / `tls_o` / `product` (case-insensitive regex), or `ports_all` (a set of open ports). A node can match several rules: "lnd-api-exposed" and "raspiblitz" are not exclusive. *Alternative:* rules hard-coded in Python. Rejected, because rules change more often than code and must stay reviewable by non-developers. This follows the same pattern as `config/advisory_overrides.json`.
 
-**D3. A port alone never establishes a distribution.** Distribution rules need a title, server or certificate condition. Port-only conditions are allowed only for the generic `lnd-api-exposed` rule, and only together with the non-tarpit guard. Without that guard, the 217 everything-open hosts would dominate.
+**D3. A port alone never establishes a distribution.** Distribution rules need a title, server or certificate condition. Port-only groups are allowed only in `exposure` rules such as the generic `lnd-api-exposed`, and only together with the non-tarpit guard. Without that guard, the 217 everything-open hosts would dominate.
 
 **D4. Tarpit threshold is 100 distinct open ports, configurable.** The setting is `FINGERPRINT_TARPIT_PORTS`. Prod shows a clear gap: 10009 hosts have either ≤30 ports or >100. The threshold sits in that gap, not tuned to a single count. The co-exposure report uses the same function and reports the excluded count.
 

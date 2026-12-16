@@ -18,7 +18,7 @@ When the scanner shapes a Shodan host object into the enrichment payload, each e
 
 ### Requirement: Config-driven fingerprint rules
 
-Distribution and exposure rules SHALL live in `config/node_distro_fingerprints.json`. Each rule has an `id`, a `label`, a `source` (a URL, or a reference to recorded ground truth), a `verified` boolean and a list of `match` conditions that SHALL all hold. A pure function SHALL return the ids of every rule a node's services satisfy, and a node MAY match several rules. A rule that identifies a distribution SHALL include at least one title, server, certificate or product condition: an open port alone SHALL NOT establish a distribution.
+Distribution and exposure rules SHALL live in `config/node_distro_fingerprints.json`. Each rule has an `id`, a `label`, a `source` (a URL, or a reference to recorded ground truth), a `kind` (`distro` or `exposure`), a `verified` boolean and `match`, a list of alternative condition groups: the rule matches when every condition of at least one group holds. A pure function SHALL return the ids of every rule a node's services satisfy, and a node MAY match several rules. Every group of a `distro` rule SHALL include at least one title, server, certificate or product condition: an open port alone SHALL NOT establish a distribution.
 
 #### Scenario: RaspiBlitz ground truth matches
 - **WHEN** the services of the RaspiBlitz fixture from issue #103 are fingerprinted (80/443 nginx with title "RaspiBlitz No WebUI", 8080 LND REST, 10009 LND gRPC)

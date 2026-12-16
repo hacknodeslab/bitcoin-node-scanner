@@ -256,10 +256,12 @@ def get_series(
 ATTRIBUTION_MAXMIND = "MaxMind GeoLite2 (https://www.maxmind.com/en/geolite2)"
 ATTRIBUTION_BITNODES = "bitnod.es (ayeowch/bitnodes crawler)"
 ATTRIBUTION_PEER_SOURCES = "alt-bitnodes / peer-observer connectivity exports (own peer sources)"
+ATTRIBUTION_SHODAN = "Shodan host data (https://www.shodan.io), aggregated"
 
 _MAP_ATTRIBUTION = {
     "version_dist": [ATTRIBUTION_BITNODES, ATTRIBUTION_PEER_SOURCES],
     "client_dist": [ATTRIBUTION_BITNODES, ATTRIBUTION_PEER_SOURCES],
+    "distro_dist": [ATTRIBUTION_SHODAN, ATTRIBUTION_BITNODES, ATTRIBUTION_PEER_SOURCES],
     "asn_top10": [ATTRIBUTION_MAXMIND],
     "country_top10": [ATTRIBUTION_MAXMIND],
 }

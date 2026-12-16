@@ -29,6 +29,7 @@ from src.analyzer import (
     node_has_exposed_rpc,
 )
 from src.node_identity import EVIDENCE_UNVERIFIED, EVIDENCE_VERIFIED, core_version, rpc_evidence
+from src.node_distro import service_identity_fields
 
 # Load environment variables from .env file
 load_dotenv(find_dotenv(), override=True)
@@ -389,6 +390,7 @@ class BitcoinNodeScanner:
                     'service': service.get('_shodan', {}).get('module', ''),
                     'product': service.get('product', ''),
                     'version': service.get('version', ''),
+                    **service_identity_fields(service),
                 }
                 for service in host.get('data', [])
             ],

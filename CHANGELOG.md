@@ -9,6 +9,18 @@ API and data model may still change between minor versions.
 
 ### Added
 
+- Node distribution fingerprints (openspec `node-distro-fingerprint`).
+  - Shodan host lookups now keep each service's HTTP title and server and
+    its TLS certificate subject and issuer. They were already received, so
+    this costs no extra credits; they are token-gated with `open_ports`.
+  - Config-driven rules (`config/node_distro_fingerprints.json`) recognise
+    `raspiblitz` and `lnd-api-exposed` (verified), plus unverified
+    Umbrel/myNode/Start9/BTCPay/Nodl.
+  - Tarpit hosts (more than `FINGERPRINT_TARPIT_PORTS`, default 100, open
+    ports) are excluded.
+  - The daily snapshot gains `distro_dist`, `distro_base`, `tarpit_count`
+    and `distro_fields_coverage`, served as the public `distro_dist` map
+    series. The co-exposure report excludes tarpits and counts every rule.
 - Node implementation (`client`: core / knots / btcd / bcoin / other) derived
   from the P2P user agent: public in the node payload, `client=` filter in the
   API and the query bar, a KNOTS/BTCD/BCOIN pill in the explorer, and an
