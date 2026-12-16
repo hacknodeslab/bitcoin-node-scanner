@@ -5,7 +5,8 @@ import re
 from typing import Iterable, List, Optional, Set, Tuple
 
 from ..db.models import CVEEntry as CVEEntryModel
-from ..node_identity import core_version
+from ..knots_fixes import knots_fixed
+from ..node_identity import core_version, knots_build
 from ..utils import parse_version_number
 
 logger = logging.getLogger(__name__)
@@ -170,7 +171,13 @@ class CVEMatcher:
         service-agnostic (``0.6`` for SimpleHTTPServer, the protocol version
         ``70016`` for Bitcoin nodes). Non-Core nodes get no Core CVEs.
         """
-        return self.matches_for(core_version(user_agent, banner))
+        matches = self.matches_for(core_version(user_agent, banner))
+        # Knots shipped some fixes on bases Core still lists as affected
+        # (config/knots_fixes.json, #134): drop those for a fixed Knots build.
+        kb = knots_build(user_agent, banner) if matches else None
+        if kb:
+            matches = {c for c in matches if not knots_fixed(c, *kb)}
+        return matches
 
     @property
     def cve_count(self) -> int:

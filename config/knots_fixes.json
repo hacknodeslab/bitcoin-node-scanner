@@ -1,0 +1,9 @@
+{
+  "_comment": "Issue #134. Core advisories where Bitcoin Knots shipped the fix in a release whose base version Core still lists as affected. A Knots node is not affected when its (base version, Knots build) is at or after `fixed_from` (\"<base>/<build>\"). Ordering is by base version first, then build. Only list a CVE with a Knots release-notes citation in `source`. Otherwise Knots is judged on its base version, like Core.",
+  "fixes": {
+    "CVE-2025-46598": {
+      "fixed_from": "29.2.0/20251110",
+      "source": "Bitcoin Knots v29.2.knots20251110 release notes: 'The low severity service degradation vulnerability CVE-2025-46598 has been fixed.' https://github.com/bitcoinknots/bitcoin/releases/tag/v29.2.knots20251110 (Core fixed it only in 30.0)."
+    }
+  }
+}

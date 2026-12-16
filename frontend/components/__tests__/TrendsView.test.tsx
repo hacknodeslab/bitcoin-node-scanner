@@ -590,6 +590,55 @@ describe("compare card: severity colours and drill-down (#83)", () => {
   });
 });
 
+describe("cve exposure card: implementation split (#134)", () => {
+  beforeEach(() => {
+    window.history.replaceState(null, "", "/");
+    failingMetric = null;
+    exposureResult = { exposure: exposureOut, error: null, isLoading: false };
+    netResults = {};
+    cveResults = {};
+    catalogItems = [cveItem("CVE-2025-62861", "bitcoincore")];
+    catalogError = null;
+    catalogLoading = false;
+    compareUnavailable = [];
+  });
+
+  it("switches the lines from networks to core and knots", () => {
+    netResults = { clearnet: { exposure: exposureOut, error: null, isLoading: false } };
+    render(<TrendsView />);
+    const card = screen.getByTestId("chart-card-cve exposure (reachable core)");
+    expect(within(card).getAllByText("clearnet").length).toBeGreaterThan(0);
+    fireEvent.change(screen.getByTestId("cve-split"), { target: { value: "impl" } });
+    expect(new URLSearchParams(window.location.search).get("split")).toBe("impl");
+    expect(within(card).getAllByText("knots").length).toBeGreaterThan(0);
+    expect(within(card).getAllByText("all implementations").length).toBeGreaterThan(0);
+    expect(within(card).queryAllByText("clearnet")).toHaveLength(0);
+  });
+
+  it("explains the Knots correction when the CVE has one", () => {
+    exposureResult = {
+      exposure: {
+        ...exposureOut,
+        knots_fix: { fixed_from: "29.2.0/20251110", applied_from: "2026-12-05" },
+      },
+      error: null,
+      isLoading: false,
+    };
+    render(<TrendsView />);
+    const note = screen.getByTestId("cve-knots-fix");
+    expect(note.textContent).toContain("Knots ≥ 29.2.0/20251110");
+    expect(note.textContent).toContain("from 2026-12-05");
+    // applied_from inside the window gets its own marker
+    const card = screen.getByTestId("chart-card-cve exposure (reachable core)");
+    expect(card.textContent).toContain("knots builds counted");
+  });
+
+  it("no Knots note for CVEs without a Knots fix", () => {
+    render(<TrendsView />);
+    expect(screen.queryByTestId("cve-knots-fix")).toBeNull();
+  });
+});
+
 describe("csv builders", () => {
   const dates = ["2026-12-04", "2026-12-05"];
   const totalLine = { label: "all networks", exp: exposureOut };

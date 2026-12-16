@@ -341,6 +341,11 @@ class CveExposureOut(BaseModel):
     matchable: bool
     catalog_version: Optional[str] = None
     warning: Optional[str] = None
+    # Implementation the series is restricted to (#134); None = all.
+    client: Optional[str] = None
+    # Knots fixed this CVE on a base Core lists as affected (#134): the
+    # first fixed Knots build and the first day the correction applies.
+    knots_fix: Optional[Dict[str, Optional[str]]] = None
     points: List[CveExposurePoint]
 
 
@@ -354,12 +359,19 @@ def get_cve_exposure(
     network: Annotated[Optional[NetworkFilter], Query()] = None,
     include_nvd_only: Annotated[bool, Query(
         description="Serve NVD-only entries (erratic ranges) with a warning")] = False,
+    client: Annotated[Optional[Literal["core", "knots"]], Query(
+        description="Only this implementation (#134); not combinable with network")] = None,
 ):
     from fastapi import HTTPException
 
     from ...db.cve_exposure import exposure_series
 
-    result = exposure_series(db, cve.strip(), days, network, include_nvd_only)
+    if client is not None and network is not None:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "client and network cannot be combined"},
+        )
+    result = exposure_series(db, cve.strip(), days, network, include_nvd_only, client)
     if result is None:
         raise HTTPException(
             status_code=404,

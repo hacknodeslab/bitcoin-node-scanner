@@ -15,7 +15,7 @@ Pure functions, no I/O: the scanner, the importers and the DB backfills all
 call these so their answers cannot drift apart.
 """
 import re
-from typing import Optional
+from typing import Optional, Tuple
 
 RPC_PORT = 8332
 
@@ -66,6 +66,27 @@ def stored_core_version(user_agent: Optional[str], banner: Optional[str] = None)
 # Implementations we name; anything else with a user-agent is "other".
 CLIENTS = ("core", "knots", "btcd", "bcoin", "other")
 _KNOTS_RE = re.compile(r"/Knots:|\.knots\d", re.IGNORECASE)
+
+
+# Knots build marker after the base version: "/Satoshi:29.2.0/Knots:20251110/"
+# (also "…/Knots:20260508rc4/", "…/Knots:20251110+bip110-v0.1/") or the older
+# "/Satoshi:29.1.knots20250903/". The 8 digits identify the Knots release line
+# (several releases share one, e.g. 29.3–29.5.1 all say 20260508), so a build
+# is ordered by (base version, build) — never by the date alone (#134).
+_KNOTS_BUILD_RE = re.compile(r"/Knots:(\d{8})|\.knots(\d{8})", re.IGNORECASE)
+
+
+def knots_build(user_agent: Optional[str], banner: Optional[str] = None) -> Optional[Tuple[str, str]]:
+    """``(base_version, build)`` for a Knots node, e.g. ``("29.2.0", "20251110")``;
+    None for anything else or when either part is missing."""
+    ua = _identity_user_agent(user_agent, banner)
+    if not ua or client_family(ua) != "knots":
+        return None
+    base = core_version(ua, None)
+    m = _KNOTS_BUILD_RE.search(ua)
+    if not base or not m:
+        return None
+    return base, (m.group(1) or m.group(2))
 
 
 def _identity_user_agent(user_agent: Optional[str], banner: Optional[str]) -> str:

@@ -227,6 +227,15 @@ class TestCveExposure:
         assert body["points"][1] == {"date": "2026-12-05", "affected_pct": 60.0,
                                      "reachable_core": 5}
 
+    def test_client_and_network_cannot_combine(self, client, db_session):
+        """#134: the per-implementation split is over all networks only."""
+        r = client.get("/api/v1/stats/series/cve-exposure?cve=CVE-2025-62861&client=core&network=ipv4")
+        assert r.status_code == 400
+
+    def test_unknown_client_422(self, client, db_session):
+        r = client.get("/api/v1/stats/series/cve-exposure?cve=CVE-2025-62861&client=btcd")
+        assert r.status_code == 422
+
     def test_unknown_cve_404(self, client, db_session):
         resp = client.get("/api/v1/stats/series/cve-exposure?cve=CVE-0000-00000")
         assert resp.status_code == 404

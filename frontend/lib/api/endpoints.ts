@@ -146,9 +146,10 @@ export function getCveExposure(
   cve: string,
   days = 90,
   network?: string,
+  client?: "core" | "knots",
 ): Promise<CveExposureOut> {
   return request<CveExposureOut>("GET", "/stats/series/cve-exposure", {
-    query: { cve, days, ...(network ? { network } : {}) },
+    query: { cve, days, ...(network ? { network } : {}), ...(client ? { client } : {}) },
   });
 }
 
