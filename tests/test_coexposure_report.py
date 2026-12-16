@@ -133,11 +133,24 @@ def test_tarpits_excluded_and_rules_counted():
     assert s["tarpits"] == 1
     assert s["with_ports"] == 2
     assert s["sig_nodes"] == {(443, 8080, 10009): 1, (80,): 1}  # no tarpit signature
-    assert s["rule_nodes"] == {"lnd-api-exposed": 1, "raspiblitz": 1, "btcpay": 1}
+    assert s["rule_nodes"] == {"lnd-port-pair": 1, "raspiblitz": 1, "btcpay": 1}
     assert s["identity_fields"] == 2
     out = cr.render(s)
     assert "tarpits excluded (>100 open ports): 1" in out
     assert "BTCPay Server *" in out and "RaspiBlitz *" not in out
+
+
+def test_tarpit_threshold_read_from_dotenv(tmp_path, monkeypatch):
+    """CodeRabbit #137: the standalone report honours .env like DATABASE_URL."""
+    monkeypatch.delenv("FINGERPRINT_TARPIT_PORTS", raising=False)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".env").write_text("FINGERPRINT_TARPIT_PORTS=2\n")
+    three = (8333, "/Satoshi:29.2.0/", json.dumps([_svc(p, "auto") for p in (1, 2, 3)]),
+             None, None, None, None)
+    s = cr.summarise([three], rules=[])
+    assert s["tarpits"] == 1 and s["tarpit_threshold"] == 2
+    monkeypatch.setenv("FINGERPRINT_TARPIT_PORTS", "50")   # environment wins
+    assert cr.summarise([three], rules=[])["tarpits"] == 0
 
 
 def test_summarise_empty():

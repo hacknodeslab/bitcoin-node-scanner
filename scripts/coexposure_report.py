@@ -138,7 +138,9 @@ def summarise(rows: Iterable[tuple], rules: Optional[list] = None) -> dict:
     rows = list(rows)
     if rules is None:
         rules = node_distro.load_rules()
-    threshold = node_distro.tarpit_threshold()
+    threshold = node_distro.tarpit_threshold(
+        os.environ.get("FINGERPRINT_TARPIT_PORTS")
+        or _dotenv_value("FINGERPRINT_TARPIT_PORTS", Path.cwd() / ".env"))
     with_ports, tarpits = [], 0
     for r in rows:
         if not r[2]:

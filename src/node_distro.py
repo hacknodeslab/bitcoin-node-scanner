@@ -69,21 +69,33 @@ def service_identity_fields(service: Dict[str, Any]) -> Dict[str, str]:
     return out
 
 
-def tarpit_threshold() -> int:
-    raw = os.environ.get("FINGERPRINT_TARPIT_PORTS", "").strip()
+def tarpit_threshold(raw: Optional[str] = None) -> int:
+    """FINGERPRINT_TARPIT_PORTS from `raw` (e.g. read from .env by the
+    standalone report) or the environment; default for missing/invalid."""
+    if raw is None:
+        raw = os.environ.get("FINGERPRINT_TARPIT_PORTS", "")
     try:
-        value = int(raw)
+        value = int(str(raw).strip())
     except ValueError:
         return DEFAULT_TARPIT_PORTS
     return value if value > 0 else DEFAULT_TARPIT_PORTS
 
 
+def _valid_port(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def _services(services: Optional[Iterable[Any]]) -> List[Dict[str, Any]]:
-    return [s for s in (services or []) if isinstance(s, dict)]
+    """Service entries with an integer port; malformed entries (a list or a
+    string as port, non-objects) are dropped so they can never break a
+    snapshot."""
+    if not isinstance(services, (list, tuple)):
+        return []
+    return [s for s in services if isinstance(s, dict) and _valid_port(s.get("port"))]
 
 
 def open_ports(services: Optional[Iterable[Any]]) -> set:
-    return {s.get("port") for s in _services(services) if isinstance(s.get("port"), int)}
+    return {s["port"] for s in _services(services)}
 
 
 def is_tarpit(services: Optional[Iterable[Any]], threshold: Optional[int] = None) -> bool:
@@ -142,12 +154,15 @@ def _compile_rule(raw: Any) -> Dict[str, Any]:
         if kind == "distro" and not any(c["text"] for c in conds):
             raise RuleError(f"{rid}: a distro group needs a title, server, certificate or product condition")
         compiled_groups.append(conds)
+    verified = raw.get("verified", False)
+    if not isinstance(verified, bool):
+        raise RuleError(f"{rid}: verified must be true or false")
     return {
         "id": rid,
         "label": str(raw.get("label") or rid),
         "kind": kind,
         "source": str(raw["source"]),
-        "verified": bool(raw.get("verified", False)),
+        "verified": verified,
         "groups": compiled_groups,
     }
 
@@ -171,7 +186,10 @@ def _condition_holds(cond: Dict[str, Any], services: List[Dict[str, Any]], ports
     for svc in services:
         if "port" in cond and svc.get("port") not in cond["port"]:
             continue
-        if all(any(rx.search(str(svc.get(field) or "")) for field in TEXT_KEYS[key])
+        # A text condition needs a recorded, non-empty field: an absent title
+        # must not satisfy a pattern such as "^$".
+        if all(any(isinstance(svc.get(field), str) and svc[field] and rx.search(svc[field])
+                   for field in TEXT_KEYS[key])
                for key, rx in texts.items()):
             return True
     return False

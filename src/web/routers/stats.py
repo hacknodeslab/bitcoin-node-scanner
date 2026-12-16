@@ -265,8 +265,9 @@ _MAP_ATTRIBUTION = {
     "asn_top10": [ATTRIBUTION_MAXMIND],
     "country_top10": [ATTRIBUTION_MAXMIND],
 }
-# The bulk export payload contains both geo maps and version_dist.
-_EXPORT_ATTRIBUTION = [ATTRIBUTION_MAXMIND, ATTRIBUTION_BITNODES]
+# The bulk export payload contains both geo maps, version_dist and the
+# Shodan-derived distribution counts (distro_dist).
+_EXPORT_ATTRIBUTION = [ATTRIBUTION_MAXMIND, ATTRIBUTION_BITNODES, ATTRIBUTION_SHODAN]
 
 NetworkFilter = Literal["ipv4", "ipv6", "onion", "i2p", "cjdns", "clearnet"]
 

@@ -55,7 +55,7 @@ def _distro_counts(session: Session, reach_cutoff: str) -> Optional[Dict]:
     node-distro-fingerprint): reachable nodes with Shodan service data,
     tarpits excluded, verified rules only, no zero entries. None (keys left
     out) if the rules cannot be loaded — a bad config must not break the
-    snapshot."""
+    snapshot — or if no base node carries identity fields yet."""
     try:
         rules = [r for r in load_rules() if r["verified"]]
     except Exception as exc:
@@ -82,6 +82,12 @@ def _distro_counts(session: Session, reach_cutoff: str) -> Optional[Dict]:
         if has_identity_fields(services):
             coverage += 1
         dist.update(fingerprint(services, rules, threshold))
+    if coverage == 0:
+        # No base node carries a title, server or certificate yet: either the
+        # DB predates this feature (a backfill from an old backup) or no
+        # host has been looked up since the deploy. Leave the keys out so the
+        # history starts with real evidence, never with a port-only count.
+        return None
     return {
         "distro_dist": dict(dist.most_common()),
         "distro_base": base,

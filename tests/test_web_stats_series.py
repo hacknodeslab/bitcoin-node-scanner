@@ -315,6 +315,8 @@ class TestSnapshotsExport:
         assert any("MaxMind GeoLite2" in a for a in body["attribution"])
         assert any("bitnod.es (ayeowch/bitnodes crawler)" in a
                    for a in body["attribution"])
+        # node-distro-fingerprint: the payload carries Shodan-derived counts.
+        assert any("Shodan" in a for a in body["attribution"])
 
     def test_cache_control_header(self, client, db_session):
         resp = client.get("/api/v1/stats/snapshots")
