@@ -139,6 +139,7 @@ class TestSnapshotAndSeries:
         assert total["points"][-1]["affected_pct"] == 40.0
         assert total["knots_fix"] == {"fixed_from": "29.2.0/20251110",
                                       "applied_from": "2026-12-16"}
+        assert total["points"][-1]["knots_corrected"] is True
         ipv4 = exposure_series(db_session, "CVE-2025-46598", days=90, network="ipv4")
         assert ipv4["points"][-1]["affected_pct"] == 50.0        # 2 of 4 clearnet
         onion = exposure_series(db_session, "CVE-2025-46598", days=90, network="onion")
@@ -198,5 +199,6 @@ class TestSnapshotAndSeries:
         db_session.commit()
         r = exposure_series(db_session, "CVE-2025-46598", days=90)
         assert r["points"][0]["affected_pct"] == 50.0
+        assert r["points"][0]["knots_corrected"] is False
         assert r["knots_fix"]["applied_from"] is None
 

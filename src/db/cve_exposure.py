@@ -185,10 +185,16 @@ def exposure_series(
             # Defensive: a build can only be subtracted if its node was
             # counted (the snapshot guarantees it); never report below zero.
             affected = max(affected, 0)
-        points.append({
+        point = {
             "date": date,
             "affected_pct": round(100.0 * affected / reachable_core, 1),
             "reachable_core": reachable_core,
-        })
+        }
+        if applies_knots:
+            # Per point: coverage need not be contiguous (a backfill can add
+            # builds to an older day), so applied_from alone cannot say which
+            # days carry the Knots correction.
+            point["knots_corrected"] = builds is not None
+        points.append(point)
     result["points"] = points
     return result

@@ -12,7 +12,7 @@ from typing import Annotated, Dict, List, Literal, Optional, Union
 
 from fastapi import APIRouter, Depends, Query, Response
 from ..auth import require_api_key
-from pydantic import BaseModel
+from pydantic import BaseModel, model_serializer
 from sqlalchemy.orm import Session
 
 from ...db.analysis import compute_summary_statistics
@@ -322,6 +322,16 @@ class CveExposurePoint(BaseModel):
     # None when the day has no reachable Core node with a known version.
     affected_pct: Optional[float] = None
     reachable_core: int
+    # Only for CVEs with a Knots fix (#134): whether this day's snapshot let
+    # the series take fixed Knots builds out. Omitted otherwise.
+    knots_corrected: Optional[bool] = None
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_flag(self, handler):
+        data = handler(self)
+        if data.get("knots_corrected") is None:
+            data.pop("knots_corrected", None)
+        return data
 
 
 class CveExposureOut(BaseModel):
