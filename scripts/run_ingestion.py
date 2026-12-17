@@ -4,7 +4,7 @@ Stages, in order: fetch-peers (alt-bitnodes, bitnod.es, peer-observer; only
 sightings within PEER_FRESH_HOURS) → backup → import-sightings (nodes straight
 from P2P handshakes, overlay networks included, no Shodan) → Shodan --ips scan
 of the fresh clearnet candidates (source tag peer-sightings) → db-import →
-db-reclassify → db-link-cves → enrich-geo → db-enrich-ips → daily-snapshot →
+db-reclassify → refresh-cves → db-link-cves → enrich-geo → db-enrich-ips → daily-snapshot →
 freshness report (openspec peer-observer-altbitnodes-merge,
 add-aggregated-time-series). Each stage logs its outcome;
 dependents are skipped when their input stage failed, independent stages
@@ -13,7 +13,9 @@ flock on output/logs/.ingestion.lock makes overlapping timer fires skip
 instead of stack. Before import-sightings, the SQLite DB is copied to backups/
 for rollback. db-reclassify recomputes risk_level / has_exposed_rpc with the
 current rules so stored nodes stay coherent when the rules change (no-op
-when nothing changed).
+when nothing changed). refresh-cves refreshes the NVD + bitcoincore.org
+catalog when it is older than REFRESH_CVES_MAX_AGE_HOURS (one NVD request);
+it is non-fatal, so an NVD outage leaves yesterday's catalog in place.
 
 The identical chain can be launched manually for backfills (--full ignores
 the INGESTION_MAX_IPS cap).
@@ -66,6 +68,8 @@ def _now() -> datetime:
 # a scanner stuck outside its lookup loop.
 DEFAULT_SCAN_MINUTES = 100
 SCAN_BACKSTOP_MINUTES = 10
+# refresh-cves refreshes the CVE catalog when it is older than this (hours).
+REFRESH_CVES_MAX_AGE_HOURS = 12
 # Upper bound for INGESTION_SCAN_MINUTES: scan + backstop must leave the stages
 # before the scan (fetch, import-sightings) and after it room inside the
 # unit's 180 minutes.
@@ -278,6 +282,17 @@ def run(dry_run: bool = False, full: bool = False, now=None) -> int:
         # the freshly recomputed classification (no-op when rules are
         # unchanged and no old nodes need repair).
         stage("db-reclassify", _py("-m", DB_CLI, "db-reclassify"))
+        # CVE catalog refresh (the public API never refreshes it). 12 h, not
+        # the 24 h TTL: runs are ~24 h apart and a run whose scan finished
+        # sooner than yesterday's would otherwise find the cache "fresh" and
+        # skip every other day. Non-fatal: on an NVD outage the stale catalog
+        # stays and db-link-cves still runs on it.
+        cves_ok = stage("refresh-cves",
+                        _py(str(REPO / "scripts" / "refresh_nvd.py"),
+                            "--max-age-hours", str(REFRESH_CVES_MAX_AGE_HOURS)))
+        if not cves_ok:
+            results[-1].skipped = True
+            logger.warning("CVE catalog refresh failed; linking on the cached catalog")
         stage("db-link-cves", _py("-m", DB_CLI, "db-link-cves"))
         stage("enrich-geo", _py("-m", DB_CLI, "enrich-geo"))
         stage("db-enrich-ips", _py("-m", DB_CLI, "db-enrich-ips"))
