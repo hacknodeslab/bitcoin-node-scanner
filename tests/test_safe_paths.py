@@ -6,6 +6,8 @@ import pytest
 
 from src.safe_paths import (
     UnsafePathError,
+    safe_backup_dir,
+    safe_backup_file,
     safe_input_file,
     safe_input_write,
     safe_output_dir,
@@ -17,11 +19,19 @@ from src.safe_paths import (
 @pytest.fixture
 def roots(tmp_path, monkeypatch):
     inp, out, outside = tmp_path / "data", tmp_path / "output", tmp_path / "elsewhere"
-    for d in (inp, out, outside):
+    backups = tmp_path / "backups"
+    for d in (inp, out, outside, backups):
         d.mkdir()
     monkeypatch.setenv("INPUT_DIR", str(inp))
     monkeypatch.setenv("OUTPUT_DIR", str(out))
+    monkeypatch.setenv("BACKUP_DIR", str(backups))
     return inp, out, outside
+
+
+@pytest.fixture
+def backup_roots(roots, tmp_path):
+    _, _, outside = roots
+    return tmp_path / "backups", outside
 
 
 class TestSafePaths:
@@ -87,6 +97,53 @@ class TestSafePaths:
         assert safe_output_dir(str(out)) == out.resolve()
         with pytest.raises(UnsafePathError):
             safe_output_dir(str(outside))
+
+    def test_backup_file_allowed_and_confined(self, backup_roots, monkeypatch):
+        backups, outside = backup_roots
+        good = backups / "bitcoin_scanner-20261203T060000.db"
+        good.write_bytes(b"sqlite")
+        (outside / "secret.db").write_bytes(b"secret")
+
+        assert safe_backup_file(str(good)) == good.resolve()
+        monkeypatch.chdir(backups.parent)
+        assert safe_backup_file("backups/bitcoin_scanner-20261203T060000.db") == good.resolve()
+
+        with pytest.raises(UnsafePathError, match="BACKUP_DIR"):
+            safe_backup_file(str(outside / "secret.db"))
+        with pytest.raises(UnsafePathError, match="BACKUP_DIR"):
+            safe_backup_file(str(backups / ".." / "elsewhere" / "secret.db"))
+
+        escape = backups / "escape.db"
+        escape.symlink_to(outside / "secret.db")
+        with pytest.raises(UnsafePathError, match="BACKUP_DIR"):
+            safe_backup_file(str(escape))
+
+        with pytest.raises(FileNotFoundError):
+            safe_backup_file(str(backups / "missing.db"))
+        with pytest.raises(UnsafePathError, match="regular file"):
+            safe_backup_file(str(backups))
+        with pytest.raises(UnsafePathError, match="larger"):
+            safe_backup_file(str(good), max_bytes=2)
+
+    def test_backup_dir_allowed_and_confined(self, backup_roots):
+        backups, outside = backup_roots
+        sub = backups / "daily"
+        sub.mkdir()
+        (backups / "notadir.db").write_bytes(b"x")
+        escape_dir = backups / "escape_dir"
+        escape_dir.symlink_to(outside)
+
+        assert safe_backup_dir(str(backups)) == backups.resolve()
+        assert safe_backup_dir(str(sub)) == sub.resolve()
+
+        with pytest.raises(UnsafePathError, match="BACKUP_DIR"):
+            safe_backup_dir(str(outside))
+        with pytest.raises(UnsafePathError, match="BACKUP_DIR"):
+            safe_backup_dir(str(backups / ".." / "elsewhere"))
+        with pytest.raises(UnsafePathError, match="BACKUP_DIR"):
+            safe_backup_dir(str(escape_dir))
+        with pytest.raises(UnsafePathError, match="not a directory"):
+            safe_backup_dir(str(backups / "notadir.db"))
 
 
 class TestEntryPointsRefuseOutsidePaths:
@@ -190,3 +247,100 @@ class TestDbExportAndImportCommands:
             assert cmd_import(argparse.Namespace(file=str(out / "nodes.json"))) == 0
         argv = run.call_args.args[0]
         assert argv[-2:] == ["--", str((out / "nodes.json").resolve())]
+
+
+class TestDbSnapshotBackupConfinement:
+    @staticmethod
+    def _make_sqlite_backup(path):
+        from datetime import datetime
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import sessionmaker
+        from src.db.models import Base, Node
+
+        engine = create_engine(f"sqlite:///{path}")
+        Base.metadata.create_all(engine)
+        session = sessionmaker(bind=engine)()
+        now = datetime(2026, 12, 5, 12, 0, 0)
+        session.add(Node(ip="1.1.1.1", port=8333, network="ipv4",
+                         user_agent="/Satoshi:29.1/",
+                         first_seen=now, last_seen=now, last_reachable_at=now))
+        session.commit()
+        session.close()
+        engine.dispose()
+
+    def _run_snapshot(self, db_session, **kwargs):
+        import argparse
+        from contextlib import contextmanager
+        from unittest.mock import patch
+        from src.db.cli import cmd_snapshot
+
+        defaults = {"date": None, "from_db": None, "backfill": None}
+        defaults.update(kwargs)
+
+        @contextmanager
+        def _session():
+            yield db_session
+
+        with patch("src.db.cli.is_database_configured", return_value=True), \
+             patch("src.db.cli.init_db"), \
+             patch("src.db.cli.get_db_session", _session):
+            return cmd_snapshot(argparse.Namespace(**defaults))
+
+    def test_from_db_refuses_outside_traversal_and_symlink(
+        self, backup_roots, db_session, capsys
+    ):
+        from src.db.models import DailySnapshot
+
+        backups, outside = backup_roots
+        outside_db = outside / "bitcoin_scanner-20261203T060000.db"
+        self._make_sqlite_backup(outside_db)
+        symlink_db = backups / "bitcoin_scanner-20261203T060000.db"
+        symlink_db.symlink_to(outside_db)
+
+        for candidate in (
+            str(outside_db),
+            str(backups / ".." / "elsewhere" / outside_db.name),
+            str(symlink_db),
+        ):
+            rc = self._run_snapshot(
+                db_session, date="2026-12-03", from_db=candidate
+            )
+            assert rc == 1
+            out = capsys.readouterr().out
+            assert "outside" in out and "BACKUP_DIR" in out
+
+        assert db_session.query(DailySnapshot).count() == 0
+
+    def test_backfill_refuses_outside_dir_and_traversal(
+        self, backup_roots, db_session, capsys
+    ):
+        from src.db.models import DailySnapshot
+
+        backups, outside = backup_roots
+        self._make_sqlite_backup(outside / "bitcoin_scanner-20261203T060000.db")
+
+        for candidate in (str(outside), str(backups / ".." / "elsewhere")):
+            rc = self._run_snapshot(db_session, backfill=candidate)
+            assert rc == 1
+            out = capsys.readouterr().out
+            assert "outside" in out and "BACKUP_DIR" in out
+
+        assert db_session.query(DailySnapshot).count() == 0
+
+    def test_backfill_rejects_escaping_symlink_entry(
+        self, backup_roots, db_session, capsys
+    ):
+        from src.db.models import DailySnapshot
+
+        backups, outside = backup_roots
+        outside_db = outside / "bitcoin_scanner-20261203T060000.db"
+        self._make_sqlite_backup(outside_db)
+        (backups / "bitcoin_scanner-20261203T060000.db").symlink_to(outside_db)
+
+        rc = self._run_snapshot(db_session, backfill=str(backups))
+        assert rc == 0
+        out = capsys.readouterr().out
+        assert "Inserted:            0" in out
+        assert "Errors:              1" in out
+        assert "outside" in out
+        assert db_session.query(DailySnapshot).count() == 0

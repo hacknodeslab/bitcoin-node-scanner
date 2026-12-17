@@ -202,9 +202,14 @@ def cmd_snapshot(args):
 
         if args.backfill:
             from src.db.snapshot_backfill import backfill_snapshots
-            report = backfill_snapshots(
-                session, args.backfill,
-                compute_fn=compute_snapshot_values, write_fn=upsert_snapshot)
+            from src.safe_paths import UnsafePathError
+            try:
+                report = backfill_snapshots(
+                    session, args.backfill,
+                    compute_fn=compute_snapshot_values, write_fn=upsert_snapshot)
+            except (UnsafePathError, FileNotFoundError) as exc:
+                print(f"Error: {exc}")
+                return 1
             print("=" * 50)
             print("SNAPSHOT BACKFILL COMPLETE")
             print("=" * 50)
@@ -230,6 +235,7 @@ def _snapshot_from_backup(session, args, compute_fn, write_fn) -> int:
     backup and insert it only if that date has no row yet (additive)."""
     from src.db.models import DailySnapshot
     from src.db.snapshot_backfill import compute_from_backup
+    from src.safe_paths import UnsafePathError
 
     try:
         day = datetime.strptime(args.date, "%Y-%m-%d").strftime("%Y-%m-%d")
@@ -244,6 +250,9 @@ def _snapshot_from_backup(session, args, compute_fn, write_fn) -> int:
         return 0
     try:
         values = compute_from_backup(args.from_db, compute_fn, day)
+    except (UnsafePathError, FileNotFoundError) as exc:
+        print(f"Error: cannot read backup: {exc}")
+        return 1
     except (OSError, ValueError) as exc:
         print(f"Error: cannot read backup: {exc}")
         return 1
