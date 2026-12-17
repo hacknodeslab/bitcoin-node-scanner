@@ -29,7 +29,9 @@ os.environ["WEB_API_KEY"] = "integration-test-key"
 os.environ["DATABASE_URL"] = "sqlite://"
 
 API_KEY = "integration-test-key"
+ADMIN_API_KEY = "integration-admin-key"
 HEADERS = {"X-API-Key": API_KEY}
+ADMIN_HEADERS = {"X-API-Key": ADMIN_API_KEY}
 RISK_HEADERS = {"X-API-Key": "risk-token"}
 
 
@@ -38,6 +40,7 @@ def _pin_api_key(monkeypatch):
     # Another module's import can re-run load_dotenv(override=True) and clobber
     # WEB_API_KEY before these tests run; pin it per test (as test_web_nostr does).
     monkeypatch.setenv("WEB_API_KEY", API_KEY)
+    monkeypatch.setenv("ADMIN_API_KEY", ADMIN_API_KEY)
 
 
 @pytest.fixture(scope="function")
@@ -400,9 +403,9 @@ class TestStatsEndpoint:
         assert f["ip_reputation_at"] is None
 
 
-def _csrf_headers(client):
+def _csrf_headers(client, base_headers=None):
     token = client.get("/api/v1/csrf-token").json()["csrfToken"]
-    return {**HEADERS, "X-CSRF-Token": token}
+    return {**(base_headers if base_headers is not None else ADMIN_HEADERS), "X-CSRF-Token": token}
 
 
 class TestScansEndpoint:
@@ -878,7 +881,7 @@ class TestEnrichmentEndpoint:
         assert run.await_args.args[1:] == (100, None)
 
     def test_requires_csrf(self, client, db_session):
-        r = client.post("/api/v1/enrichment/run", headers=HEADERS)
+        r = client.post("/api/v1/enrichment/run", headers=ADMIN_HEADERS)
         assert r.status_code == 403
         assert db_session.query(ScanJob).count() == 0
 
@@ -1252,7 +1255,7 @@ class TestImportEndpoint:
         assert r.status_code == 401
 
     def test_requires_csrf(self, client, db_session):
-        r = client.post("/api/v1/import", headers=HEADERS, json=self._dump("8.8.8.8"))
+        r = client.post("/api/v1/import", headers=ADMIN_HEADERS, json=self._dump("8.8.8.8"))
         assert r.status_code == 403
         assert db_session.query(Node).count() == 0
 
@@ -1334,9 +1337,81 @@ class TestEnrichGeoEndpoint:
         assert r.status_code == 401
 
     def test_requires_csrf(self, client, db_session):
-        r = client.post("/api/v1/enrich-geo", headers=HEADERS)
+        r = client.post("/api/v1/enrich-geo", headers=ADMIN_HEADERS)
         assert r.status_code == 403
         assert db_session.query(ScanJob).count() == 0
+
+
+class TestAdminAuthEnforcement:
+    """All four mutating admin routes must require ADMIN_API_KEY and fail closed."""
+
+    ROUTES = [
+        ("/api/v1/import", [{"ip": "198.51.100.1", "port": 8333, "version": "27.0.0"}], 200, None),
+        ("/api/v1/scans", None, 202, "run_scan_job"),
+        ("/api/v1/enrichment/run", {"limit": 1, "source": "abuseipdb"}, 202, "run_enrichment_job"),
+        ("/api/v1/enrich-geo", None, 202, "run_geo_enrichment_job"),
+    ]
+
+    def _post(self, client, path, headers, body, runner):
+        kwargs = {"headers": headers}
+        if body is not None:
+            kwargs["json"] = body
+        if runner:
+            with patch(f"src.web.background.{runner}", new_callable=AsyncMock) as mock_run:
+                resp = client.post(path, **kwargs)
+            return resp, mock_run
+        return client.post(path, **kwargs), None
+
+    @pytest.mark.parametrize("path,body,expected_ok,runner", ROUTES)
+    def test_web_api_key_rejected_with_401(self, client, db_session, path, body, expected_ok, runner):
+        headers = _csrf_headers(client, base_headers=HEADERS)
+        r, mock_run = self._post(client, path, headers, body, runner)
+        assert r.status_code == 401
+        assert db_session.query(Node).count() == 0
+        assert db_session.query(ScanJob).count() == 0
+        if mock_run is not None:
+            mock_run.assert_not_called()
+
+    @pytest.mark.parametrize("path,body,expected_ok,runner", ROUTES)
+    def test_risk_token_rejected_with_401(self, client, db_session, monkeypatch, path, body, expected_ok, runner):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
+        headers = _csrf_headers(client, base_headers=RISK_HEADERS)
+        r, mock_run = self._post(client, path, headers, body, runner)
+        assert r.status_code == 401
+        assert db_session.query(Node).count() == 0
+        assert db_session.query(ScanJob).count() == 0
+        if mock_run is not None:
+            mock_run.assert_not_called()
+
+    @pytest.mark.parametrize("path,body,expected_ok,runner", ROUTES)
+    def test_unset_admin_key_fails_closed(self, client, db_session, monkeypatch, path, body, expected_ok, runner):
+        monkeypatch.delenv("ADMIN_API_KEY", raising=False)
+        headers = _csrf_headers(client, base_headers=HEADERS)
+        r, mock_run = self._post(client, path, headers, body, runner)
+        assert r.status_code == 503
+        assert db_session.query(Node).count() == 0
+        assert db_session.query(ScanJob).count() == 0
+        if mock_run is not None:
+            mock_run.assert_not_called()
+
+    @pytest.mark.parametrize("path,body,expected_ok,runner", ROUTES)
+    def test_empty_admin_key_fails_closed(self, client, db_session, monkeypatch, path, body, expected_ok, runner):
+        monkeypatch.setenv("ADMIN_API_KEY", "")
+        headers = _csrf_headers(client, base_headers=HEADERS)
+        r, mock_run = self._post(client, path, headers, body, runner)
+        assert r.status_code == 503
+        assert db_session.query(Node).count() == 0
+        assert db_session.query(ScanJob).count() == 0
+        if mock_run is not None:
+            mock_run.assert_not_called()
+
+    @pytest.mark.parametrize("path,body,expected_ok,runner", ROUTES)
+    def test_valid_admin_key_accepted(self, client, db_session, path, body, expected_ok, runner):
+        headers = _csrf_headers(client, base_headers=ADMIN_HEADERS)
+        r, mock_run = self._post(client, path, headers, body, runner)
+        assert r.status_code == expected_ok
+        if mock_run is not None:
+            mock_run.assert_awaited_once()
 
 
 class TestEnrichmentRunValidSource:

@@ -4,20 +4,29 @@
 
 The primary interface is the FastAPI REST API.
 
-**Auth model.** Anonymous read endpoints: `GET /api/v1/nodes`,
+**Auth model (three tiers).** Anonymous read endpoints: `GET /api/v1/nodes`,
 `/api/v1/nodes/{id}`, `/api/v1/nodes/countries`, `/api/v1/nodes/{id}/geo`,
-`GET /api/v1/vulnerabilities`, plus `/api/v1/csrf-token` and
-`/api/v1/l402/example`. Two endpoints sit outside both groups:
-`GET /api/v1/vulnerabilities/{cve_id}/nodes` and `GET /api/v1/export` require
-a **risk token** (not `WEB_API_KEY`) because their payloads are per-IP
-exploitability data. All other endpoints (`/stats`, `/trends`, `/credits`,
-`/scans`, `/enrichment`, `/enrich-geo`, `/import`, `/nostr/*`) require the
-`X-API-Key` header (`WEB_API_KEY`); mutating verbs also require
-`X-CSRF-Token`. Note: in the dashboard deployment `WEB_API_KEY` is embedded
-in the public frontend bundle, so "key-required" is an operator-convenience
-boundary, not a security boundary — the security boundary for sensitive data
-is the risk token below. Swagger UI (`/docs`) is available when
-`ENABLE_API_DOCS=1`.
+`GET /api/v1/vulnerabilities`, `/api/v1/stats/series*`,
+`/api/v1/stats/snapshots`, plus `/api/v1/csrf-token` and
+`/api/v1/l402/example`. Authenticated endpoints use `X-API-Key` across three
+distinct key tiers:
+
+1. **Public dashboard tier (`WEB_API_KEY`)** — read-only dashboard endpoints
+   (`/stats`, `/trends`, `/credits`, `GET /scans/{job_id}`, `/nostr/*`). In the
+   dashboard deployment `WEB_API_KEY` is embedded in the public frontend bundle,
+   so it is an operator-convenience boundary, not a security boundary.
+2. **Researcher read tier (`RISK_ACCESS_TOKENS`)** — per-IP exploitability data
+   (`GET /api/v1/vulnerabilities/{cve_id}/nodes`, `GET /api/v1/export`, and the
+   gated fields/filters on `/nodes` described below).
+3. **Operator write tier (`ADMIN_API_KEY`)** — mutating administrative endpoints
+   (`POST /api/v1/import`, `POST /api/v1/scans`, `POST /api/v1/enrichment/run`,
+   `POST /api/v1/enrich-geo`), which also require `X-CSRF-Token`. `ADMIN_API_KEY`
+   is strictly server-side (never exposed via `NEXT_PUBLIC_*` or frontend
+   bundles) and fails closed with HTTP 503 when unset or empty. Requests
+   presenting `WEB_API_KEY` or a `RISK_ACCESS_TOKENS` value are rejected with
+   HTTP 401.
+
+Swagger UI (`/docs`) is available when `ENABLE_API_DOCS=1`.
 
 Endpoint table with filters and auth notes: [docs/bitcoin-scanner.md](bitcoin-scanner.md#api).
 
@@ -53,9 +62,11 @@ Key endpoints:
 | `GET /api/v1/stats/snapshots` | **Public** bulk export: full daily rows with parsed `payload` + `attribution`. `?days=<n>` (default 90, max 365). `Cache-Control: public, max-age=3600`. Same aggregates as the series endpoints, in one response |
 | `GET /api/v1/vulnerabilities` | CVE catalog (NVD + bitcoincore.org advisories) |
 | `GET /api/v1/trends` | Aggregate vulnerability trends |
-| `POST /api/v1/scans`, `GET /api/v1/scans/{job_id}` | Background scan jobs |
-| `GET /api/v1/export` | DB dump out — **risk token required** |
-| `POST /api/v1/import` | DB dump in (`WEB_API_KEY` + CSRF) |
+| `POST /api/v1/scans` | Trigger background scan job (**`ADMIN_API_KEY`** + CSRF) |
+| `GET /api/v1/scans/{job_id}` | Background job status (`WEB_API_KEY`) |
+| `POST /api/v1/enrichment/run`, `POST /api/v1/enrich-geo` | Trigger IP-reputation or MaxMind geo enrichment (**`ADMIN_API_KEY`** + CSRF) |
+| `GET /api/v1/export` | DB dump out — **risk token required** (`RISK_ACCESS_TOKENS`) |
+| `POST /api/v1/import` | DB dump in (**`ADMIN_API_KEY`** + CSRF) |
 
 **Fresh nodes.** A node is fresh when a peer source saw it answer a P2P
 handshake within `PEER_FRESH_HOURS` (48) or a scan observed it within

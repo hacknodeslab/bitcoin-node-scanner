@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from ...db.exporter import build_export_dump
 from ...db.importer import import_dump
-from ..auth import is_risk_token, require_api_key, require_csrf_token
+from ..auth import is_risk_token, require_admin_api_key, require_csrf_token
 from .nodes import get_db
 
 router = APIRouter()
@@ -55,7 +55,7 @@ def export_data(
 @router.post(
     "/import",
     response_model=ImportOut,
-    dependencies=[Depends(require_api_key), Depends(require_csrf_token)],
+    dependencies=[Depends(require_admin_api_key), Depends(require_csrf_token)],
 )
 def import_data(
     db: Annotated[Session, Depends(get_db)],

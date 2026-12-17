@@ -241,7 +241,7 @@ export function Explorer() {
           freshRule={freshRule}
         />
       </main>
-      <ExplorerFooter job={scanJob.job ?? null} onStart={startScan} />
+      <ExplorerFooter job={scanJob.job ?? null} />
       <NodeDetailDrawer
         nodeId={selectedId}
         onOpenChange={(o) => {
