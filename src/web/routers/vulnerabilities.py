@@ -64,7 +64,7 @@ class AffectedNodesOut(BaseModel):
 def get_vulnerabilities(db: Session = Depends(get_db)):
     service = NVDService(db)
     try:
-        entries = service.get_vulnerabilities()
+        entries = service.get_vulnerabilities(allow_refresh=False)
     except NVDAPIError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

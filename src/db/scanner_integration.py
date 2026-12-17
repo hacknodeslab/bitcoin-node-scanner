@@ -214,7 +214,7 @@ class DatabaseScannerMixin:
             # scan — log and continue.
             try:
                 from ..nvd.service import NVDService
-                NVDService(session).get_vulnerabilities()
+                NVDService(session).get_vulnerabilities(allow_refresh=True)
             except Exception as exc:
                 self.log(f"NVD catalog refresh skipped: {exc}", level="WARNING")
 

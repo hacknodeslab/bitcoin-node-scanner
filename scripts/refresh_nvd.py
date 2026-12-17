@@ -18,7 +18,7 @@ from src.nvd.service import NVDService  # noqa: E402
 
 def main() -> int:
     with get_db_session() as session:
-        entries = NVDService(session).get_vulnerabilities()
+        entries = NVDService(session).get_vulnerabilities(allow_refresh=True)
         print(f"NVD catalog: {len(entries)} CVE entries")
     return 0
 
