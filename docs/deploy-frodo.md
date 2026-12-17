@@ -111,8 +111,8 @@ bash scripts/bootstrap-host.sh
    enables both.
 4. Installs the nginx site from `scripts/nginx/bitcoin-scanner.conf`,
    disables the default site, `nginx -t`, reload.
-5. Installs `/etc/sudoers.d/bitcoin-scanner{,-frontend}` (NOPASSWD for
-   `systemctl restart|is-active|status` on both units, `daemon-reload`,
+5. Installs `/etc/sudoers.d/bitcoin-scanner{,-frontend}` (`NOPASSWD: NOEXEC:`
+   for `systemctl restart|is-active` on both units, `daemon-reload`,
    `nginx -t`, `reload nginx`), validated with `visudo -cf`.
 6. Creates `~/bitcoin-scanner-frontend/` (runtime root for the built
    dashboard, outside the git checkout).
