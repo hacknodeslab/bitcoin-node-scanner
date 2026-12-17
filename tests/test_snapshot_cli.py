@@ -33,6 +33,7 @@ def _make_backup(path, timestamp="20261203T060000"):
 def cli_env(db_session, tmp_path, monkeypatch):
     """Point src.db.cli at the in-memory test session."""
     monkeypatch.setenv("BLOCKLIST_CACHE_DIR", str(tmp_path / "bl"))
+    monkeypatch.setenv("BACKUP_DIR", str(tmp_path))
 
     @contextmanager
     def _session():
