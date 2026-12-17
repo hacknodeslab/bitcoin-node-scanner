@@ -7,12 +7,11 @@ import type { ThemeMode } from "@/lib/theme";
  * Actions surfaced from `Explorer` to the `CommandPaletteRoot`. Stats and
  * node refreshes are handled with SWR `mutate` directly — they don't need
  * to pass through the context. Anything that touches per-page state
- * (applied query, scan-job lifecycle the footer owns, theme mode) must
+ * (applied query, watched scan job the footer shows, theme mode) must
  * come through here so the palette can reach it.
  */
 export interface ExplorerCommands {
   setQuery: (q: string) => void;
-  startScan: () => Promise<void>;
   setThemeMode: (mode: ThemeMode) => void;
   /**
    * Point the shared scan-job watcher at an existing job id so its status

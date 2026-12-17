@@ -54,8 +54,6 @@ export function CommandPaletteRoot() {
   const groups: CommandGroup[] = useMemo(() => {
     function actionFor(spec: CommandSpec): () => void | Promise<void> {
       switch (spec.id) {
-        case "scan.start":
-          return () => cmds.startScan();
         case "stats.refresh":
           return () => {
             mutate("/api/v1/stats");

@@ -35,8 +35,9 @@ import { useRiskToken } from "@/lib/risk-token";
  *   - The session history of opened nodes that feeds the drawer's sliver
  *     ("VISITED", #129). The network's most recently seen nodes are the
  *     table's default sort (last_seen desc).
- *   - A single useScanJob instance, shared between the footer (status +
- *     manual button) and the command palette ("scan: start").
+ *   - A single useScanJob instance, shared between the footer (read-only
+ *     status) and the command palette ("scan: status <job_id>"). Starting
+ *     a scan is operator-only (ADMIN_API_KEY), so the dashboard cannot.
  */
 export function Explorer() {
   // Deep links: `?node=<id>` opens that node (vulnerabilities page);
@@ -125,10 +126,6 @@ export function Explorer() {
 
   const scanJob = useScanJob();
 
-  const startScan = useCallback(async () => {
-    await scanJob.start();
-  }, [scanJob]);
-
   const showScanStatus = useCallback(
     (jobId: string) => {
       scanJob.watch(jobId);
@@ -141,12 +138,11 @@ export function Explorer() {
   const commands: ExplorerCommands = useMemo(
     () => ({
       setQuery: setAppliedQuery,
-      startScan,
       setThemeMode: setMode,
       showScanStatus,
       setRiskMin,
     }),
-    [startScan, setMode, showScanStatus],
+    [setMode, showScanStatus],
   );
 
   // Merge the gated risk_min into the table params only while a token is
