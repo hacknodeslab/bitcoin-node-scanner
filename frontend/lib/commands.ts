@@ -67,7 +67,6 @@ export const REST_ENDPOINTS: ReadonlySet<string> = new Set([
 
 export const COMMAND_SPECS: readonly CommandSpec[] = [
   // SCAN
-  { id: "scan.start", group: "SCAN", label: "scan: start", restEndpoint: "POST /api/v1/scans" },
   {
     id: "scan.status",
     group: "SCAN",

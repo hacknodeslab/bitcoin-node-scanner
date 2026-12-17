@@ -15,13 +15,11 @@ import { clearRiskToken, getRiskToken, setRiskToken } from "@/lib/risk-token";
 
 function renderRoot(overrides?: Partial<ExplorerCommands>) {
   const setQuery = vi.fn();
-  const startScan = vi.fn().mockResolvedValue(undefined);
   const setThemeMode = vi.fn();
   const showScanStatus = vi.fn();
   const setRiskMin = vi.fn();
   const value: ExplorerCommands = {
     setQuery,
-    startScan,
     setThemeMode,
     showScanStatus,
     setRiskMin,
@@ -32,7 +30,7 @@ function renderRoot(overrides?: Partial<ExplorerCommands>) {
       <CommandPaletteRoot />
     </ExplorerCommandsContext.Provider>,
   );
-  return { ...utils, setQuery, startScan, setThemeMode, showScanStatus, setRiskMin };
+  return { ...utils, setQuery, setThemeMode, showScanStatus, setRiskMin };
 }
 
 function openPalette() {
@@ -42,9 +40,9 @@ function openPalette() {
 describe("CommandPaletteRoot", () => {
   it("⌘K opens the palette and renders the v0 command groups", () => {
     renderRoot();
-    expect(screen.queryByText("scan: start")).toBeNull();
+    expect(screen.queryByText("stats: refresh")).toBeNull();
     openPalette();
-    expect(screen.getByText("scan: start")).toBeTruthy();
+    expect(screen.getByText("scan: status <job_id>")).toBeTruthy();
     expect(screen.getByText("stats: refresh")).toBeTruthy();
     expect(screen.getByText("node: list")).toBeTruthy();
     expect(screen.getByText("node: filter risk critical")).toBeTruthy();
@@ -95,11 +93,11 @@ describe("CommandPaletteRoot", () => {
     expect(setQuery).toHaveBeenCalledWith("");
   });
 
-  it("clicking 'scan: start' calls startScan from context", () => {
-    const { startScan } = renderRoot();
+  it("offers no 'scan: start' — starting a scan is operator-only", () => {
+    renderRoot();
     openPalette();
-    fireEvent.click(screen.getByText("scan: start"));
-    expect(startScan).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("scan: start")).toBeNull();
+    expect(screen.getByText("scan: status <job_id>")).toBeTruthy();
   });
 
   it("theme commands route through setThemeMode", () => {
@@ -118,13 +116,12 @@ describe("CommandPaletteRoot", () => {
   });
 
   it("Esc closes the palette without firing any action", () => {
-    const { setQuery, startScan } = renderRoot();
+    const { setQuery } = renderRoot();
     openPalette();
-    expect(screen.getByText("scan: start")).toBeTruthy();
+    expect(screen.getByText("stats: refresh")).toBeTruthy();
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     // Palette closes; nothing was clicked.
     expect(setQuery).not.toHaveBeenCalled();
-    expect(startScan).not.toHaveBeenCalled();
   });
 
   it("selecting a requiresArg command transitions to the argument-input row", () => {
@@ -133,7 +130,7 @@ describe("CommandPaletteRoot", () => {
     fireEvent.click(screen.getByText("node: filter country <code>"));
     // Arg row shows the command name + input; the command list is hidden.
     expect(screen.getByPlaceholderText("country code (e.g. US)…")).toBeTruthy();
-    expect(screen.queryByText("scan: start")).toBeNull();
+    expect(screen.queryByText("stats: refresh")).toBeNull();
   });
 
   it("Enter in the argument-input row executes with the entered argument", () => {
@@ -154,7 +151,7 @@ describe("CommandPaletteRoot", () => {
     fireEvent.change(input, { target: { value: "DE" } });
     fireEvent.keyDown(input, { key: "Escape" });
     // Back to the list view; the palette stays open and nothing ran.
-    expect(screen.getByText("scan: start")).toBeTruthy();
+    expect(screen.getByText("stats: refresh")).toBeTruthy();
     expect(setQuery).not.toHaveBeenCalled();
   });
 
