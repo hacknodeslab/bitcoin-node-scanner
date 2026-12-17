@@ -47,6 +47,13 @@ if [[ -z "${MAXMIND_LICENSE_KEY:-}" ]]; then
   exit 1
 fi
 
+case "$MAXMIND_LICENSE_KEY" in
+  *[[:space:]]*|*[[:cntrl:]]*|*\"*|*\'*|*\\*)
+    echo "Error: MAXMIND_LICENSE_KEY contains invalid characters (whitespace, quotes, backslashes, or control characters are not allowed)." >&2
+    exit 1
+    ;;
+esac
+
 mkdir -p "$GEOIP_DB_DIR"
 echo "Downloading GeoLite2 databases to: $GEOIP_DB_DIR"
 echo ""
@@ -55,9 +62,11 @@ for EDITION in "${EDITION_IDS[@]}"; do
   echo "Downloading $EDITION..."
   TMP_TAR="$(mktemp /tmp/geoip_XXXXXX)"
 
-  curl --proto "=https" --silent --show-error --fail --location \
-    "${BASE_URL}?edition_id=${EDITION}&license_key=${MAXMIND_LICENSE_KEY}&suffix=tar.gz" \
-    -o "$TMP_TAR"
+  printf 'url = "%s?edition_id=%s&license_key=%s&suffix=tar.gz"\n' \
+    "$BASE_URL" "$EDITION" "$MAXMIND_LICENSE_KEY" \
+    | curl --proto "=https" --silent --show-error --fail --location \
+      --config - \
+      -o "$TMP_TAR"
 
   # Extract to a temp dir, move just the .mmdb (compatible with BSD tar on macOS)
   TMP_DIR="$(mktemp -d /tmp/geoip_extract_XXXXXX)"
