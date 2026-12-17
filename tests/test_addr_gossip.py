@@ -26,14 +26,13 @@ from src.db.repositories import addr_gossip_repository as repo  # noqa: E402
 os.environ["WEB_API_KEY"] = "integration-test-key"
 os.environ["DATABASE_URL"] = "sqlite://"
 
-_BASE_DAY = (
-    datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=None)
-    - timedelta(days=1)
-)
-DAY = _BASE_DAY.strftime("%Y-%m-%d")
-NEXT_DAY = (_BASE_DAY + timedelta(days=1)).strftime("%Y-%m-%d")
-TS1 = (_BASE_DAY + timedelta(hours=4)).strftime("%Y-%m-%dT%H:%M:%SZ")
-TS2 = (_BASE_DAY + timedelta(hours=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+_RECENT_DAY_DT = (
+    datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=1)
+).replace(hour=0, minute=0, second=0, microsecond=0)
+DAY = _RECENT_DAY_DT.strftime("%Y-%m-%d")
+NEXT_DAY = (_RECENT_DAY_DT + timedelta(days=1)).strftime("%Y-%m-%d")
+TS1 = f"{DAY}T04:00:00Z"
+TS2 = f"{DAY}T05:00:00Z"
 
 # Real `logger --messages` output (simple_logger prefix + MessageEvent Display
 # in peer-observer shared/src/protobuf/ebpf_extractor/message.rs).
@@ -140,10 +139,11 @@ def db_session():
 
 def _obs(session, address, port=58333, services="3081", day=DAY,
          source="peer-observer:node01", last=None):
+    last_dt = last or (_RECENT_DAY_DT + timedelta(hours=5))
+    first_dt = min(_RECENT_DAY_DT + timedelta(hours=4), last_dt)
     obs = AddrGossipObservation(
         address=address, port=port, services=services, day=day,
-        first_seen=_BASE_DAY + timedelta(hours=4),
-        last_seen=last or (_BASE_DAY + timedelta(hours=5)),
+        first_seen=first_dt, last_seen=last_dt,
         times_seen=2, source=source,
     )
     session.add(obs)
@@ -190,9 +190,9 @@ def test_import_records_idempotent_same_file(db_session):
 
 
 def test_prune_observations(db_session):
-    old = _obs(db_session, "198.51.100.9", last=_BASE_DAY - timedelta(days=9))
+    old = _obs(db_session, "198.51.100.9", last=_RECENT_DAY_DT - timedelta(days=9))
     fresh = _obs(db_session, "198.51.100.10")
-    cutoff = _BASE_DAY - timedelta(days=7)
+    cutoff = _RECENT_DAY_DT - timedelta(days=7)
     pruned = addr_gossip.prune_observations(db_session, cutoff)
     db_session.commit()
     assert pruned == 1
@@ -427,7 +427,7 @@ def test_run_import_rejected_and_prune(db_session, monkeypatch, tmp_path):
     (data_dir / f"{DAY}.jsonl").write_text(good + "\nBAD LINE\n" + good)
     monkeypatch.setenv("ADDR_GOSSIP_RETENTION_DAYS", "7")
     # stale row beyond retention
-    _obs(db_session, "198.51.100.99", last=_BASE_DAY - timedelta(days=20))
+    _obs(db_session, "198.51.100.99", last=_RECENT_DAY_DT - timedelta(days=20))
     summary = addr_gossip.run_import(db_session)
     db_session.commit()
     assert summary["new"] == 1
