@@ -20,9 +20,25 @@ _engine: Optional[Engine] = None
 _SessionLocal: Optional[sessionmaker] = None
 
 
+# A bare postgresql:// (or legacy postgres://) URL lets SQLAlchemy pick the
+# driver, and SQLAlchemy 2.1 picks psycopg 3, which is not installed. The lock
+# ships psycopg2-binary, so bare URLs are pinned to it; explicit drivers
+# (postgresql+psycopg://, +asyncpg, ...) are left alone.
+_BARE_PG_SCHEMES = ("postgresql://", "postgres://")
+
+
+def normalize_database_url(url: Optional[str]) -> Optional[str]:
+    """Pin bare PostgreSQL URLs to the psycopg2 driver; return others unchanged."""
+    if url:
+        for scheme in _BARE_PG_SCHEMES:
+            if url.startswith(scheme):
+                return "postgresql+psycopg2://" + url[len(scheme):]
+    return url
+
+
 def get_database_url() -> Optional[str]:
-    """Get database URL from environment variable."""
-    return os.getenv("DATABASE_URL")
+    """Get database URL from environment variable (see normalize_database_url)."""
+    return normalize_database_url(os.getenv("DATABASE_URL"))
 
 
 def is_database_configured() -> bool:

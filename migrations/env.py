@@ -29,7 +29,9 @@ target_metadata = Base.metadata
 
 def get_url():
     """Get database URL from environment variable."""
-    return os.getenv("DATABASE_URL", "sqlite:///./bitcoin_scanner.db")
+    from src.db.connection import normalize_database_url
+    return normalize_database_url(
+        os.getenv("DATABASE_URL", "sqlite:///./bitcoin_scanner.db"))
 
 
 def run_migrations_offline() -> None:
