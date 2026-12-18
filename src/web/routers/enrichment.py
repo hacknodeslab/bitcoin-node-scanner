@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 
 from ...db.repositories import ScanJobRepository
 from ...enrichers import REGISTRY
-from ..auth import require_api_key, require_csrf_token
+from ..auth import require_admin_api_key, require_csrf_token
 from .nodes import get_db
 from .scans import ScanJobOut
 
@@ -44,7 +44,7 @@ class EnrichmentRunIn(BaseModel):
     "/enrichment/run",
     status_code=status.HTTP_202_ACCEPTED,
     response_model=ScanJobOut,
-    dependencies=[Depends(require_api_key), Depends(require_csrf_token)],
+    dependencies=[Depends(require_admin_api_key), Depends(require_csrf_token)],
 )
 def trigger_enrichment(
     background_tasks: BackgroundTasks,
@@ -92,7 +92,7 @@ def trigger_enrichment(
     "/enrich-geo",
     status_code=status.HTTP_202_ACCEPTED,
     response_model=ScanJobOut,
-    dependencies=[Depends(require_api_key), Depends(require_csrf_token)],
+    dependencies=[Depends(require_admin_api_key), Depends(require_csrf_token)],
 )
 def trigger_geo_enrichment(
     background_tasks: BackgroundTasks,

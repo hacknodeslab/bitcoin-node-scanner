@@ -15,7 +15,7 @@ Pure functions, no I/O: the scanner, the importers and the DB backfills all
 call these so their answers cannot drift apart.
 """
 import re
-from typing import Optional
+from typing import Optional, Tuple
 
 RPC_PORT = 8332
 
@@ -49,6 +49,82 @@ def core_version(user_agent: Optional[str], banner: Optional[str] = None) -> Opt
     """Bitcoin Core version announced in the user-agent, or None if not Core family."""
     m = _CORE_UA_RE.match(effective_user_agent(user_agent, banner))
     return m.group(1) if m else None
+
+
+def stored_core_version(user_agent: Optional[str], banner: Optional[str] = None) -> Optional[str]:
+    """The Core version to store in ``nodes.version``: from the user-agent, or
+    from the banner's ``User-Agent:`` line when the stored value is not a P2P
+    user-agent (Shodan's ``product`` is sometimes a label such as
+    ``Bitcoin Core``). A real user-agent (``/.../``) always wins, so a non-Core
+    one (``/bcoin:2.2.0/``) is never replaced by a stale Core banner."""
+    ua = (user_agent or "").strip()
+    if ua.startswith("/"):
+        return core_version(ua, None)
+    return core_version(None, banner)
+
+
+# Implementations we name; anything else with a user-agent is "other".
+CLIENTS = ("core", "knots", "btcd", "bcoin", "other")
+_KNOTS_RE = re.compile(r"/Knots:|\.knots\d", re.IGNORECASE)
+
+
+# Knots build marker after the base version: "/Satoshi:29.2.0/Knots:20251110/"
+# (also "…/Knots:20260508rc4/", "…/Knots:20251110+bip110-v0.1/") or the older
+# "/Satoshi:29.1.knots20250903/". The 8 digits identify the Knots release line
+# (several releases share one, e.g. 29.3–29.5.1 all say 20260508), so a build
+# is ordered by (base version, build) — never by the date alone (#134).
+_KNOTS_BUILD_RE = re.compile(r"/Knots:(\d{8})|\.knots(\d{8})", re.IGNORECASE)
+
+
+def knots_build(user_agent: Optional[str], banner: Optional[str] = None) -> Optional[Tuple[str, str]]:
+    """``(base_version, build)`` for a Knots node, e.g. ``("29.2.0", "20251110")``;
+    None for anything else or when either part is missing."""
+    ua = _identity_user_agent(user_agent, banner)
+    if not ua or client_family(ua) != "knots":
+        return None
+    base = core_version(ua, None)
+    m = _KNOTS_BUILD_RE.search(ua)
+    if not base or not m:
+        return None
+    return base, (m.group(1) or m.group(2))
+
+
+def _identity_user_agent(user_agent: Optional[str], banner: Optional[str]) -> str:
+    """Same evidence order as stored_core_version: a real P2P user-agent
+    (``/.../``) wins; else the banner's ``User-Agent:`` line."""
+    ua = (user_agent or "").strip()
+    if ua.startswith("/"):
+        return ua
+    return effective_user_agent(None, banner)
+
+
+def client_family(user_agent: Optional[str], banner: Optional[str] = None) -> Optional[str]:
+    """Node implementation from the P2P user-agent (#132): ``core``,
+    ``knots`` (Core-family with a Knots marker), ``btcd``, ``bcoin``,
+    ``other``, or None when there is no user-agent at all."""
+    ua = _identity_user_agent(user_agent, banner)
+    if not ua:
+        return None
+    if _CORE_UA_RE.match(ua):
+        return "knots" if _KNOTS_RE.search(ua) else "core"
+    lower = ua.lower()
+    if "/btcd:" in lower:
+        return "btcd"
+    if lower.startswith("/bcoin:"):
+        return "bcoin"
+    return "other"
+
+
+_PROTOCOL_VERSION_RE = re.compile(r"^\s*(\d{5,6})\s*$")
+
+
+def protocol_version_from(value) -> Optional[int]:
+    """Shodan's ``version`` for a Bitcoin node is the P2P protocol version
+    (``70016``): return it as an int, None for anything else (``0.6``, ``""``)."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value if 10000 <= value <= 999999 else None
+    m = _PROTOCOL_VERSION_RE.match(str(value or ""))
+    return int(m.group(1)) if m else None
 
 
 def is_core_family(user_agent: Optional[str], banner: Optional[str] = None) -> bool:

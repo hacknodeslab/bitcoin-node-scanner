@@ -151,7 +151,8 @@ describe("VulnerabilitiesView", () => {
     expect(list).toBeTruthy();
 
     const link = within(list).getByTestId("affected-node-10.0.0.1") as HTMLAnchorElement;
-    expect(link.getAttribute("href")).toBe("/?ip=10.0.0.1");
+    // #128: deep link by node id, not by IP (a host can have several ports)
+    expect(link.getAttribute("href")).toBe("/?node=1");
   });
 
   it("links advisory-sourced CVEs to the advisory, never to a dead NVD page", () => {

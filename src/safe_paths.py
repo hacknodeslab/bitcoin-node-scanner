@@ -5,13 +5,15 @@ through here, so a path injected into an automated invocation (e.g. an LLM
 agent steered by untrusted content into `--ips ~/.ssh/known_hosts` or
 `--json ~/.bashrc`) cannot reach outside the project's data directories.
 
-Two roots, both overridable by the operator's environment (never by a CLI
+Three roots, all overridable by the operator's environment (never by a CLI
 argument):
 
-- ``INPUT_DIR``  (default ``data``):   lists the scanners consume — `--ips`
+- ``INPUT_DIR``  (default ``data``):    lists the scanners consume — `--ips`
   files, Nostr relay lists, nostr.watch exports — and files derived from them.
-- ``OUTPUT_DIR`` (default ``output``): scanner dumps, which `db-import`,
+- ``OUTPUT_DIR`` (default ``output``):  scanner dumps, which `db-import`,
   `db-import-nostr` and the backfill script read back.
+- ``BACKUP_DIR`` (default ``backups``): SQLite database backups read by
+  `db-snapshot --from-db` and `db-snapshot --backfill`.
 
 Paths are resolved first (``..``, absolute paths, ``~`` and symlinks all
 collapse to their real location) and then must sit inside the root.
@@ -25,11 +27,14 @@ INPUT_DIR_ENV = "INPUT_DIR"
 DEFAULT_INPUT_DIR = "data"
 OUTPUT_DIR_ENV = "OUTPUT_DIR"
 DEFAULT_OUTPUT_DIR = "output"
+BACKUP_DIR_ENV = "BACKUP_DIR"
+DEFAULT_BACKUP_DIR = "backups"
 
 # A ~12k-peer IP list is ~300 KB and a full scanner dump ~10 MB; these caps
 # only stop pathological inputs from exhausting memory.
 MAX_INPUT_BYTES = 50 * 1024 * 1024
 MAX_DUMP_BYTES = 500 * 1024 * 1024
+MAX_BACKUP_BYTES = 2 * 1024 * 1024 * 1024
 
 
 class UnsafePathError(ValueError):
@@ -46,6 +51,10 @@ def input_root() -> Path:
 
 def output_root() -> Path:
     return _root(OUTPUT_DIR_ENV, DEFAULT_OUTPUT_DIR)
+
+
+def backup_root() -> Path:
+    return _root(BACKUP_DIR_ENV, DEFAULT_BACKUP_DIR)
 
 
 def _within(path: str, root: Path, env: str) -> Path:
@@ -101,3 +110,16 @@ def safe_output_dir(path: str) -> Path:
 def safe_output_write(path: str) -> Path:
     """A file path under OUTPUT_DIR that may be created or overwritten."""
     return _writable(path, output_root(), OUTPUT_DIR_ENV)
+
+
+def safe_backup_file(path: str, max_bytes: int = MAX_BACKUP_BYTES) -> Path:
+    """An existing regular file under BACKUP_DIR (a SQLite backup)."""
+    return _readable(path, backup_root(), BACKUP_DIR_ENV, max_bytes)
+
+
+def safe_backup_dir(path: str) -> Path:
+    """An existing directory under BACKUP_DIR."""
+    target = _within(path, backup_root(), BACKUP_DIR_ENV)
+    if not target.is_dir():
+        raise UnsafePathError(f"{path!r} is not a directory")
+    return target

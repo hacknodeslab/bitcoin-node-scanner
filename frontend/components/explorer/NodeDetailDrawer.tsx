@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   Drawer,
   DrawerCloseButton,
@@ -16,7 +16,9 @@ import { useNodeDetail } from "@/lib/hooks";
 import { fetchL402Example } from "@/lib/api/endpoints";
 import { cn } from "@/lib/utils";
 import { blocklistLookupUrl } from "@/lib/blocklists";
-import type { NodeOut, ReputationOut } from "@/lib/api/types";
+import type { ReputationOut } from "@/lib/api/types";
+import { formatEndpoint, type VisitedNode } from "@/lib/visited-nodes";
+import { shortAddress } from "./NodeTable";
 
 function severityToCveSeverity(severity: string | null | undefined): CveSeverity {
   switch ((severity ?? "").toUpperCase()) {
@@ -159,6 +161,16 @@ function relativeAge(value: string | null | undefined, now: number = Date.now())
   return `${Math.round(hours / 24)}d ago`;
 }
 
+/** True when the reputation row carries at least one value ReputationCard shows. */
+function hasReputationData(reputation: ReputationOut): boolean {
+  return (
+    reputation.abuse_confidence_score !== null ||
+    reputation.abuse_total_reports !== null ||
+    reputation.blocklists !== null ||
+    reputation.reputation_enriched_at !== null
+  );
+}
+
 function ReputationCard({ reputation, ip }: { reputation: ReputationOut; ip: string }) {
   const rows: { key: string; value: ReactNode }[] = [];
   if (reputation.abuse_confidence_score !== null) {
@@ -250,44 +262,60 @@ async function copyToClipboard(text: string) {
   }
 }
 
+export type DrawerTab = "ports" | "vulnerabilities" | "host" | "sightings" | "reputation";
+
 export interface NodeDetailDrawerProps {
-  /** When `null`, the drawer is closed. Setting an IP opens it. */
-  ip: string | null;
+  /** When `null`, the drawer is closed. Setting a node id opens it (#128). */
+  nodeId: number | null;
   onOpenChange: (open: boolean) => void;
-  /** Sliver list — the recently-seen nodes to enable in-place swapping. */
-  sliverNodes?: NodeOut[];
-  /** Click on a sliver row swaps the active IP without dismissing. */
-  onActivateIp?: (ip: string) => void;
+  /** Sliver list — the nodes opened this session, most recent first (#129). */
+  sliverNodes?: VisitedNode[];
+  /** Click on a sliver row swaps the active node without dismissing. */
+  onActivateNode?: (id: number) => void;
+  /** Fired once per loaded node — feeds the visited history. */
+  onNodeLoaded?: (node: VisitedNode) => void;
   /** Override useNodeDetail for fixtures/tests. */
   detailOverride?: ReturnType<typeof useNodeDetail>;
   /** Test escape hatch — pin the initially active tab. Production uses `ports`. */
-  initialTab?: "ports" | "vulnerabilities" | "host";
+  initialTab?: DrawerTab;
 }
 
 /**
  * Node detail drawer (§10). Composes the Drawer primitive with header,
  * banner card, tabs (ports / vulnerabilities / host), and a footer with
- * the L402 button. Sliver shows recent nodes; clicking a sliver row
- * swaps the active IP without dismissing the drawer.
+ * the L402 button. The sliver lists the nodes opened this session
+ * (`ip:port`); clicking one swaps the active node without dismissing.
  */
 export function NodeDetailDrawer({
-  ip,
+  nodeId,
   onOpenChange,
   sliverNodes,
-  onActivateIp,
+  onActivateNode,
+  onNodeLoaded,
   detailOverride,
   initialTab = "ports",
 }: NodeDetailDrawerProps) {
-  const liveDetail = useNodeDetail(ip);
+  const liveDetail = useNodeDetail(detailOverride ? null : nodeId);
   const detail = detailOverride ?? liveDetail;
+  const loaded = detail.detail?.node;
+
+  // Every node that actually loads (table click, sliver, deep link) goes to
+  // the top of the visited history.
+  useEffect(() => {
+    if (loaded && loaded.id === nodeId) {
+      onNodeLoaded?.({ id: loaded.id, ip: loaded.ip, port: loaded.port });
+    }
+    // Only when a different node loads; the callback identity is stable.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded?.id, nodeId]);
 
   const [l402Note, setL402Note] = useState<string | null>(null);
 
   const sliverItems: DrawerSliverItem[] | undefined = sliverNodes?.map((n) => ({
     id: String(n.id),
-    label: n.ip,
-    active: n.ip === ip,
-    onActivate: () => onActivateIp?.(n.ip),
+    label: formatEndpoint(shortAddress(n.ip), n.port),
+    active: n.id === nodeId,
+    onActivate: () => onActivateNode?.(n.id),
   }));
 
   async function handleL402Click() {
@@ -305,7 +333,7 @@ export function NodeDetailDrawer({
   }
 
   const node = detail.detail?.node;
-  const open = ip !== null;
+  const open = nodeId !== null;
 
   // Counts (computed even when node is missing — defaults to 0).
   // `cves` are the NVD-derived links from `node_vulnerabilities`; we filter
@@ -332,9 +360,9 @@ export function NodeDetailDrawer({
       open={open}
       onOpenChange={onOpenChange}
       sliverItems={sliverItems}
-      sliverLabel="RECENT"
+      sliverLabel="VISITED"
     >
-      <DrawerTitle className="sr-only">Node detail {ip ?? ""}</DrawerTitle>
+      <DrawerTitle className="sr-only">Node detail {node ? formatEndpoint(node.ip, node.port) : ""}</DrawerTitle>
       <DrawerDescription className="sr-only">
         Inspect the selected node. Switch nodes via the sliver. Press Esc to close.
       </DrawerDescription>
@@ -374,7 +402,7 @@ export function NodeDetailDrawer({
 
         {/* Line 2 — IP:port + pill row */}
         <div className="mt-[6px] flex flex-wrap items-center gap-[8px] text-title">
-          <span className="text-text break-all">{node?.ip ?? ip}</span>
+          <span className="text-text break-all">{node?.ip ?? "—"}</span>
           <span className="text-dim">:</span>
           <span
             className={node?.has_exposed_rpc ? "text-alert" : "text-text"}
@@ -459,12 +487,9 @@ export function NodeDetailDrawer({
                   {cveCountLabel}
                 </span>
               </TabsTrigger>
-              <TabsTrigger value="host">
-                host
-                <span className="ml-[6px] text-dim" data-testid="tab-count-host">
-                  {hostRows.length}
-                </span>
-              </TabsTrigger>
+              <TabsTrigger value="host">host</TabsTrigger>
+              <TabsTrigger value="sightings">sightings</TabsTrigger>
+              <TabsTrigger value="reputation">reputation</TabsTrigger>
             </TabsList>
 
             <div className="flex-1 min-h-0 overflow-y-auto p-[16px]">
@@ -518,7 +543,7 @@ export function NodeDetailDrawer({
                 </Card>
               </TabsContent>
 
-              <TabsContent value="host" className="flex flex-col gap-[12px]">
+              <TabsContent value="host">
                 <Card data-testid="card-host">
                   <CardLabel>host metadata</CardLabel>
                   {hostRows.length === 0 ? (
@@ -543,9 +568,20 @@ export function NodeDetailDrawer({
                     </div>
                   )}
                 </Card>
-                {sightings.length > 0 ? (
-                  <Card data-testid="card-sightings">
-                    <CardLabel>p2p sightings</CardLabel>
+              </TabsContent>
+
+              <TabsContent value="sightings">
+                <Card data-testid="card-sightings">
+                  <CardLabel>p2p sightings</CardLabel>
+                  {node.sightings === undefined ? (
+                    <CardRow className="text-meta text-muted">
+                      · P2P sightings require a risk token
+                    </CardRow>
+                  ) : sightings.length === 0 ? (
+                    <CardRow className="text-meta text-muted">
+                      · no P2P sightings recorded
+                    </CardRow>
+                  ) : (
                     <div className="flex flex-col">
                       {sightings.map((s, i) => (
                         <div
@@ -566,9 +602,26 @@ export function NodeDetailDrawer({
                         </div>
                       ))}
                     </div>
+                  )}
+                </Card>
+              </TabsContent>
+
+              <TabsContent value="reputation">
+                {node.reputation === undefined ? (
+                  <Card data-testid="card-reputation-empty">
+                    <CardLabel>reputation</CardLabel>
+                    <CardRow className="text-meta text-muted">
+                      · reputation requires a risk token
+                    </CardRow>
                   </Card>
-                ) : null}
-                {node?.reputation ? <ReputationCard reputation={node.reputation} ip={node.ip} /> : null}
+                ) : node.reputation && hasReputationData(node.reputation) ? (
+                  <ReputationCard reputation={node.reputation} ip={node.ip} />
+                ) : (
+                  <Card data-testid="card-reputation-empty">
+                    <CardLabel>reputation</CardLabel>
+                    <CardRow className="text-meta text-muted">· not enriched yet</CardRow>
+                  </Card>
+                )}
               </TabsContent>
             </div>
           </Tabs>

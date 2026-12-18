@@ -1,6 +1,6 @@
 """Integration tests for GET /api/v1/stats/series (openspec add-aggregated-time-series)."""
 import os
-from datetime import datetime
+from datetime import date, datetime
 
 os.environ["WEB_API_KEY"] = "integration-test-key"
 os.environ["DATABASE_URL"] = "sqlite://"
@@ -107,6 +107,8 @@ NEW_PAYLOAD = {
     "asn_top10": {"AS-NEW": 3},
     "country_top10": {"DE": 2},
     "concentration_base": "reachable",
+    "distro_dist": {"lnd-api-exposed": 2, "raspiblitz": 1},
+    "client_dist": {"core": 4, "knots": 1},
 }
 OLD_PAYLOAD = {  # pre-phase-2: old concentration base, no by_net
     "version_dist": {"29.1": 5},
@@ -129,6 +131,7 @@ def _seed_cve(db_session, source="both", affected='[{"end_exc": "30.0"}]'):
     db_session.add(CVEEntry(
         cve_id="CVE-2025-62861", source=source, severity="HIGH",
         published=datetime(2026, 11, 6), fetched_at=datetime(2026, 12, 3, 6, 0),
+        fix_released=date(2025, 10, 10),
         affected_versions=affected,
         advisory_url="https://bitcoincore.org/en/2026/11/06/disclose-cve-2025-62861/",
     ))
@@ -148,6 +151,21 @@ class TestStatsSeriesMaps:
         ]
         assert any("bitnod.es (ayeowch/bitnodes crawler)" in a
                    for a in body["attribution"])
+
+    def test_client_dist_series_starts_with_the_key(self, client, db_session):
+        """#132: days before the key existed are omitted, not zero."""
+        _seed_snapshots(db_session)
+        body = client.get("/api/v1/stats/series/maps?name=client_dist&days=30").json()
+        assert body["points"] == [{"date": "2026-12-05", "values": {"core": 4, "knots": 1}}]
+        assert client.get("/api/v1/stats/series/maps?name=client_dist&network=ipv4").status_code == 400
+
+    def test_distro_dist_series_starts_with_the_key(self, client, db_session):
+        """node-distro-fingerprint: older days are omitted; Shodan is credited."""
+        _seed_snapshots(db_session)
+        body = client.get("/api/v1/stats/series/maps?name=distro_dist&days=30").json()
+        assert body["points"] == [
+            {"date": "2026-12-05", "values": {"lnd-api-exposed": 2, "raspiblitz": 1}}]
+        assert any("Shodan" in a for a in body["attribution"])
 
     def test_unknown_map_400_lists_available(self, client, db_session):
         resp = client.get("/api/v1/stats/series/maps?name=foo")
@@ -199,6 +217,7 @@ class TestCveExposure:
         assert body["cve"] == "CVE-2025-62861"
         assert body["published"] == "2026-11-06T00:00:00"
         assert body["advisory_url"].endswith("disclose-cve-2025-62861/")
+        assert body["fix_released"] == "2025-10-10"
         assert body["catalog_version"] == "2026-12-03T06:00:00"
         assert body["matchable"] is True
         assert body["warning"] is None
@@ -207,6 +226,15 @@ class TestCveExposure:
                                      "reachable_core": 5}
         assert body["points"][1] == {"date": "2026-12-05", "affected_pct": 60.0,
                                      "reachable_core": 5}
+
+    def test_client_and_network_cannot_combine(self, client, db_session):
+        """#134: the per-implementation split is over all networks only."""
+        r = client.get("/api/v1/stats/series/cve-exposure?cve=CVE-2025-62861&client=core&network=ipv4")
+        assert r.status_code == 400
+
+    def test_unknown_client_422(self, client, db_session):
+        r = client.get("/api/v1/stats/series/cve-exposure?cve=CVE-2025-62861&client=btcd")
+        assert r.status_code == 422
 
     def test_unknown_cve_404(self, client, db_session):
         resp = client.get("/api/v1/stats/series/cve-exposure?cve=CVE-0000-00000")
@@ -298,6 +326,8 @@ class TestSnapshotsExport:
         assert any("MaxMind GeoLite2" in a for a in body["attribution"])
         assert any("bitnod.es (ayeowch/bitnodes crawler)" in a
                    for a in body["attribution"])
+        # node-distro-fingerprint: the payload carries Shodan-derived counts.
+        assert any("Shodan" in a for a in body["attribution"])
 
     def test_cache_control_header(self, client, db_session):
         resp = client.get("/api/v1/stats/snapshots")

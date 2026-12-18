@@ -3,6 +3,7 @@ GET /api/v1/nodes            — paginated node list with filtering and sorting.
 GET /api/v1/nodes/countries  — distinct country_name values for filter dropdown.
 GET /api/v1/nodes/{id}/geo   — full geo detail for a single node.
 """
+import re
 import json
 from datetime import timedelta
 from typing import Annotated, Any, Dict, List, Literal, Optional
@@ -24,7 +25,10 @@ from ...risk.classifier import (
     weights_from_env,
 )
 from ...peers.sightings import NETWORKS
+from ...node_identity import CLIENTS
 from ..auth import is_risk_token, require_api_key
+
+_CVE_ID_RE = re.compile(r"^(CVE-\d{4}-\d{4,7}|BCADV-\d{8}-[0-9a-fA-F]{5})$", re.IGNORECASE)
 
 router = APIRouter()
 
@@ -75,20 +79,26 @@ class NodeOut(BaseModel):
     network: Optional[str] = None
     version: Optional[str] = None
     user_agent: Optional[str] = None
+    # Implementation from the user-agent: core | knots | btcd | bcoin | other (#132).
+    client: Optional[str] = None
     protocol_version: Optional[int] = None
     services: Optional[str] = None
+    # Per-IP risk summary (gated — unset unless X-API-Key ∈ RISK_ACCESS_TOKENS)
     risk_level: Optional[str] = None
-    is_vulnerable: bool
+    is_vulnerable: Optional[bool] = None
+    # Public: a pure function of the public user agent, says nothing about CVEs.
     is_dev_version: bool
     is_example: bool = False
     country_code: Optional[str] = None
     country_name: Optional[str] = None
-    city: Optional[str] = None
-    subdivision: Optional[str] = None
     asn: Optional[str] = None
     asn_name: Optional[str] = None
     geo_country_code: Optional[str] = None
     geo_country_name: Optional[str] = None
+    # Precise location (gated — unset unless X-API-Key ∈ RISK_ACCESS_TOKENS):
+    # many nodes run at home, so these locate a person more than a server.
+    city: Optional[str] = None
+    subdivision: Optional[str] = None
     latitude: Optional[float] = None
     longitude: Optional[float] = None
     first_seen: Optional[str] = None
@@ -152,12 +162,13 @@ class NodeGeoOut(BaseModel):
     country_name: Optional[str] = None
     geo_country_code: Optional[str] = None
     geo_country_name: Optional[str] = None
+    asn: Optional[str] = None
+    asn_name: Optional[str] = None
+    # Precise location: gated like in NodeOut.
     city: Optional[str] = None
     subdivision: Optional[str] = None
     latitude: Optional[float] = None
     longitude: Optional[float] = None
-    asn: Optional[str] = None
-    asn_name: Optional[str] = None
 
 
 def get_db() -> Session:
@@ -180,9 +191,19 @@ def _parse_json_col(value: Optional[str]) -> Optional[List]:
         return None
 
 
-def _node_out_kwargs(n: Node, include_shodan: bool = False) -> dict:
-    """Public kwargs always; Shodan per-IP enrichment only with a risk token.
+# Precise per-IP location, gated in every node payload (docs/data-policy.md).
+_PRECISE_GEO = ("city", "subdivision", "latitude", "longitude")
 
+
+def _precise_geo_kwargs(n: Node) -> dict:
+    return {f: getattr(n, f, None) for f in _PRECISE_GEO}
+
+
+def _node_out_kwargs(n: Node, unlocked: bool = False) -> dict:
+    """Public kwargs always; the per-IP risk summary, precise location and
+    Shodan enrichment only with a risk token (`unlocked`).
+
+    Country and ASN stay public (coarse, what public crawlers publish).
     `tags`/`hostname` stay public: they carry the Tor signal, already exposed
     as an aggregate (`tor` filter, `tor_count`)."""
     kwargs = dict(
@@ -192,22 +213,17 @@ def _node_out_kwargs(n: Node, include_shodan: bool = False) -> dict:
         network=getattr(n, "network", None),
         version=n.version,
         user_agent=n.user_agent,
+        client=getattr(n, "client", None),
         protocol_version=n.protocol_version,
         services=n.services,
-        risk_level=n.risk_level,
-        is_vulnerable=n.is_vulnerable,
         is_dev_version=n.is_dev_version,
         is_example=getattr(n, "is_example", False),
         country_code=n.country_code,
         country_name=n.country_name,
-        city=n.city,
-        subdivision=getattr(n, "subdivision", None),
         asn=n.asn,
         asn_name=n.asn_name,
         geo_country_code=getattr(n, "geo_country_code", None),
         geo_country_name=getattr(n, "geo_country_name", None),
-        latitude=getattr(n, "latitude", None),
-        longitude=getattr(n, "longitude", None),
         first_seen=n.first_seen.isoformat() if n.first_seen else None,
         last_seen=n.last_seen.isoformat() if n.last_seen else None,
         last_reachable_at=(n.last_reachable_at.isoformat()
@@ -215,8 +231,11 @@ def _node_out_kwargs(n: Node, include_shodan: bool = False) -> dict:
         hostname=getattr(n, "hostname", None),
         tags=_parse_json_col(getattr(n, "tags_json", None)),
     )
-    if include_shodan:
+    if unlocked:
         kwargs.update(
+            risk_level=n.risk_level,
+            is_vulnerable=n.is_vulnerable,
+            **_precise_geo_kwargs(n),
             banner=getattr(n, "banner", None),
             os_info=getattr(n, "os_info", None),
             isp=getattr(n, "isp", None),
@@ -251,11 +270,10 @@ def _make_node_out(
     cve_count: Optional[int] = None,
     top_cve: Optional[CVESummary] = None,
     risk: Optional[Dict[str, Any]] = None,
-    include_exploitability: bool = False,
-    include_shodan: bool = False,
+    unlocked: bool = False,
 ) -> NodeOut:
-    kwargs = _node_out_kwargs(n, include_shodan=include_shodan)
-    if include_exploitability:
+    kwargs = _node_out_kwargs(n, unlocked=unlocked)
+    if unlocked:
         kwargs.update(
             has_exposed_rpc=n.has_exposed_rpc,
             cve_count=cve_count,
@@ -368,7 +386,7 @@ def list_nodes(
     response: Response,
     db: Annotated[Session, Depends(get_db)],
     x_api_key: Annotated[Optional[str], Header()] = None,
-    risk_level: Annotated[Optional[str], Query(description="Filter by risk level: CRITICAL, HIGH, MEDIUM, LOW")] = None,
+    risk_level: Annotated[Optional[str], Query(description="Gated: filter by risk level: CRITICAL, HIGH, MEDIUM, LOW")] = None,
     country: Annotated[Optional[str], Query(description="Filter by server location country name (case-insensitive)")] = None,
     exposed: Annotated[Optional[bool], Query(description="Filter by has_exposed_rpc.")] = None,
     tor: Annotated[Optional[bool], Query(description="Filter by tor signal (tags include 'tor' or hostname ends in '.onion'). Only `true` is supported in v0.")] = None,
@@ -376,6 +394,7 @@ def list_nodes(
     port: Annotated[Optional[int], Query(description="Filter by exact port number")] = None,
     ip: Annotated[Optional[str], Query(description="Filter by exact IP address")] = None,
     network: Annotated[Optional[str], Query(description="Comma-separated networks: ipv4, ipv6, onion, i2p, cjdns")] = None,
+    client: Annotated[Optional[str], Query(description="Comma-separated implementations: core, knots, btcd, bcoin, other")] = None,
     reachable_within_hours: Annotated[Optional[int], Query(ge=1, le=720, description="Only nodes a peer source saw answer a P2P handshake within this many hours")] = None,
     fresh: Annotated[Optional[Literal["true"]], Query(description="Only fresh nodes: reachable within PEER_FRESH_HOURS or scanned within STALE_THRESHOLD_DAYS. Only `true` is supported.")] = None,
     blocklisted: Annotated[Optional[bool], Query(description="Only nodes whose IP is on at least one public blocklist. Only `true` is supported.")] = None,
@@ -384,6 +403,7 @@ def list_nodes(
     reported: Annotated[Optional[bool], Query(description="Only nodes whose IP has at least one AbuseIPDB report. Only `true` is supported.")] = None,
     risk_flag: Annotated[Optional[List[str]], Query(description="Gated: only nodes carrying this risk flag (repeatable, AND semantics)")] = None,
     risk_min: Annotated[Optional[int], Query(ge=0, le=100, description="Gated: only nodes with risk_score >= this value")] = None,
+    cve: Annotated[Optional[str], Query(description="Gated: only nodes with an active link to this CVE or advisory id (e.g. CVE-2025-62861, BCADV-20241008-f9553)")] = None,
     sort_by: Annotated[Optional[str], Query(description="Column to sort by")] = None,
     sort_dir: Annotated[Optional[str], Query(description="Sort direction: asc_or_desc")] = "desc",
     limit: Annotated[int, Query(ge=1, le=1000)] = 100,
@@ -417,7 +437,9 @@ def list_nodes(
 
     risk_unlocked = is_risk_token(x_api_key)
     gated_params = (
-        risk_flag
+        risk_level
+        or (sort_by or "") == "risk_level"
+        or risk_flag
         or risk_min is not None
         or exposed is not None
         or blocklisted is not None
@@ -425,6 +447,7 @@ def list_nodes(
         or abuse_min is not None
         or reported is not None
         or (sort_by or "") == "cve_count"
+        or cve is not None
     )
     if gated_params and not risk_unlocked:
         raise HTTPException(
@@ -449,6 +472,12 @@ def list_nodes(
             # newer than the declared fastapi floor allows.
             status_code=422,
             detail=f"Unknown blocklist '{blocklist}'. Expected one of: {', '.join(BLOCKLISTS)}.",
+        )
+
+    if cve is not None and not _CVE_ID_RE.match(cve.strip()):
+        raise HTTPException(
+            status_code=422,
+            detail="cve must look like CVE-YYYY-NNNN or BCADV-YYYYMMDD-xxxxx.",
         )
 
     networks: List[str] = []
@@ -479,8 +508,32 @@ def list_nodes(
         conds.append(Node.port == port)
     if ip:
         conds.append(Node.ip == ip)
+    clients: List[str] = []
+    if client:
+        clients = [c.strip().lower() for c in client.split(",") if c.strip()]
+        unknown_clients = [c for c in clients if c not in CLIENTS]
+        if unknown_clients or not clients:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Unknown client '{','.join(unknown_clients) or client}'. "
+                       f"Expected any of: {', '.join(CLIENTS)}.",
+            )
+        conds.append(Node.client.in_(clients))
     if networks:
         conds.append(Node.network.in_(networks))
+    if cve is not None:
+        # Active links only; ids compared case-insensitively (BCADV hashes are
+        # lowercase, CVE ids uppercase, users type either).
+        conds.append(
+            select(NodeVulnerability.node_id)
+            .where(
+                NodeVulnerability.node_id == Node.id,
+                NodeVulnerability.resolved_at.is_(None),
+                func.upper(NodeVulnerability.cve_id) == cve.strip().upper(),
+            )
+            .correlate(Node)
+            .exists()
+        )
     if reachable_within_hours is not None:
         conds.append(Node.last_reachable_at >= _utcnow() - timedelta(hours=reachable_within_hours))
     if fresh:
@@ -572,8 +625,7 @@ def list_nodes(
                 cve_count=count,
                 top_cve=top,
                 risk=risk_map.get(n.id),
-                include_exploitability=risk_unlocked,
-                include_shodan=risk_unlocked,
+                unlocked=risk_unlocked,
             )
         )
     return out
@@ -653,7 +705,7 @@ def get_node_detail(
             risk_updated_at=a.updated_at,
         )
 
-    kwargs = _node_out_kwargs(node, include_shodan=unlocked)
+    kwargs = _node_out_kwargs(node, unlocked=unlocked)
     if unlocked:
         kwargs.update(
             has_exposed_rpc=node.has_exposed_rpc,
@@ -681,23 +733,29 @@ def get_node_detail(
 @router.get(
     "/nodes/{node_id}/geo",
     response_model=NodeGeoOut,
+    response_model_exclude_unset=True,
 )
-def get_node_geo(node_id: int, db: Session = Depends(get_db)):
+def get_node_geo(
+    node_id: int,
+    response: Response,
+    db: Session = Depends(get_db),
+    x_api_key: Optional[str] = Header(None),
+):
     repo = NodeRepository(db)
     node = repo.get_by_id(node_id)
     if node is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Node not found.")
-    return NodeGeoOut(
+    response.headers["Vary"] = "X-API-Key"
+    kwargs = dict(
         id=node.id,
         ip=node.ip,
         country_code=node.country_code,
         country_name=node.country_name,
         geo_country_code=getattr(node, "geo_country_code", None),
         geo_country_name=getattr(node, "geo_country_name", None),
-        city=node.city,
-        subdivision=getattr(node, "subdivision", None),
-        latitude=node.latitude,
-        longitude=node.longitude,
         asn=node.asn,
         asn_name=node.asn_name,
     )
+    if is_risk_token(x_api_key):
+        kwargs.update(_precise_geo_kwargs(node))
+    return NodeGeoOut(**kwargs)

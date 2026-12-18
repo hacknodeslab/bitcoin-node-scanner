@@ -4,7 +4,9 @@
  *
  * The grammar is closed: only `risk`, `country`, `exposed`, `tor`, `example`,
  * `port`, `ip`, `blocklisted`, `blocklist`, `abuse_min`, `reported`,
- * `network` (ipv4|ipv6|onion|i2p|cjdns, comma-separated) and `reachable`
+ * `network` (ipv4|ipv6|onion|i2p|cjdns, comma-separated), `client`
+ * (core|knots|btcd|bcoin|other, comma-separated), `cve` (a CVE or BCADV id;
+ * gated) and `reachable`
  * (hours, 1-720) and `fresh` (`true` = the default fresh-only scope, `all` /
  * `false` = every node) are accepted. A bare IP is shorthand for `ip=<addr>`; other bare words warn. Unknown keys produce diagnostics but are not silently
  * dropped — `tokensToFilters` returns a `warnings` array so the UI can
@@ -28,6 +30,8 @@ export type ExplorerFilters = Pick<
   | "abuse_min"
   | "reported"
   | "network"
+  | "client"
+  | "cve"
   | "reachable_within_hours"
   // Merged in by the Explorer from the parsed `scope` (fresh by default).
   | "fresh"
@@ -48,6 +52,8 @@ export interface ParseResult {
 
 const VALID_RISK = new Set<RiskLevel>(["CRITICAL", "HIGH", "MEDIUM", "LOW"]);
 const VALID_NETWORKS = ["ipv4", "ipv6", "onion", "i2p", "cjdns"];
+const VALID_CLIENTS = ["core", "knots", "btcd", "bcoin", "other"];
+const CVE_ID_RE = /^(CVE-\d{4}-\d{4,7}|BCADV-\d{8}-[0-9a-f]{5})$/i;
 const OVERLAY_ADDR_RE = /^([a-z2-7]{56}\.onion|[a-z2-7]{52,56}\.b32\.i2p)$/i;
 
 function parseBool(value: string): boolean | "invalid" {
@@ -137,6 +143,28 @@ export function tokensToFilters(tokens: QueryToken[]): ParseResult {
           break;
         }
         filters.network = nets.join(",");
+        break;
+      }
+      case "client": {
+        const clients = t.value.toLowerCase().split(",").map((v) => v.trim()).filter(Boolean);
+        const bad = clients.filter((c) => !VALID_CLIENTS.includes(c));
+        if (clients.length === 0 || bad.length > 0) {
+          warnings.push(`client=${t.value}: must be ${VALID_CLIENTS.join("|")} (comma-separated)`);
+          break;
+        }
+        filters.client = clients.join(",");
+        break;
+      }
+      case "cve": {
+        const id = t.value.trim();
+        if (!CVE_ID_RE.test(id)) {
+          warnings.push(`cve=${t.value}: must be CVE-YYYY-NNNN or BCADV-YYYYMMDD-xxxxx`);
+          break;
+        }
+        // CVE ids are uppercase; BCADV hashes keep their lowercase suffix.
+        filters.cve = id.toUpperCase().startsWith("BCADV-")
+          ? `BCADV-${id.slice(6, 14)}-${id.slice(15).toLowerCase()}`
+          : id.toUpperCase();
         break;
       }
       case "reachable": {
@@ -234,4 +262,37 @@ export function parseQueryToFilters(input: string): ParseResult {
     result.warnings.push(`"${word}" ignored: use key=value (e.g. ip=1.2.3.4 or risk=high)`);
   }
   return result;
+}
+
+/**
+ * Filters the backend only accepts with a risk token (401 otherwise), keyed by
+ * the query-bar key that sets each one.
+ */
+const GATED_FILTER_KEYS: ReadonlyArray<[keyof ExplorerFilters, string]> = [
+  ["risk_level", "risk"],
+  ["exposed", "exposed"],
+  ["blocklisted", "blocklisted"],
+  ["blocklist", "blocklist"],
+  ["abuse_min", "abuse_min"],
+  ["reported", "reported"],
+  ["cve", "cve"],
+];
+
+/**
+ * Without a risk token, drop the gated filters (the request would 401) and
+ * explain each one with a warning instead of failing the whole table.
+ */
+export function withoutGatedFilters(filters: ExplorerFilters): {
+  filters: ExplorerFilters;
+  warnings: string[];
+} {
+  const out: ExplorerFilters = { ...filters };
+  const warnings: string[] = [];
+  for (const [field, key] of GATED_FILTER_KEYS) {
+    if (out[field] !== undefined) {
+      delete out[field];
+      warnings.push(`${key}= requires a risk access token; filter ignored`);
+    }
+  }
+  return { filters: out, warnings };
 }

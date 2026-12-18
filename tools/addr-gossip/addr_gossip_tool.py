@@ -16,11 +16,11 @@ Subcommands:
 
 Typical wiring on node01 (see README.md):
 
-    peer-observer logger --nats-address 127.0.0.1:1234 --messages | \
+    peer-observer logger --nats-address 127.0.0.1:4222 --messages | \
         addr_gossip_tool.py consume --state /var/lib/addr-gossip/state.json
 
     addr_gossip_tool.py upload --state /var/lib/addr-gossip/state.json \
-        --s3-prefix s3://hacknodes-peer-observer-exports/node01/addr-gossip/
+        --s3-prefix s3://hacknodes-peer-observer-exports/node01/
 
 The consumer is intentionally a stdout parser, not a NATS/protobuf client:
 peer-observer's `logger` tool already decodes events, and the only line shape
@@ -34,16 +34,20 @@ import json
 import os
 import re
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 ISO_Z = "%Y-%m-%dT%H:%M:%SZ"
 
-# 2025-06-26T12:52:08.432Z INFO  [logger] <-- from id=10237648 (conn_type=1): AddrV2([Address(timestamp=1750941674, address=IPv4(1.2.3.4), port=8333, services=3077), ...])
+# What peer-observer's `logger --messages` really prints (simple_logger prefix +
+# `message: ` + MessageEvent's Display, shared/src/protobuf/ebpf_extractor/message.rs):
+# 2026-12-15T10:00:00.000Z INFO  [logger] message: inbound from id=10237648 addr=1.2.3.4:8333 (conn_type=inbound): AddrV2([Address(timestamp=1750941674, address=IPv4(5.6.7.8), port=8333, services=3077), ...])
 LINE_RE = re.compile(
-    r"^(?P<ts>\S+)\s+INFO\s+\[logger\]\s+(?P<dir><--|-->)"
-    r"(?:\s+(?:from|to)\s+id=(?P<peer>\d+)).*?:\s*"
+    r"^(?P<ts>\S+)\s+INFO\s+\[[^\]]+\]\s+message:\s+"
+    r"(?P<dir>inbound from|outbound to)\s+id=(?P<peer>\d+)\s+addr=\S+\s+"
+    r"\(conn_type=[^)]*\):\s*"
     r"(?P<kind>Addr|AddrV2)\(\[(?P<body>.*)\]\)\s*$"
 )
 ADDR_RE = re.compile(
@@ -51,8 +55,8 @@ ADDR_RE = re.compile(
     r"port=(?P<port>\d+),\s*services=(?P<flags>\d+)\)"
 )
 # peer-observer prints the direction before the peer id; inbound lines carry
-# the gossip we want, outbound "to id" ADDR messages are our own getaddr reply.
-INBOUND = "<--"
+# the gossip we want, outbound ADDR messages are our own getaddr reply.
+INBOUND = "inbound from"
 
 MAX_RELAY_IDS = 4096  # bound the state file; node01 sees ~hundreds of peers
 
@@ -80,10 +84,12 @@ def map_address(kind: str, value: str) -> Optional[str]:
     kind = kind.lower()
     if kind in ("ipv4", "ipv6"):
         return value
+    # peer-observer already renders overlay addresses with their suffix
+    # (`<base32>.onion`, `<base32>.b32.i2p`); add it only when missing.
     if kind in ("torv3", "torv2", "tor"):
-        return f"{value}.onion"
+        return value if value.endswith(".onion") else f"{value}.onion"
     if kind == "i2p":
-        return f"{value}.i2p"
+        return value if value.endswith(".b32.i2p") else f"{value}.b32.i2p"
     if kind == "cjdns":
         return value
     return None
@@ -202,29 +208,52 @@ def write_export(agg: Aggregator, day: str, out_dir: Path) -> Path:
     return path
 
 
+def _utc_day() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
+def _roll_day(agg: "Aggregator", day: str, state_path: Path, out_dir: Path) -> None:
+    """Close the aggregate's day when the UTC day changed: write its export
+    file first, then start an empty aggregate for `day`."""
+    if agg.day and agg.day != day:
+        write_export(agg, agg.day, out_dir)
+    agg.rollover(day)
+    save_state(agg, state_path)
+
+
+CHECKPOINT_SECONDS = 60
+
+
 def cmd_consume(args) -> int:
-    """Fold logger stdout (stdin) into the state file; rollover on day change."""
+    """Fold logger stdout (stdin) into the state file. Runs for days as a
+    service: the UTC day is checked before folding every ADDR line, so a
+    record always lands in the day it was seen, and a finished day is written
+    to addr-gossip/<day>.jsonl.gz before the aggregate is reset. (A quiet feed
+    never blocks the export: `upload` closes a day the consumer left open.)"""
     state_path = Path(args.state)
-    agg = load_state(state_path)
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    finished = agg.rollover(today)
     out_dir = Path(args.out_dir)
-    if finished:
-        old = Aggregator(json.loads(state_path.read_text(encoding="utf-8")))
-        write_export(old, finished, out_dir)
+    agg = load_state(state_path)
+    _roll_day(agg, _utc_day(), state_path, out_dir)
     lines = records = 0
     checkpoint = 0
+    last_save = time.monotonic()
     for line in sys.stdin:
         lines += 1
         parsed = parse_logger_line(line)
         if parsed is None:
             continue
+        today = _utc_day()
+        if today != agg.day:
+            _roll_day(agg, today, state_path, out_dir)
         peer, recs = parsed
         agg.add(peer, recs)
         records += len(recs)
         checkpoint += 1
-        if checkpoint % 10000 == 0:
+        # Save by volume or by time, so the state on disk is never more than
+        # CHECKPOINT_SECONDS behind (upload may export a day from it).
+        if checkpoint % 10000 == 0 or time.monotonic() - last_save >= CHECKPOINT_SECONDS:
             save_state(agg, state_path)
+            last_save = time.monotonic()
     save_state(agg, state_path)
     print(f"addr-gossip consume: {lines} lines, {records} addr records, "
           f"{len(agg.tuples)} tuples (day {agg.day})", file=sys.stderr)
@@ -243,17 +272,33 @@ def cmd_export(args) -> int:
     return 0
 
 
-def cmd_upload(args) -> int:
-    rc = cmd_export(args)
-    if rc != 0:
-        return rc
-    state_path = Path(args.state)
-    agg = load_state(state_path)
-    day = args.day or agg.day
-    prefix = args.s3_prefix.rstrip("/") + "/"
+def s3_key(prefix: str, day: str) -> Tuple[str, str]:
+    """(bucket, key) for a site prefix such as s3://bucket/node01/ — the CT
+    reads `<site prefix>addr-gossip/<day>.jsonl.gz`."""
+    prefix = prefix.rstrip("/") + "/"
     bucket, _, path_part = prefix.replace("s3://", "", 1).partition("/")
-    key = f"{path_part}addr-gossip/{day}.jsonl.gz"
+    # Tolerate a prefix that already ends in the addr-gossip/ segment, but
+    # only a whole segment (s3://b/site-addr-gossip/ is a site name).
+    if path_part == "addr-gossip/" or path_part.endswith("/addr-gossip/"):
+        path_part = path_part[: -len("addr-gossip/")]
+    return bucket, f"{path_part}addr-gossip/{day}.jsonl.gz"
+
+
+def cmd_upload(args) -> int:
+    """Upload a finished day (default: yesterday UTC). The consumer writes the
+    file when it sees the first ADDR line of the next day; if the feed was
+    quiet since midnight the state still holds that day, complete, and it is
+    exported from there. Never uploads the day still being collected."""
+    day = args.day or (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%d")
     file_path = Path(args.out_dir) / "addr-gossip" / f"{day}.jsonl.gz"
+    if not file_path.is_file() and day < _utc_day():
+        agg = load_state(Path(args.state))
+        if agg.day == day:
+            write_export(agg, day, Path(args.out_dir))
+    if not file_path.is_file():
+        print(f"addr-gossip upload: no export for {day} at {file_path}", file=sys.stderr)
+        return 1
+    bucket, key = s3_key(args.s3_prefix, day)
     try:
         import boto3
         boto3.client("s3").upload_file(str(file_path), bucket, key)

@@ -21,16 +21,29 @@ report a problem or opt out.
 
 ## What we publish
 
-- **Public (any dashboard client):** aggregate statistics — counts by risk
+- **Public (any dashboard client — `WEB_API_KEY`):** aggregate statistics — counts by risk
   level, country, version distribution, freshness of each data source, and
   aggregate vulnerability figures (e.g. affected-node counts per CVE). These
   are served either anonymously (CVE catalog counts) or under the dashboard
-  API key, which ships in the public frontend bundle.
-- **Gated (risk access token):** per-IP exploitability data — the CVE list and
-  count for a specific node, whether a specific node exposes its RPC port, and
-  the node lists linked to a specific CVE. This tier exists for researchers
+  API key (`WEB_API_KEY`), which ships in the public frontend bundle and grants
+  read-only dashboard access only. Per node, only what a
+  public crawler would show: address, port, network, software version and
+  user agent, country and ASN.
+- **Researcher read tier (`RISK_ACCESS_TOKENS`):** per-IP exploitability data — the risk level
+  and vulnerable flag of a specific node, its CVE list and count, whether it
+  exposes its RPC port, and the node lists linked to a specific CVE — plus a
+  node's precise location (city, subdivision, coordinates), since many nodes
+  run at home, and full DB exports (`GET /api/v1/export`). This tier exists for researchers
   and node operators with a legitimate need; tokens are granted on request
-  and can be revoked.
+  and can be revoked. Risk tokens are read-only and cannot invoke mutating
+  administrative endpoints.
+- **Operator write tier (`ADMIN_API_KEY`):** mutating administrative endpoints
+  (`POST /api/v1/import`, `POST /api/v1/scans`, `POST /api/v1/enrichment/run`,
+  and `POST /api/v1/enrich-geo`) require a dedicated server-side `ADMIN_API_KEY`
+  in addition to a CSRF token. `ADMIN_API_KEY` is never exposed to the frontend
+  bundle, is validated with constant-time byte comparison, and fails closed
+  (HTTP 503) when unset so public or researcher credentials cannot overwrite
+  database records or exhaust external API quotas.
 - **Never published:** raw scan banners beyond what Shodan already displays,
   and any operator-identifying correlation we happen to derive.
 

@@ -47,22 +47,28 @@ export interface NodeOut {
   network?: NodeNetwork | null;
   version: string | null;
   user_agent: string | null;
+  /** Implementation from the user-agent: core | knots | btcd | bcoin | other (#132). */
+  client?: "core" | "knots" | "btcd" | "bcoin" | "other" | null;
   protocol_version: number | null;
   services: string | null;
-  risk_level: RiskLevel | null;
-  is_vulnerable: boolean;
+  /**
+   * Gated per-IP risk summary and precise location — present only with a
+   * risk token (`RISK_ACCESS_TOKENS`). Absent on the public dashboard.
+   */
+  risk_level?: RiskLevel | null;
+  is_vulnerable?: boolean;
+  city?: string | null;
+  subdivision?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
   is_dev_version: boolean;
   is_example: boolean;
   country_code: string | null;
   country_name: string | null;
-  city: string | null;
-  subdivision: string | null;
   asn: string | null;
   asn_name: string | null;
   geo_country_code: string | null;
   geo_country_name: string | null;
-  latitude: number | null;
-  longitude: number | null;
   first_seen: string | null;
   last_seen: string | null;
   /** Newest P2P handshake seen by a peer source; null if only Shodan saw it. */
@@ -128,12 +134,13 @@ export interface NodeGeoOut {
   country_name: string | null;
   geo_country_code: string | null;
   geo_country_name: string | null;
-  city: string | null;
-  subdivision: string | null;
-  latitude: number | null;
-  longitude: number | null;
   asn: string | null;
   asn_name: string | null;
+  /** Gated precise location (risk token only). */
+  city?: string | null;
+  subdivision?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
 }
 
 /** `fresh`: only nodes reachable within `fresh_rule.reachable_hours` or scanned within `fresh_rule.scanned_days`. */
@@ -270,6 +277,10 @@ export interface NodeListParams {
   reported?: boolean;
   /** Comma-separated networks: ipv4, ipv6, onion, i2p, cjdns. */
   network?: string;
+  /** Comma-separated implementations: core, knots, btcd, bcoin, other (#132). */
+  client?: string;
+  /** Only nodes with an active link to this CVE / advisory id (#83). Gated: 401 without a risk token. */
+  cve?: string;
   /** Only nodes a peer source saw answer within this many hours (1-720). */
   reachable_within_hours?: number;
   /** Only fresh nodes (reachable within PEER_FRESH_HOURS or scanned within STALE_THRESHOLD_DAYS). `true` only. */
@@ -330,12 +341,18 @@ export interface CveExposureOut {
   published: string | null;
   source: string;
   advisory_url: string | null;
+  /** First Bitcoin Core release with the fix, from the advisory timeline (#80). */
+  fix_released?: string | null;
   /** Structured ranges; legacy catalog rows may hold raw CPE 2.3 strings. */
   affected_ranges: (Record<string, unknown> | string)[];
   matchable: boolean;
   /** max(cve_entries.fetched_at): pins the catalog the series derives from. */
   catalog_version: string | null;
   warning: string | null;
+  /** Implementation the series is restricted to (#134); null = all. */
+  client?: "core" | "knots" | null;
+  /** Knots fixed this CVE on a base Core lists as affected (#134). */
+  knots_fix?: { fixed_from: string; applied_from: string | null } | null;
   points: CveExposurePoint[];
 }
 

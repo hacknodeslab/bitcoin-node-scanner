@@ -14,7 +14,8 @@ from sqlalchemy import text
 from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlalchemy.orm import Session
 
-from ..node_identity import core_version
+from ..node_distro import fingerprint, has_identity_fields, is_tarpit, load_rules, tarpit_threshold
+from ..node_identity import client_family, core_version, knots_build
 from ..peers.sightings import fresh_hours
 from .repositories import SnapshotRepository
 
@@ -47,6 +48,52 @@ def _previous_reachable(session: Session, day: str) -> Optional[int]:
     except (OperationalError, ProgrammingError):
         session.rollback()
         return None
+
+
+def _distro_counts(session: Session, reach_cutoff: str) -> Optional[Dict]:
+    """Distribution / exposure fingerprint counts (openspec
+    node-distro-fingerprint): reachable nodes with Shodan service data,
+    tarpits excluded, verified rules only, no zero entries. None (keys left
+    out) if the rules cannot be loaded — a bad config must not break the
+    snapshot — or if no base node carries identity fields yet."""
+    try:
+        rules = [r for r in load_rules() if r["verified"]]
+    except Exception as exc:
+        logger.warning("fingerprint rules unavailable, distro keys skipped: %s", exc)
+        return None
+    threshold = tarpit_threshold()
+    dist: Counter = Counter()
+    base = tarpits = coverage = 0
+    rows = session.execute(text(
+        "SELECT open_ports_json FROM nodes "
+        "WHERE last_reachable_at >= :c AND open_ports_json IS NOT NULL"
+    ), {"c": reach_cutoff}).fetchall()
+    for (raw,) in rows:
+        try:
+            services = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(services, list):
+            continue
+        if is_tarpit(services, threshold):
+            tarpits += 1
+            continue
+        base += 1
+        if has_identity_fields(services):
+            coverage += 1
+        dist.update(fingerprint(services, rules, threshold))
+    if coverage == 0:
+        # No base node carries a title, server or certificate yet: either the
+        # DB predates this feature (a backfill from an old backup) or no
+        # host has been looked up since the deploy. Leave the keys out so the
+        # history starts with real evidence, never with a port-only count.
+        return None
+    return {
+        "distro_dist": dict(dist.most_common()),
+        "distro_base": base,
+        "tarpit_count": tarpits,
+        "distro_fields_coverage": coverage,
+    }
 
 
 def compute_snapshot_values(session: Session, now: Optional[datetime] = None) -> Dict:
@@ -91,6 +138,14 @@ def compute_snapshot_values(session: Session, now: Optional[datetime] = None) ->
     # an 'unknown' network bucket).
     version_dist: Counter = Counter()
     version_dist_by_net: Dict[str, Counter] = {}
+    # Implementation split (#132): same rows and evidence; version_dist keeps
+    # merging Core and Knots (base version), version_dist_by_client splits it.
+    client_dist: Counter = Counter()
+    version_dist_by_client: Dict[str, Counter] = {}
+    # Knots builds per network ("<base>/<build>"), same rows: the exposure
+    # series uses them to apply Knots-specific fixes (#134,
+    # config/knots_fixes.json) that the base version alone cannot express.
+    knots_build_dist_by_net: Dict[str, Counter] = {}
     rows = session.execute(text(
         "SELECT COALESCE(network, 'unknown'), user_agent, banner FROM nodes "
         "WHERE last_reachable_at >= :c"
@@ -99,6 +154,15 @@ def compute_snapshot_values(session: Session, now: Optional[datetime] = None) ->
         version = core_version(user_agent, banner) or _UNKNOWN_VERSION
         version_dist[version] += 1
         version_dist_by_net.setdefault(net, Counter())[version] += 1
+        client = client_family(user_agent, banner) or _UNKNOWN_VERSION
+        client_dist[client] += 1
+        version_dist_by_client.setdefault(client, Counter())[version] += 1
+        kb = knots_build(user_agent, banner) if client == "knots" else None
+        # Only builds whose base is the version counted above: the series
+        # subtracts these from the affected count, so they must be a subset
+        # of the nodes that count went over (same evidence, #134).
+        if kb and kb[0] == version:
+            knots_build_dist_by_net.setdefault(net, Counter())[f"{kb[0]}/{kb[1]}"] += 1
 
     # Concentration maps: same reachable base as version_dist, known values
     # only — most reachable nodes are onion/I2P with no geo/ASN, so an
@@ -135,11 +199,22 @@ def compute_snapshot_values(session: Session, now: Optional[datetime] = None) ->
     except Exception as exc:
         logger.debug("addr-gossip fleet summary unavailable: %s", exc)
 
+    distro = _distro_counts(session, reach_cutoff)
+
     payload = {
         "version_dist": dict(version_dist.most_common()),
         "version_dist_by_net": {
             net: dict(counts.most_common())
             for net, counts in sorted(version_dist_by_net.items())
+        },
+        "client_dist": dict(client_dist.most_common()),
+        "version_dist_by_client": {
+            client: dict(counts.most_common())
+            for client, counts in sorted(version_dist_by_client.items())
+        },
+        "knots_build_dist_by_net": {
+            net: dict(counts.most_common())
+            for net, counts in sorted(knots_build_dist_by_net.items())
         },
         "asn_top10": asn_top10,
         "country_top10": country_top10,
@@ -149,6 +224,8 @@ def compute_snapshot_values(session: Session, now: Optional[datetime] = None) ->
     }
     if addr_gossip_fleets is not None:
         payload["addr_gossip_fleets"] = addr_gossip_fleets
+    if distro is not None:
+        payload.update(distro)
 
     values = {
         "date": day,

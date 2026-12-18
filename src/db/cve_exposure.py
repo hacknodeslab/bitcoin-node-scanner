@@ -19,6 +19,7 @@ from typing import Dict, List, Optional
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from ..knots_fixes import knots_fixed, load_fixes
 from ..nvd.matcher import CVEMatcher
 from .models import CVEEntry, DailySnapshot
 
@@ -57,6 +58,19 @@ def _dist_for_network(payload: Dict, network: str) -> Optional[Dict[str, int]]:
     return by_net.get(network, {})
 
 
+def _knots_builds(payload: Dict, network: Optional[str]) -> Optional[Dict[str, int]]:
+    """Knots "<base>/<build>" counts for the scope; None on days before #134."""
+    by_net = payload.get("knots_build_dist_by_net")
+    if by_net is None:
+        return None
+    nets = _CLEARNET if network == "clearnet" else ((network,) if network else tuple(by_net))
+    merged: Dict[str, int] = {}
+    for net in nets:
+        for key, count in by_net.get(net, {}).items():
+            merged[key] = merged.get(key, 0) + count
+    return merged
+
+
 def find_entry(session: Session, cve_id: str) -> Optional[CVEEntry]:
     """Catalog entry by id, ignoring case.
 
@@ -77,6 +91,7 @@ def exposure_series(
     days: int,
     network: Optional[str] = None,
     include_nvd_only: bool = False,
+    client: Optional[str] = None,
 ) -> Optional[Dict]:
     """Exposure series for one CVE, or None when the CVE is not servable.
 
@@ -101,12 +116,33 @@ def exposure_series(
         "published": entry.published.isoformat() if entry.published else None,
         "source": entry.source,
         "advisory_url": entry.advisory_url,
+        "fix_released": entry.fix_released.isoformat() if entry.fix_released else None,
         "affected_ranges": ranges,
         "matchable": matchable,
         "catalog_version": catalog_version(session),
         "warning": NVD_ONLY_WARNING if entry.source not in ADVISORY_SOURCES else None,
+        "client": client,
+        "knots_fix": None,
         "points": [],
     }
+    # Knots shipped this fix on a base Core lists as affected (#134): such
+    # Knots nodes are taken out of the numerator, from the first day whose
+    # snapshot records Knots builds (earlier days cannot tell builds apart).
+    knots_fixed_from = load_fixes().get(entry.cve_id.upper())
+    applies_knots = knots_fixed_from is not None and client in (None, "knots")
+    if applies_knots:
+        base, build = knots_fixed_from
+        # The boundary is the first snapshot that records Knots builds, found
+        # independently of the requested window and of any empty population.
+        first_with_builds = session.execute(
+            select(func.min(DailySnapshot.date))
+            .where(DailySnapshot.payload_json.like('%"knots_build_dist_by_net"%'))
+        ).scalar()
+        shown_base = ".".join(map(str, base[:3] if base[3:] == (0,) else base))
+        result["knots_fix"] = {
+            "fixed_from": f"{shown_base}/{build}",
+            "applied_from": first_with_builds,
+        }
     if not matchable:
         return result
 
@@ -119,25 +155,45 @@ def exposure_series(
     points: List[Dict] = []
     for date, payload_json in reversed(rows):
         payload = json.loads(payload_json) if payload_json else {}
-        dist = (
-            _dist_for_network(payload, network)
-            if network
-            else payload.get("version_dist")
-        )
+        if client:
+            by_client = payload.get("version_dist_by_client")
+            dist = None if by_client is None else by_client.get(client, {})
+        else:
+            dist = (
+                _dist_for_network(payload, network)
+                if network
+                else payload.get("version_dist")
+            )
         if dist is None:
             continue  # day without the required breakdown: omit, no hole-filling
         reachable_core = sum(c for v, c in dist.items() if v != _UNKNOWN_VERSION)
+        builds = _knots_builds(payload, network) if applies_knots else None
+        # Per point: coverage need not be contiguous (a backfill can add
+        # builds to an older day), so applied_from alone cannot say which
+        # days carry the Knots correction. Omitted when no Knots fix applies.
+        flag = {"knots_corrected": builds is not None} if applies_knots else {}
         if reachable_core == 0:
-            points.append({"date": date, "affected_pct": None, "reachable_core": 0})
+            points.append({"date": date, "affected_pct": None, "reachable_core": 0, **flag})
             continue
         affected = sum(
             c for v, c in dist.items()
             if v != _UNKNOWN_VERSION and matcher.matches_for(v)
         )
+        if builds is not None:
+            affected -= sum(
+                c for key, c in builds.items()
+                if "/" in key
+                and matcher.matches_for(key.split("/", 1)[0])
+                and knots_fixed(entry.cve_id, *key.split("/", 1))
+            )
+            # Defensive: a build can only be subtracted if its node was
+            # counted (the snapshot guarantees it); never report below zero.
+            affected = max(affected, 0)
         points.append({
             "date": date,
             "affected_pct": round(100.0 * affected / reachable_core, 1),
             "reachable_core": reachable_core,
+            **flag,
         })
     result["points"] = points
     return result

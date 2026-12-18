@@ -12,7 +12,7 @@ from typing import Annotated, Dict, List, Literal, Optional, Union
 
 from fastapi import APIRouter, Depends, Query, Response
 from ..auth import require_api_key
-from pydantic import BaseModel
+from pydantic import BaseModel, model_serializer
 from sqlalchemy.orm import Session
 
 from ...db.analysis import compute_summary_statistics
@@ -256,14 +256,18 @@ def get_series(
 ATTRIBUTION_MAXMIND = "MaxMind GeoLite2 (https://www.maxmind.com/en/geolite2)"
 ATTRIBUTION_BITNODES = "bitnod.es (ayeowch/bitnodes crawler)"
 ATTRIBUTION_PEER_SOURCES = "alt-bitnodes / peer-observer connectivity exports (own peer sources)"
+ATTRIBUTION_SHODAN = "Shodan host data (https://www.shodan.io), aggregated"
 
 _MAP_ATTRIBUTION = {
     "version_dist": [ATTRIBUTION_BITNODES, ATTRIBUTION_PEER_SOURCES],
+    "client_dist": [ATTRIBUTION_BITNODES, ATTRIBUTION_PEER_SOURCES],
+    "distro_dist": [ATTRIBUTION_SHODAN, ATTRIBUTION_BITNODES, ATTRIBUTION_PEER_SOURCES],
     "asn_top10": [ATTRIBUTION_MAXMIND],
     "country_top10": [ATTRIBUTION_MAXMIND],
 }
-# The bulk export payload contains both geo maps and version_dist.
-_EXPORT_ATTRIBUTION = [ATTRIBUTION_MAXMIND, ATTRIBUTION_BITNODES]
+# The bulk export payload contains both geo maps, version_dist and the
+# Shodan-derived distribution counts (distro_dist).
+_EXPORT_ATTRIBUTION = [ATTRIBUTION_MAXMIND, ATTRIBUTION_BITNODES, ATTRIBUTION_SHODAN]
 
 NetworkFilter = Literal["ipv4", "ipv6", "onion", "i2p", "cjdns", "clearnet"]
 
@@ -318,6 +322,16 @@ class CveExposurePoint(BaseModel):
     # None when the day has no reachable Core node with a known version.
     affected_pct: Optional[float] = None
     reachable_core: int
+    # Only for CVEs with a Knots fix (#134): whether this day's snapshot let
+    # the series take fixed Knots builds out. Omitted otherwise.
+    knots_corrected: Optional[bool] = None
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_flag(self, handler):
+        data = handler(self)
+        if data.get("knots_corrected") is None:
+            data.pop("knots_corrected", None)
+        return data
 
 
 class CveExposureOut(BaseModel):
@@ -332,10 +346,16 @@ class CveExposureOut(BaseModel):
     published: Optional[str] = None
     source: str
     advisory_url: Optional[str] = None
+    fix_released: Optional[str] = None  # first release with the fix (advisory timeline), #80
     affected_ranges: List[Union[Dict, str]]  # dicts; legacy rows may hold raw CPE strings
     matchable: bool
     catalog_version: Optional[str] = None
     warning: Optional[str] = None
+    # Implementation the series is restricted to (#134); None = all.
+    client: Optional[str] = None
+    # Knots fixed this CVE on a base Core lists as affected (#134): the
+    # first fixed Knots build and the first day the correction applies.
+    knots_fix: Optional[Dict[str, Optional[str]]] = None
     points: List[CveExposurePoint]
 
 
@@ -349,12 +369,19 @@ def get_cve_exposure(
     network: Annotated[Optional[NetworkFilter], Query()] = None,
     include_nvd_only: Annotated[bool, Query(
         description="Serve NVD-only entries (erratic ranges) with a warning")] = False,
+    client: Annotated[Optional[Literal["core", "knots"]], Query(
+        description="Only this implementation (#134); not combinable with network")] = None,
 ):
     from fastapi import HTTPException
 
     from ...db.cve_exposure import exposure_series
 
-    result = exposure_series(db, cve.strip(), days, network, include_nvd_only)
+    if client is not None and network is not None:
+        raise HTTPException(
+            status_code=400,
+            detail={"error": "client and network cannot be combined"},
+        )
+    result = exposure_series(db, cve.strip(), days, network, include_nvd_only, client)
     if result is None:
         raise HTTPException(
             status_code=404,

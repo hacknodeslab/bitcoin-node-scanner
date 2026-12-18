@@ -118,6 +118,41 @@ def test_summarise(db_file):
     assert s["os"]["Linux"] == 1
 
 
+def test_tarpits_excluded_and_rules_counted():
+    """node-distro-fingerprint: a >100-port host is left out of every count;
+    rules are counted (unverified ones marked), aggregates only."""
+    def row(services, ua="/Satoshi:29.2.0/"):
+        return (8333, ua, json.dumps(services), None, None, None, None)
+
+    raspiblitz = [_svc(8333, "bitcoin"),
+                  dict(_svc(443, "https", "nginx"), http_title="RaspiBlitz No WebUI"),
+                  _svc(8080, "https"), _svc(10009, "auto")]
+    btcpay = [_svc(8333, "bitcoin"), dict(_svc(80, "http"), http_title="BTCPay Server")]
+    tarpit = [_svc(p, "auto") for p in range(1, 300)]
+    s = cr.summarise([row(raspiblitz), row(btcpay), row(tarpit)])
+    assert s["tarpits"] == 1
+    assert s["with_ports"] == 2
+    assert s["sig_nodes"] == {(443, 8080, 10009): 1, (80,): 1}  # no tarpit signature
+    assert s["rule_nodes"] == {"lnd-port-pair": 1, "raspiblitz": 1, "btcpay": 1}
+    assert s["identity_fields"] == 2
+    out = cr.render(s)
+    assert "tarpits excluded (>100 open ports): 1" in out
+    assert "BTCPay Server *" in out and "RaspiBlitz *" not in out
+
+
+def test_tarpit_threshold_read_from_dotenv(tmp_path, monkeypatch):
+    """CodeRabbit #137: the standalone report honours .env like DATABASE_URL."""
+    monkeypatch.delenv("FINGERPRINT_TARPIT_PORTS", raising=False)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".env").write_text("FINGERPRINT_TARPIT_PORTS=2\n")
+    three = (8333, "/Satoshi:29.2.0/", json.dumps([_svc(p, "auto") for p in (1, 2, 3)]),
+             None, None, None, None)
+    s = cr.summarise([three], rules=[])
+    assert s["tarpits"] == 1 and s["tarpit_threshold"] == 2
+    monkeypatch.setenv("FINGERPRINT_TARPIT_PORTS", "50")   # environment wins
+    assert cr.summarise([three], rules=[])["tarpits"] == 0
+
+
 def test_summarise_empty():
     s = cr.summarise([])
     assert s["total"] == 0 and s["checked_range"] is None

@@ -30,12 +30,17 @@ export function useMapsSeries(name: string, days = 90, network?: string) {
   return { maps: data, error, isLoading };
 }
 
-export function useCveExposure(cve: string | null, days = 90, network?: string) {
+export function useCveExposure(
+  cve: string | null,
+  days = 90,
+  network?: string,
+  client?: "core" | "knots",
+) {
   const { data, error, isLoading } = useSWR<CveExposureOut>(
     cve
-      ? `/api/v1/stats/series/cve-exposure?cve=${cve}&days=${days}${network ? `&network=${network}` : ""}`
+      ? `/api/v1/stats/series/cve-exposure?cve=${cve}&days=${days}${network ? `&network=${network}` : ""}${client ? `&client=${client}` : ""}`
       : null,
-    () => getCveExposure(cve as string, days, network),
+    () => getCveExposure(cve as string, days, network, client),
     // keepPreviousData: switching CVE keeps the previous chart on screen
     // instead of collapsing to the loading placeholder (no layout jump).
     { ...NO_FOCUS, keepPreviousData: true },

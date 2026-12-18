@@ -14,6 +14,7 @@ from typing import Callable, Dict, List, Optional
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
+from ..safe_paths import safe_backup_dir, safe_backup_file
 from .models import DailySnapshot
 
 logger = logging.getLogger(__name__)
@@ -44,19 +45,18 @@ def compute_from_backup(
     `date` pins the row date; otherwise the backup's capture date is used.
     Raises OSError/ValueError on unreadable or incompatible files.
     """
-    if not os.path.isfile(backup_path):
-        raise OSError(f"not a file: {backup_path}")
+    resolved_path = safe_backup_file(backup_path)
     try:
         tmp_dir = tempfile.mkdtemp(prefix="bns-snapshot-backfill-")
         tmp_path = os.path.join(tmp_dir, "backup.db")
-        shutil.copy2(backup_path, tmp_path)
+        shutil.copy2(resolved_path, tmp_path)
     except OSError as exc:
         raise OSError(f"cannot copy backup {backup_path}: {exc}") from exc
     engine = create_engine(f"sqlite:///{tmp_path}")
     try:
         make_session = sessionmaker(bind=engine)
         with make_session() as session:
-            values = compute_fn(session, _backup_timestamp(backup_path))
+            values = compute_fn(session, _backup_timestamp(str(resolved_path)))
     except Exception as exc:  # SQLAlchemy wraps driver errors; surface one type
         raise ValueError(f"cannot compute from {backup_path}: {exc}") from exc
     finally:
@@ -75,24 +75,24 @@ def backfill_snapshots(
 ) -> Dict:
     """Insert snapshot rows for every backup in `backup_dir` whose date is
     still missing from daily_snapshot (design D5: additive only)."""
-    if not os.path.isdir(backup_dir):
-        raise OSError(f"not a directory: {backup_dir}")
+    resolved_dir = safe_backup_dir(backup_dir)
     existing = set(session.query(DailySnapshot.date).all())
     existing = {row[0] for row in existing}
 
     report: Dict = {"inserted": 0, "skipped": 0, "errors": 0, "error_detail": []}
     files = sorted(
-        os.path.join(backup_dir, name)
-        for name in os.listdir(backup_dir)
+        os.path.join(str(resolved_dir), name)
+        for name in os.listdir(resolved_dir)
         if name.endswith(".db")
     )
     for path in files:
-        date = _backup_timestamp(path).strftime("%Y-%m-%d")
-        if date in existing:
-            report["skipped"] += 1
-            continue
         try:
-            values = compute_from_backup(path, compute_fn, date)
+            safe_path = safe_backup_file(path)
+            date = _backup_timestamp(str(safe_path)).strftime("%Y-%m-%d")
+            if date in existing:
+                report["skipped"] += 1
+                continue
+            values = compute_from_backup(str(safe_path), compute_fn, date)
         except (OSError, ValueError) as exc:
             logger.warning("backfill: skipping %s: %s", path, exc)
             report["errors"] += 1

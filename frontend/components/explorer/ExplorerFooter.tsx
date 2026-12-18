@@ -3,17 +3,11 @@
 import { useState } from "react";
 import { mutate } from "swr";
 import { Glyph } from "@/components/ui/Glyph";
-import { Button } from "@/components/ui/Button";
-import { useScanJob } from "@/lib/hooks";
 import type { ScanJobOut } from "@/lib/api/types";
 
 export interface ExplorerFooterProps {
-  /** Override the scan-job hook for tests/fixtures. */
+  /** Watched scan job (e.g. via `scan: status <job_id>`), or test fixture. */
   job?: ScanJobOut | null;
-  /** Override the start handler — receives the test's stub. */
-  onStart?: () => void | Promise<void>;
-  /** Force the disabled-while-running state in stories without a real fetch. */
-  busyOverride?: boolean;
 }
 
 const TERMINAL = new Set<string>(["completed", "failed"]);
@@ -49,25 +43,16 @@ function statusLabel(status: string | null | undefined): string {
 }
 
 /**
- * Footer strip with kbd hints on the left and the scan trigger on the right.
+ * Footer strip with kbd hints on the left and optional read-only job status.
  *
- * Lifecycle:
- *   - idle → click "run scan" → start() → SWR begins polling /scans/{id}
- *     every 10s (handled by useScanJob).
- *   - while pending/running: button disabled, status text shows status.
- *   - on completion: refresh /api/v1/stats + every /api/v1/nodes key so the
- *     strip + table reflect the new data without a manual reload.
- *   - on failure: button re-enables; status stays "failed" with the API
- *     error surfaced inline.
+ * Triggering scans is an operator-only API action gated by ADMIN_API_KEY
+ * (never exposed in the public frontend bundle), so the public footer does
+ * not render a scan trigger button. When watching a job via `scan: status`,
+ * completion refreshes /api/v1/stats and /api/v1/nodes automatically.
  */
 export function ExplorerFooter(props: ExplorerFooterProps = {}) {
-  const hook = useScanJob();
-  const job = props.job ?? hook.job ?? null;
-  const start = props.onStart ?? hook.start;
-  const [startError, setStartError] = useState<string | null>(null);
-
+  const job = props.job ?? null;
   const status = job?.status ?? null;
-  const isBusy = props.busyOverride ?? (status === "pending" || status === "running");
 
   // Render-time refresh on terminal-status transition. Pure-state pattern so
   // we don't need an effect for what is really a derived signal.
@@ -80,21 +65,12 @@ export function ExplorerFooter(props: ExplorerFooterProps = {}) {
     }
   }
 
-  async function handleClick() {
-    setStartError(null);
-    try {
-      await start();
-    } catch (e) {
-      setStartError(e instanceof Error ? e.message : String(e));
-    }
-  }
-
   return (
     <footer
       className="border-t border-border text-meta text-muted"
       data-testid="explorer-footer"
     >
-      {/* Top row: kbd hints + scan status/trigger. */}
+      {/* Top row: kbd hints + optional watched job status. */}
       <div className="flex items-center gap-[14px] px-[14px] py-[8px]" data-testid="footer-actions">
         <span className="flex items-center gap-[4px]">
           <span className="text-dim">/</span>
@@ -116,21 +92,6 @@ export function ExplorerFooter(props: ExplorerFooterProps = {}) {
             <span>{statusLabel(status)}</span>
           </span>
         ) : null}
-        {startError ? (
-          <span className="text-alert" data-testid="scan-start-error">
-            · {startError}
-          </span>
-        ) : null}
-
-        <span className="ml-auto" />
-        <Button
-          type="button"
-          onClick={handleClick}
-          disabled={isBusy}
-          data-testid="scan-trigger"
-        >
-          {isBusy ? "scanning…" : "run scan"}
-        </Button>
       </div>
 
       {/* Bottom row: data sources + research-only disclaimer. Stacks below sm. */}

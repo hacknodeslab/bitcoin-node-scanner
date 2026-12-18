@@ -6,8 +6,8 @@
  * TopNav, NodeTablePlaceholder, ExplorerFooter — to catch structural drift
  * without dragging in the network layer.
  */
-import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { describe, it, expect } from "vitest";
+import { render, screen } from "@testing-library/react";
 
 import { Brand } from "../brand/Brand";
 import { TopNav } from "../explorer/TopNav";
@@ -78,15 +78,13 @@ describe("ExplorerFooter", () => {
     expect(d.getAttribute("aria-hidden")).not.toBe("true");
   });
 
-  it("idle state: button label 'run scan' and enabled", () => {
+  it("does not expose a public scan trigger button", () => {
     render(<ExplorerFooter />);
-    const btn = screen.getByTestId("scan-trigger") as HTMLButtonElement;
-    expect(btn.textContent).toContain("run scan");
-    expect(btn.disabled).toBe(false);
+    expect(screen.queryByTestId("scan-trigger")).toBeNull();
     expect(screen.queryByTestId("scan-status")).toBeNull();
   });
 
-  it("running state: button disabled, status reads 'scanning…'", () => {
+  it("running state: status reads 'scanning…' without a public trigger button", () => {
     const job: ScanJobOut = {
       job_id: "j1",
       status: "running",
@@ -94,10 +92,8 @@ describe("ExplorerFooter", () => {
       finished_at: null,
       result_summary: null,
     };
-    render(<ExplorerFooter job={job} busyOverride />);
-    const btn = screen.getByTestId("scan-trigger") as HTMLButtonElement;
-    expect(btn.textContent).toContain("scanning");
-    expect(btn.disabled).toBe(true);
+    render(<ExplorerFooter job={job} />);
+    expect(screen.queryByTestId("scan-trigger")).toBeNull();
     expect(screen.getByTestId("scan-status").textContent).toContain("scanning");
   });
 
@@ -127,24 +123,6 @@ describe("ExplorerFooter", () => {
     const status = screen.getByTestId("scan-status");
     expect(status.textContent).toContain("failed");
     expect(status.className).toMatch(/text-alert/);
-  });
-
-  it("clicking the button calls onStart", () => {
-    const onStart = vi.fn();
-    render(<ExplorerFooter onStart={onStart} />);
-    fireEvent.click(screen.getByTestId("scan-trigger"));
-    expect(onStart).toHaveBeenCalledTimes(1);
-  });
-
-  it("surfaces start errors inline without crashing", async () => {
-    const onStart = vi.fn().mockRejectedValue(new Error("missing api key"));
-    render(<ExplorerFooter onStart={onStart} />);
-    fireEvent.click(screen.getByTestId("scan-trigger"));
-    // Wait a microtask for the rejection to settle.
-    await Promise.resolve();
-    await Promise.resolve();
-    const err = await screen.findByTestId("scan-start-error");
-    expect(err.textContent).toContain("missing api key");
   });
 });
 

@@ -23,10 +23,37 @@ def require_api_key(api_key: str = Security(_api_key_header)) -> str:
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Server misconfiguration: WEB_API_KEY not set.",
         )
-    if not api_key or not secrets.compare_digest(api_key, expected):
+    if not api_key or not secrets.compare_digest(
+        api_key.encode("utf-8"), expected.encode("utf-8")
+    ):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or missing API key.",
+            headers={"WWW-Authenticate": "ApiKey"},
+        )
+    return None
+
+
+def require_admin_api_key(api_key: Optional[str] = Security(_api_key_header)) -> None:
+    """
+    FastAPI dependency for operator-only mutating endpoints.
+
+    Reads ADMIN_API_KEY from the environment and validates X-API-Key using
+    constant-time UTF-8 byte comparison. Fails closed with HTTP 503 when
+    ADMIN_API_KEY is unset or empty rather than falling back to WEB_API_KEY.
+    """
+    expected = (os.getenv("ADMIN_API_KEY") or "").strip()
+    if not expected:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Admin endpoints are disabled: ADMIN_API_KEY is not configured.",
+        )
+    if not api_key or not secrets.compare_digest(
+        api_key.encode("utf-8"), expected.encode("utf-8")
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or missing admin API key.",
             headers={"WWW-Authenticate": "ApiKey"},
         )
     return None
@@ -41,7 +68,9 @@ def require_csrf_token(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="CSRF token missing or invalid",
         )
-    if not secrets.compare_digest(x_csrf_token, csrftoken):
+    if not secrets.compare_digest(
+        x_csrf_token.encode("utf-8"), csrftoken.encode("utf-8")
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="CSRF token missing or invalid",

@@ -2,7 +2,8 @@
 
 - [x] 1.1 Write the NATS consumer that filters ADDR/ADDRV2 events and keeps the rolling per-tuple aggregate (`first_seen`, `last_seen`, `count`, distinct relaying peers); install it on node01 as a systemd service alongside the existing peer-observer tooling.
 - [x] 1.2 Write the daily export job: aggregate → `addr-gossip/YYYY-MM-DD.jsonl.gz` → upload to the existing bucket with the instance IAM role; log failures for next-day retry; schedule it (cron/timer).
-- [ ] 1.3 Verify on node01: the service sees ADDR messages (check a few minutes of live output) and one manual export run uploads the file with the expected shape.
+- [x] 1.4 Fix the consumer against the real `logger --messages` line format (`message: inbound from id=… addr=… (conn_type=…): AddrV2([...])`; the arrow format never existed), keep `.onion` / `.b32.i2p` without doubling the suffix, roll the UTC day over while running (not only at start-up), upload yesterday's finished file to `<site prefix>addr-gossip/<day>.jsonl.gz`. NixOS module for node01: `hosts/node01/addr-gossip.nix` in the `b10c/deployed` flake (the generic `.service` here assumes `/opt` and `/usr/bin/python3`, which NixOS does not have).
+- [x] 1.3 Verify on node01: the service sees ADDR messages (check a few minutes of live output) and one manual export run uploads the file with the expected shape.
 
 ## 2. CT import and storage
 
@@ -19,12 +20,12 @@
 
 ## 4. RaspiBlitz ground truth (issue #103)
 
-- [ ] 4.1 From the LAN, scan our own RaspiBlitz (port list, banners, HTTP titles on 80/443/11111) and document the fingerprint in a comment on issue #103.
-- [ ] 4.2 If the fingerprint shows a distinctive externally-visible port, add it to `ADDR_GOSSIP_FLEET_PORTS` with its label.
+- [x] 4.1 From the LAN, scan our own RaspiBlitz (port list, banners, HTTP titles on 80/443/11111) and document the fingerprint in a comment on issue #103.
+- [x] 4.2 If the fingerprint shows a distinctive externally-visible port, add it to `ADDR_GOSSIP_FLEET_PORTS` with its label. — Nothing to add: a stock RaspiBlitz is Tor + I2P only, so it has no clearnet fleet port (fingerprint in #103).
 
 ## 5. Tests and verification
 
 - [x] 5.1 Unit tests: consumer aggregation logic (fixtures replaying sample ADDR events), import idempotency and pruning, fleet metric window counting.
 - [x] 5.2 API tests: `/addr-gossip/fleets` returns aggregates only (no address string in payload), unknown label handling, warning field present.
-- [ ] 5.3 End-to-end on CT: run one import against the real S3 prefix after 1.3, confirm table populated and endpoint responds; record numbers in issue #103.
+- [x] 5.3 End-to-end on CT: run one import against the real S3 prefix after 1.3, confirm table populated and endpoint responds; record numbers in issue #103.
 - [x] 5.4 Update `docs/data-policy.md` (raw gossip retention 7 days, aggregates public) and `docs/METHODOLOGY.md` (single-vantage caveat, fleet labels).

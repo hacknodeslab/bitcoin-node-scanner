@@ -12,12 +12,13 @@ from sqlalchemy.orm import sessionmaker
 
 @pytest.fixture(autouse=True)
 def _confine_cli_paths_to_tmp(tmp_path, monkeypatch):
-    """CLI file paths are confined to INPUT_DIR / OUTPUT_DIR (src/safe_paths.py).
+    """CLI file paths are confined to INPUT_DIR / OUTPUT_DIR / BACKUP_DIR (src/safe_paths.py).
 
-    Tests build their fixture files under tmp_path, so make it both roots.
+    Tests build their fixture files under tmp_path, so make it all three roots.
     """
     monkeypatch.setenv("INPUT_DIR", str(tmp_path))
     monkeypatch.setenv("OUTPUT_DIR", str(tmp_path))
+    monkeypatch.setenv("BACKUP_DIR", str(tmp_path))
 
 
 def pytest_configure(config):

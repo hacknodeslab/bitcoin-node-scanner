@@ -3,7 +3,12 @@
  * NodeListParams shape, with diagnostics for unsupported keys/values.
  */
 import { describe, it, expect } from "vitest";
-import { parseQueryToFilters, tokensToFilters, withScope } from "../query-grammar";
+import {
+  parseQueryToFilters,
+  tokensToFilters,
+  withScope,
+  withoutGatedFilters,
+} from "../query-grammar";
 
 describe("parseQueryToFilters", () => {
   it("empty input → empty filters and no warnings", () => {
@@ -244,5 +249,58 @@ describe("fresh scope", () => {
     const mixed = parseQueryToFilters("fresh=all fresh=maybe");
     expect(mixed.scope).toBe("all");
     expect(mixed.warnings[0]).toMatch(/fresh=maybe/);
+  });
+});
+
+describe("withoutGatedFilters", () => {
+  it("drops every gated filter with one warning each, keeps public ones", () => {
+    const { filters } = parseQueryToFilters(
+      "risk=high exposed=true blocklisted=true abuse_min=50 reported=true port=8333",
+    );
+    const r = withoutGatedFilters(filters);
+    expect(r.filters).toEqual({ port: 8333 });
+    expect(r.warnings).toHaveLength(5);
+    expect(r.warnings[0]).toBe("risk= requires a risk access token; filter ignored");
+  });
+
+  it("no gated filters → unchanged, no warnings", () => {
+    const { filters } = parseQueryToFilters("country=Germany network=onion");
+    const r = withoutGatedFilters(filters);
+    expect(r.filters).toEqual(filters);
+    expect(r.warnings).toEqual([]);
+  });
+});
+
+describe("cve= (#83)", () => {
+  it("normalises CVE and advisory ids", () => {
+    expect(parseQueryToFilters("cve=cve-2025-62861").filters.cve).toBe("CVE-2025-62861");
+    expect(parseQueryToFilters("cve=bcadv-20241008-F9553").filters.cve).toBe("BCADV-20241008-f9553");
+  });
+
+  it("rejects anything else with a warning", () => {
+    const r = parseQueryToFilters("cve=62861");
+    expect(r.filters.cve).toBeUndefined();
+    expect(r.warnings[0]).toMatch(/cve=62861/);
+  });
+
+  it("is gated: dropped without a risk token", () => {
+    const { filters } = parseQueryToFilters("cve=CVE-2025-62861 port=8333");
+    const r = withoutGatedFilters(filters);
+    expect(r.filters).toEqual({ port: 8333 });
+    expect(r.warnings).toEqual(["cve= requires a risk access token; filter ignored"]);
+  });
+});
+
+describe("client= (#132)", () => {
+  it("parses a comma-separated list of implementations", () => {
+    const r = parseQueryToFilters("client=Knots,btcd");
+    expect(r.filters.client).toBe("knots,btcd");
+    expect(r.warnings).toEqual([]);
+  });
+
+  it("warns on an unknown implementation and drops the filter", () => {
+    const r = parseQueryToFilters("client=geth");
+    expect(r.filters.client).toBeUndefined();
+    expect(r.warnings[0]).toContain("client=geth");
   });
 });

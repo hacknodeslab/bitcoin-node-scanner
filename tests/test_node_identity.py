@@ -98,3 +98,51 @@ def test_satoshi_user_agent_on_8332_is_p2p():
 def test_off_rpc_port_without_signature_has_no_evidence():
     assert rpc_evidence(8333, "", "/Satoshi:30.0.0/") is None
     assert rpc_evidence(8333, "SSH-2.0-OpenSSH_7.4", "OpenSSH") is None
+
+
+def test_protocol_version_from():
+    from src.node_identity import protocol_version_from
+    assert protocol_version_from("70016") == 70016
+    assert protocol_version_from(70015) == 70015
+    assert protocol_version_from("0.6") is None
+    assert protocol_version_from("") is None
+    assert protocol_version_from(None) is None
+    assert protocol_version_from("/Satoshi:27.0.0/") is None
+    assert protocol_version_from(True) is None
+
+
+def test_stored_core_version_falls_back_to_banner():
+    from src.node_identity import stored_core_version
+    banner = "Bitcoin:\n  User-Agent: /Satoshi:27.0.0/\n  Version: 70016\n"
+    assert stored_core_version("Bitcoin Core", banner) == "27.0.0"
+    assert stored_core_version(None, banner) == "27.0.0"
+    assert stored_core_version("/Satoshi:28.1.0/", banner) == "28.1.0"  # stored UA wins
+    assert stored_core_version("OpenSSH", "SSH-2.0-OpenSSH_7.4") is None
+
+
+def test_stored_core_version_real_non_core_ua_wins_over_stale_banner():
+    """CodeRabbit #130: a P2P user-agent is identity; a stale Core banner
+    must not turn a bcoin node into Core."""
+    from src.node_identity import stored_core_version
+    banner = "Bitcoin:\n  User-Agent: /Satoshi:27.0.0/\n"
+    assert stored_core_version("/bcoin:2.2.0/", banner) is None
+    assert stored_core_version("  /Satoshi:28.1.0/ ", banner) == "28.1.0"
+    assert stored_core_version("", banner) == "27.0.0"
+
+
+def test_client_family():
+    """#132: implementation from the P2P user-agent (stored UA wins; banner fallback)."""
+    from src.node_identity import client_family
+    assert client_family("/Satoshi:30.2.0/") == "core"
+    assert client_family("/Satoshi:28.1.0(FutureBit-Apollo-Node)/") == "core"
+    assert client_family("/Satoshi:29.3.0/Knots:20260210/") == "knots"
+    assert client_family("/Satoshi:29.1.knots20250903/") == "knots"
+    assert client_family("/btcwire:0.5.0/btcd:0.24.2/") == "btcd"
+    assert client_family("/bcoin:2.2.0/") == "bcoin"
+    assert client_family("/libbitcoin:3.8.0/") == "other"
+    assert client_family(None) is None
+    assert client_family("") is None
+    banner = "Bitcoin:\n  User-Agent: /Satoshi:28.1.0/Knots:20250305/\n"
+    assert client_family(None, banner) == "knots"
+    assert client_family("Bitcoin Core", banner) == "knots"   # label, not a UA
+    assert client_family("/bcoin:2.2.0/", banner) == "bcoin"  # real UA wins

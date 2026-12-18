@@ -299,6 +299,6 @@ Full endpoint reference: [API.md](API.md).
 | **Shodan credit safety** — cache, capped pages per scan, credit-free host lookups for `--ips` | `OptimizedBitcoinScanner`, `CachedNodeManager`, `MAX_QUERY_CREDITS_PER_SCAN` |
 | **Quota safety** for paid-tier-like APIs | `src/enrichers/quota.py` (`enrichment_quota`) |
 | **Example data never pollutes analytics** — RFC 5737 IPs flagged and never enriched | `src/example_ips.py`, `nodes.is_example` |
-| **CLI paths confined** — command-line file paths must resolve under `INPUT_DIR` (`data/`) or `OUTPUT_DIR` (`output/`) | `src/safe_paths.py` |
+| **CLI paths confined** — command-line file paths must resolve under `INPUT_DIR` (`data/`), `OUTPUT_DIR` (`output/`), or `BACKUP_DIR` (`backups/`) | `src/safe_paths.py` |
 | **Auth on every API call** — API key, plus CSRF on mutations | `src/web/auth.py` |
 | **Specs first** — behaviour is specified per capability | `openspec/specs/` |

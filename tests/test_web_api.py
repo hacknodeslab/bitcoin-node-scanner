@@ -29,7 +29,9 @@ os.environ["WEB_API_KEY"] = "integration-test-key"
 os.environ["DATABASE_URL"] = "sqlite://"
 
 API_KEY = "integration-test-key"
+ADMIN_API_KEY = "integration-admin-key"
 HEADERS = {"X-API-Key": API_KEY}
+ADMIN_HEADERS = {"X-API-Key": ADMIN_API_KEY}
 RISK_HEADERS = {"X-API-Key": "risk-token"}
 
 
@@ -38,6 +40,7 @@ def _pin_api_key(monkeypatch):
     # Another module's import can re-run load_dotenv(override=True) and clobber
     # WEB_API_KEY before these tests run; pin it per test (as test_web_nostr does).
     monkeypatch.setenv("WEB_API_KEY", API_KEY)
+    monkeypatch.setenv("ADMIN_API_KEY", ADMIN_API_KEY)
 
 
 @pytest.fixture(scope="function")
@@ -115,12 +118,13 @@ class TestNodesEndpoint:
         assert r.status_code == 200
         assert len(r.json()) == 2
 
-    def test_filter_by_risk_level(self, client, db_session):
+    def test_filter_by_risk_level(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
         db_session.add(_make_node("1.1.1.1", risk_level="CRITICAL"))
         db_session.add(_make_node("2.2.2.2", risk_level="LOW"))
         db_session.commit()
 
-        r = client.get("/api/v1/nodes?risk_level=CRITICAL", headers=HEADERS)
+        r = client.get("/api/v1/nodes?risk_level=CRITICAL", headers=RISK_HEADERS)
         assert r.status_code == 200
         data = r.json()
         assert len(data) == 1
@@ -203,12 +207,12 @@ class TestNodesEndpoint:
         assert len(r.json()) == 2
 
     def test_x_total_count_filtered(self, client, db_session):
-        db_session.add(_make_node("1.1.1.1", risk_level="CRITICAL"))
-        db_session.add(_make_node("2.2.2.2", risk_level="CRITICAL"))
-        db_session.add(_make_node("3.3.3.3", risk_level="LOW"))
+        db_session.add(_make_node("1.1.1.1", port=8333))
+        db_session.add(_make_node("2.2.2.2", port=8333))
+        db_session.add(_make_node("3.3.3.3", port=8332))
         db_session.commit()
 
-        r = client.get("/api/v1/nodes?risk_level=CRITICAL&limit=1", headers=HEADERS)
+        r = client.get("/api/v1/nodes?port=8333&limit=1", headers=HEADERS)
         assert r.status_code == 200
         assert r.headers["X-Total-Count"] == "2"
         assert len(r.json()) == 1
@@ -264,7 +268,8 @@ class TestNodesEndpoint:
         r = client.get("/api/v1/nodes?is_example=maybe", headers=HEADERS)
         assert r.status_code == 422
 
-    def test_filter_combines_risk_level_and_is_example(self, client, db_session):
+    def test_filter_combines_risk_level_and_is_example(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
         db_session.add(_make_node("1.1.1.1", risk_level="CRITICAL", is_example=False))
         db_session.add(_make_node("192.0.2.7", risk_level="CRITICAL", is_example=True))
         db_session.add(_make_node("2.2.2.2", risk_level="LOW", is_example=False))
@@ -272,7 +277,7 @@ class TestNodesEndpoint:
 
         r = client.get(
             "/api/v1/nodes?risk_level=CRITICAL&is_example=false",
-            headers=HEADERS,
+            headers=RISK_HEADERS,
         )
         assert r.status_code == 200
         data = r.json()
@@ -398,9 +403,9 @@ class TestStatsEndpoint:
         assert f["ip_reputation_at"] is None
 
 
-def _csrf_headers(client):
+def _csrf_headers(client, base_headers=None):
     token = client.get("/api/v1/csrf-token").json()["csrfToken"]
-    return {**HEADERS, "X-CSRF-Token": token}
+    return {**(base_headers if base_headers is not None else ADMIN_HEADERS), "X-CSRF-Token": token}
 
 
 class TestScansEndpoint:
@@ -469,7 +474,7 @@ class TestScansEndpoint:
 
 
 class TestNodeGeoEndpoint:
-    def test_returns_geo_for_known_node(self, client, db_session):
+    def _geo_node(self, db_session):
         node = Node(
             ip="8.8.8.8",
             port=8333,
@@ -486,8 +491,12 @@ class TestNodeGeoEndpoint:
         )
         db_session.add(node)
         db_session.commit()
+        return node
 
-        r = client.get(f"/api/v1/nodes/{node.id}/geo", headers=HEADERS)
+    def test_returns_geo_for_known_node(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
+        node = self._geo_node(db_session)
+        r = client.get(f"/api/v1/nodes/{node.id}/geo", headers=RISK_HEADERS)
         assert r.status_code == 200
         d = r.json()
         assert d["ip"] == "8.8.8.8"
@@ -495,6 +504,19 @@ class TestNodeGeoEndpoint:
         assert d["city"] == "Mountain View"
         assert d["latitude"] == pytest.approx(37.386)
         assert d["asn"] == "AS15169"
+
+    def test_precise_location_gated_without_risk_token(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
+        node = self._geo_node(db_session)
+        r = client.get(f"/api/v1/nodes/{node.id}/geo", headers=HEADERS)
+        assert r.status_code == 200
+        d = r.json()
+        assert d["country_code"] == "US" and d["asn"] == "AS15169"
+        for field in ("city", "subdivision", "latitude", "longitude"):
+            assert field not in d, field
+        # Vary is a list (CORS may add Origin): X-API-Key must be one of them.
+        vary = {v.strip().lower() for v in r.headers["Vary"].split(",")}
+        assert "x-api-key" in vary
 
     def test_returns_404_for_unknown_node(self, client):
         r = client.get("/api/v1/nodes/99999/geo", headers=HEADERS)
@@ -553,9 +575,10 @@ class TestNodeSortingAndFiltering:
         assert r.status_code == 200
         assert len(r.json()) == 1
 
-    def test_country_and_risk_level_combined(self, client, db_session):
+    def test_country_and_risk_level_combined(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
         self._add_nodes(db_session)
-        r = client.get("/api/v1/nodes?country=Germany&risk_level=HIGH", headers=HEADERS)
+        r = client.get("/api/v1/nodes?country=Germany&risk_level=HIGH", headers=RISK_HEADERS)
         assert r.status_code == 200
         assert len(r.json()) == 0  # Germany node is LOW
 
@@ -858,7 +881,7 @@ class TestEnrichmentEndpoint:
         assert run.await_args.args[1:] == (100, None)
 
     def test_requires_csrf(self, client, db_session):
-        r = client.post("/api/v1/enrichment/run", headers=HEADERS)
+        r = client.post("/api/v1/enrichment/run", headers=ADMIN_HEADERS)
         assert r.status_code == 403
         assert db_session.query(ScanJob).count() == 0
 
@@ -1232,7 +1255,7 @@ class TestImportEndpoint:
         assert r.status_code == 401
 
     def test_requires_csrf(self, client, db_session):
-        r = client.post("/api/v1/import", headers=HEADERS, json=self._dump("8.8.8.8"))
+        r = client.post("/api/v1/import", headers=ADMIN_HEADERS, json=self._dump("8.8.8.8"))
         assert r.status_code == 403
         assert db_session.query(Node).count() == 0
 
@@ -1314,9 +1337,81 @@ class TestEnrichGeoEndpoint:
         assert r.status_code == 401
 
     def test_requires_csrf(self, client, db_session):
-        r = client.post("/api/v1/enrich-geo", headers=HEADERS)
+        r = client.post("/api/v1/enrich-geo", headers=ADMIN_HEADERS)
         assert r.status_code == 403
         assert db_session.query(ScanJob).count() == 0
+
+
+class TestAdminAuthEnforcement:
+    """All four mutating admin routes must require ADMIN_API_KEY and fail closed."""
+
+    ROUTES = [
+        ("/api/v1/import", [{"ip": "198.51.100.1", "port": 8333, "version": "27.0.0"}], 200, None),
+        ("/api/v1/scans", None, 202, "run_scan_job"),
+        ("/api/v1/enrichment/run", {"limit": 1, "source": "abuseipdb"}, 202, "run_enrichment_job"),
+        ("/api/v1/enrich-geo", None, 202, "run_geo_enrichment_job"),
+    ]
+
+    def _post(self, client, path, headers, body, runner):
+        kwargs = {"headers": headers}
+        if body is not None:
+            kwargs["json"] = body
+        if runner:
+            with patch(f"src.web.background.{runner}", new_callable=AsyncMock) as mock_run:
+                resp = client.post(path, **kwargs)
+            return resp, mock_run
+        return client.post(path, **kwargs), None
+
+    @pytest.mark.parametrize("path,body,expected_ok,runner", ROUTES)
+    def test_web_api_key_rejected_with_401(self, client, db_session, path, body, expected_ok, runner):
+        headers = _csrf_headers(client, base_headers=HEADERS)
+        r, mock_run = self._post(client, path, headers, body, runner)
+        assert r.status_code == 401
+        assert db_session.query(Node).count() == 0
+        assert db_session.query(ScanJob).count() == 0
+        if mock_run is not None:
+            mock_run.assert_not_called()
+
+    @pytest.mark.parametrize("path,body,expected_ok,runner", ROUTES)
+    def test_risk_token_rejected_with_401(self, client, db_session, monkeypatch, path, body, expected_ok, runner):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
+        headers = _csrf_headers(client, base_headers=RISK_HEADERS)
+        r, mock_run = self._post(client, path, headers, body, runner)
+        assert r.status_code == 401
+        assert db_session.query(Node).count() == 0
+        assert db_session.query(ScanJob).count() == 0
+        if mock_run is not None:
+            mock_run.assert_not_called()
+
+    @pytest.mark.parametrize("path,body,expected_ok,runner", ROUTES)
+    def test_unset_admin_key_fails_closed(self, client, db_session, monkeypatch, path, body, expected_ok, runner):
+        monkeypatch.delenv("ADMIN_API_KEY", raising=False)
+        headers = _csrf_headers(client, base_headers=HEADERS)
+        r, mock_run = self._post(client, path, headers, body, runner)
+        assert r.status_code == 503
+        assert db_session.query(Node).count() == 0
+        assert db_session.query(ScanJob).count() == 0
+        if mock_run is not None:
+            mock_run.assert_not_called()
+
+    @pytest.mark.parametrize("path,body,expected_ok,runner", ROUTES)
+    def test_empty_admin_key_fails_closed(self, client, db_session, monkeypatch, path, body, expected_ok, runner):
+        monkeypatch.setenv("ADMIN_API_KEY", "")
+        headers = _csrf_headers(client, base_headers=HEADERS)
+        r, mock_run = self._post(client, path, headers, body, runner)
+        assert r.status_code == 503
+        assert db_session.query(Node).count() == 0
+        assert db_session.query(ScanJob).count() == 0
+        if mock_run is not None:
+            mock_run.assert_not_called()
+
+    @pytest.mark.parametrize("path,body,expected_ok,runner", ROUTES)
+    def test_valid_admin_key_accepted(self, client, db_session, path, body, expected_ok, runner):
+        headers = _csrf_headers(client, base_headers=ADMIN_HEADERS)
+        r, mock_run = self._post(client, path, headers, body, runner)
+        assert r.status_code == expected_ok
+        if mock_run is not None:
+            mock_run.assert_awaited_once()
 
 
 class TestEnrichmentRunValidSource:
@@ -1896,7 +1991,11 @@ class TestShodanFieldGating:
         node.os_info = "Linux"
         node.isp = "Example ISP"
         node.org = "Example Org"
-        node.open_ports_json = json.dumps([{"port": 8333}])
+        node.open_ports_json = json.dumps([
+            {"port": 8333},
+            {"port": 443, "http_title": "RaspiBlitz No WebUI",
+             "tls_subject_o": "lnd autogenerated cert"},
+        ])
         node.vulns_json = json.dumps(["CVE-2023-0001"])
         node.cpe_json = json.dumps(["cpe:/a:bitcoin:bitcoin_core"])
         db_session.add(node)
@@ -1920,7 +2019,7 @@ class TestShodanFieldGating:
         r = client.get("/api/v1/nodes", headers=RISK_HEADERS)
         assert r.status_code == 200
         node = r.json()[0]
-        assert node["open_ports"] == [{"port": 8333}]
+        assert node["open_ports"][0] == {"port": 8333}
         assert node["vulns"] == ["CVE-2023-0001"]
         assert node["cpe"] == ["cpe:/a:bitcoin:bitcoin_core"]
         assert node["banner"] == "Bitcoin ABC"
@@ -1938,6 +2037,8 @@ class TestShodanFieldGating:
         body = r.json()
         for field in self.GATED_FIELDS:
             assert field not in body
+        # node-distro-fingerprint: titles and certificates ride in open_ports only
+        assert "RaspiBlitz" not in r.text and "lnd autogenerated" not in r.text
         assert body["tags"] == ["tor"]
         assert body["hostname"] == "example.onion"
 
@@ -1947,7 +2048,7 @@ class TestShodanFieldGating:
         r = client.get(f"/api/v1/nodes/{node.id}", headers=RISK_HEADERS)
         assert r.status_code == 200
         body = r.json()
-        assert body["open_ports"] == [{"port": 8333}]
+        assert body["open_ports"][1]["http_title"] == "RaspiBlitz No WebUI"
         assert body["vulns"] == ["CVE-2023-0001"]
         assert body["banner"] == "Bitcoin ABC"
 
@@ -1960,17 +2061,58 @@ class TestNodePublicFieldsAlwaysPresent:
     silently missing key."""
 
     PUBLIC = {
-        "id", "ip", "port", "network", "version", "user_agent", "protocol_version",
-        "services", "risk_level", "is_vulnerable", "is_dev_version", "is_example",
-        "country_code", "country_name", "city", "subdivision", "asn", "asn_name",
-        "geo_country_code", "geo_country_name", "latitude", "longitude",
+        "id", "ip", "port", "network", "version", "user_agent", "client", "protocol_version",
+        "services", "is_dev_version", "is_example",
+        "country_code", "country_name", "asn", "asn_name",
+        "geo_country_code", "geo_country_name",
         "first_seen", "last_seen", "last_reachable_at", "hostname", "tags",
     }
+    # Per-IP exploitability, risk, precise location and Shodan data
+    # (docs/data-policy.md): only with a RISK_ACCESS_TOKENS token.
     GATED = {
+        "risk_level", "is_vulnerable",
+        "city", "subdivision", "latitude", "longitude",
         "banner", "os_info", "isp", "org", "open_ports", "vulns", "cpe",
         "has_exposed_rpc", "cve_count", "top_cve",
         "risk_flags", "risk_score", "risk_details", "risk_updated_at",
     }
+    # Detail-only, gated too.
+    DETAIL_GATED = {"cves", "reputation", "sightings"}
+
+    def test_every_model_field_is_classified(self):
+        """A new field must be put in PUBLIC or GATED (and in the data
+        policy) before it can ship."""
+        from src.web.routers.nodes import NodeDetailOut, NodeGeoOut, NodeOut
+        assert set(NodeOut.model_fields) == self.PUBLIC | self.GATED
+        assert set(NodeDetailOut.model_fields) == self.PUBLIC | self.GATED | self.DETAIL_GATED
+        assert set(NodeGeoOut.model_fields) <= self.PUBLIC | self.GATED
+        assert not self.PUBLIC & self.GATED
+
+    def test_list_with_risk_token_emits_gated_fields(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
+        self._bare_node(db_session)
+        r = client.get("/api/v1/nodes", headers=RISK_HEADERS)
+        assert r.status_code == 200
+        node = r.json()[0]
+        assert self.PUBLIC | self.GATED <= set(node), (self.PUBLIC | self.GATED) - set(node)
+
+    def test_detail_with_risk_token_emits_gated_fields(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
+        node = self._bare_node(db_session)
+        r = client.get(f"/api/v1/nodes/{node.id}", headers=RISK_HEADERS)
+        assert r.status_code == 200
+        body = r.json()
+        want = self.PUBLIC | self.GATED | self.DETAIL_GATED
+        assert want <= set(body), want - set(body)
+
+    def test_anonymous_risk_filter_and_sort_are_refused(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
+        self._bare_node(db_session)
+        for q in ("risk_level=HIGH", "sort_by=risk_level"):
+            r = client.get(f"/api/v1/nodes?{q}", headers=HEADERS)
+            assert r.status_code == 401, q
+            assert "risk access token" in r.json()["detail"]
+        assert client.get("/api/v1/nodes?sort_by=risk_level", headers=RISK_HEADERS).status_code == 200
 
     def _bare_node(self, db_session):
         node = Node(ip="10.9.0.1", port=8333, is_vulnerable=False,
@@ -1997,3 +2139,78 @@ class TestNodePublicFieldsAlwaysPresent:
         body = r.json()
         assert self.PUBLIC <= set(body), self.PUBLIC - set(body)
         assert not (self.GATED & set(body)), self.GATED & set(body)
+
+
+class TestClientDimension:
+    """#132: implementation (core / knots / …) per node, public, filterable."""
+
+    def _nodes(self, db_session):
+        for ip, impl, ua in (("1.1.1.1", "core", "/Satoshi:29.0.0/"),
+                             ("2.2.2.2", "knots", "/Satoshi:29.3.0/Knots:20260210/"),
+                             ("3.3.3.3", "btcd", "/btcwire:0.5.0/btcd:0.24.2/")):
+            node = _make_node(ip)
+            node.client, node.user_agent = impl, ua
+            db_session.add(node)
+        db_session.commit()
+
+    def test_client_is_public_in_the_payload(self, client, db_session):
+        self._nodes(db_session)
+        rows = client.get("/api/v1/nodes", headers=HEADERS).json()
+        assert {r["ip"]: r["client"] for r in rows} == {
+            "1.1.1.1": "core", "2.2.2.2": "knots", "3.3.3.3": "btcd"}
+
+    def test_filter_by_client(self, client, db_session):
+        self._nodes(db_session)
+        r = client.get("/api/v1/nodes?client=knots,btcd", headers=HEADERS)
+        assert r.status_code == 200
+        assert sorted(n["ip"] for n in r.json()) == ["2.2.2.2", "3.3.3.3"]
+
+    def test_unknown_client_is_422(self, client, db_session):
+        assert client.get("/api/v1/nodes?client=geth", headers=HEADERS).status_code == 422
+
+
+class TestCveFilter:
+    """#83: `cve=` lists the nodes with an active link to a CVE (gated)."""
+
+    def _seed(self, db_session):
+        a = _make_node("10.8.0.1")
+        b = _make_node("10.8.0.2")
+        c = _make_node("10.8.0.3")
+        db_session.add_all([a, b, c])
+        db_session.add_all([
+            CVEEntry(cve_id="CVE-2025-62861", severity="HIGH", fetched_at=datetime(2026, 12, 3)),
+            CVEEntry(cve_id="BCADV-20241008-f9553", severity="LOW", fetched_at=datetime(2026, 12, 3)),
+        ])
+        db_session.commit()
+        db_session.add_all([
+            NodeVulnerability(node_id=a.id, cve_id="CVE-2025-62861"),
+            NodeVulnerability(node_id=b.id, cve_id="CVE-2025-62861",
+                              resolved_at=datetime(2026, 12, 10)),
+            NodeVulnerability(node_id=c.id, cve_id="BCADV-20241008-f9553"),
+        ])
+        db_session.commit()
+
+    def test_active_links_only(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
+        self._seed(db_session)
+        r = client.get("/api/v1/nodes?cve=cve-2025-62861", headers=RISK_HEADERS)
+        assert r.status_code == 200
+        assert [n["ip"] for n in r.json()] == ["10.8.0.1"]
+        assert r.headers["X-Total-Count"] == "1"
+
+    def test_advisory_id_any_case(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
+        self._seed(db_session)
+        r = client.get("/api/v1/nodes?cve=BCADV-20241008-F9553", headers=RISK_HEADERS)
+        assert [n["ip"] for n in r.json()] == ["10.8.0.3"]
+
+    def test_gated_without_token(self, client, db_session, monkeypatch):
+        monkeypatch.delenv("RISK_ACCESS_TOKENS", raising=False)
+        self._seed(db_session)
+        r = client.get("/api/v1/nodes?cve=CVE-2025-62861", headers=HEADERS)
+        assert r.status_code == 401
+
+    def test_malformed_id_422(self, client, db_session, monkeypatch):
+        monkeypatch.setenv("RISK_ACCESS_TOKENS", "risk-token")
+        r = client.get("/api/v1/nodes?cve=DROP%20TABLE", headers=RISK_HEADERS)
+        assert r.status_code == 422

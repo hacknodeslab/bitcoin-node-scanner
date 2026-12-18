@@ -5,7 +5,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Any
 
-from sqlalchemy import select, and_, func, not_, or_, update
+from sqlalchemy import and_, case, func, not_, or_, select, update
 from sqlalchemy.orm import Session
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -61,6 +61,10 @@ class NodeRepository:
             # Update existing node
             for key, value in node_data.items():
                 if key in ("id", "first_seen", "is_example"):
+                    continue
+                if key == "protocol_version" and existing.protocol_version is not None:
+                    # Fill-only: a stored value comes from a P2P handshake (or
+                    # an earlier lookup); a Shodan scan never replaces it (#127).
                     continue
                 if hasattr(existing, key):
                     setattr(existing, key, value)
@@ -131,6 +135,7 @@ class NodeRepository:
                 "version": node_data.get("version"),
                 "user_agent": node_data.get("user_agent"),
                 "banner": node_data.get("banner"),
+                "client": node_data.get("client"),
                 "protocol_version": node_data.get("protocol_version"),
                 "services": node_data.get("services"),
                 "risk_level": node_data.get("risk_level"),
@@ -145,6 +150,15 @@ class NodeRepository:
             })
 
         stmt = pg_insert(Node).values(values)
+        # A row with neither user-agent nor banner carries no identity
+        # evidence: keep the stored identity as a whole, as upsert() does
+        # when the scanner leaves those keys out (CodeRabbit #133).
+        no_identity = and_(stmt.excluded.user_agent.is_(None), stmt.excluded.banner.is_(None))
+
+        def identity(column: str):
+            return case((no_identity, getattr(Node, column)),
+                        else_=getattr(stmt.excluded, column))
+
         stmt = stmt.on_conflict_do_update(
             index_elements=["ip", "port"],
             set_={
@@ -155,10 +169,13 @@ class NodeRepository:
                 "longitude": stmt.excluded.longitude,
                 "asn": stmt.excluded.asn,
                 "asn_name": stmt.excluded.asn_name,
-                "version": stmt.excluded.version,
-                "user_agent": stmt.excluded.user_agent,
-                "banner": stmt.excluded.banner,
-                "protocol_version": stmt.excluded.protocol_version,
+                "version": identity("version"),
+                "user_agent": identity("user_agent"),
+                "banner": identity("banner"),
+                "client": identity("client"),
+                # Fill-only, as in upsert(): keep a stored protocol version.
+                "protocol_version": func.coalesce(Node.protocol_version,
+                                                  stmt.excluded.protocol_version),
                 "services": stmt.excluded.services,
                 "risk_level": stmt.excluded.risk_level,
                 "is_vulnerable": stmt.excluded.is_vulnerable,

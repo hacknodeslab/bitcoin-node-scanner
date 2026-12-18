@@ -357,8 +357,64 @@ class TestRefreshNvd:
             yield db_session
         monkeypatch.setattr(refresh_nvd, "get_db_session", fake_session)
 
-        assert refresh_nvd.main() == 0
+        assert refresh_nvd.main([]) == 0
         assert "2 CVE entries" in capsys.readouterr().out
+        refresh_nvd.NVDService.assert_called_once_with(db_session, ttl_hours=None)
+
+    def test_max_age_hours_is_passed_as_ttl(self, env, monkeypatch, db_session):
+        from contextlib import contextmanager
+        from unittest.mock import MagicMock
+        import refresh_nvd
+
+        svc = MagicMock()
+        svc.get_vulnerabilities.return_value = []
+        ctor = MagicMock(return_value=svc)
+        monkeypatch.setattr(refresh_nvd, "NVDService", ctor)
+
+        @contextmanager
+        def fake_session():
+            yield db_session
+        monkeypatch.setattr(refresh_nvd, "get_db_session", fake_session)
+
+        assert refresh_nvd.main(["--max-age-hours", "12"]) == 0
+        ctor.assert_called_once_with(db_session, ttl_hours=12.0)
+        svc.get_vulnerabilities.assert_called_once_with(allow_refresh=True)
+
+    def test_negative_max_age_rejected(self):
+        import refresh_nvd
+        with pytest.raises(SystemExit):
+            refresh_nvd.main(["--max-age-hours", "-1"])
+
+
+class TestRefreshCvesStage:
+    def test_runs_between_reclassify_and_link_cves(self, env, monkeypatch, capsys):
+        calls = []
+        monkeypatch.setattr(
+            run_ingestion.subprocess, "run",
+            make_fake(calls, raw_dir=env / "raw"),
+        )
+        assert run_ingestion.run() == 0
+        cmds = [" ".join(c) for c in calls]
+        idx = {
+            name: next(i for i, c in enumerate(cmds) if name in c)
+            for name in ("db-reclassify", "refresh_nvd.py", "db-link-cves")
+        }
+        assert idx["db-reclassify"] < idx["refresh_nvd.py"] < idx["db-link-cves"]
+        refresh = cmds[idx["refresh_nvd.py"]]
+        assert refresh.endswith(
+            f"--max-age-hours {run_ingestion.REFRESH_CVES_MAX_AGE_HOURS}")
+
+    def test_failure_is_non_fatal(self, env, monkeypatch, capsys):
+        calls = []
+        monkeypatch.setattr(
+            run_ingestion.subprocess, "run",
+            make_fake(calls, raw_dir=env / "raw", fail_markers=("refresh_nvd.py",)),
+        )
+        assert run_ingestion.run() == 0
+        summary = _summary(capsys)
+        assert summary["ok"] is True
+        assert "refresh-cves" in summary["skipped"]
+        assert any("db-link-cves" in " ".join(c) for c in calls)
 
 
 class TestNewScanDump:

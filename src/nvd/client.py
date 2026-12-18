@@ -13,8 +13,9 @@ logger = logging.getLogger(__name__)
 
 _NVD_API_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 _RESULTS_PER_PAGE = 2000
-# Public rate limit: 5 requests / 30s → 0.6s minimum gap
-_PUBLIC_DELAY_SECONDS = 0.6
+# Public rate limit (no API key): 5 requests per rolling 30 s → one request
+# every 6 s keeps a multi-page fetch under it. With a key (50 / 30 s) no gap.
+_PUBLIC_DELAY_SECONDS = 6.0
 
 
 class NVDClient:

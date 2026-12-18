@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import {
   useCveExposure,
   useMapsSeries,
@@ -8,6 +9,7 @@ import {
 } from "@/lib/hooks";
 import { Pill, type CveSeverity } from "@/components/ui/Pill";
 import type { CveExposureOut } from "@/lib/api/types";
+import { useRiskToken } from "@/lib/risk-token";
 import { alignMaps, alignSeries, dayAxis, daysBetween } from "./align";
 import { BarChart } from "./BarChart";
 import { ChartCard } from "./ChartCard";
@@ -63,9 +65,38 @@ function NetworkSplitCard() {
   );
 }
 
+/** Implementations over reachable nodes (#132): Core and Knots apart. */
+function ClientSplitCard() {
+  const { maps, error, isLoading } = useMapsSeries("client_dist");
+  // client_dist is a complete distribution, like version_dist.
+  const { dates, series } = alignMaps(maps?.points ?? [], SERIES_COLORS, 6, { absentAsZero: true });
+  return (
+    <ChartCard
+      title="implementations (reachable)"
+      loading={isLoading}
+      error={error}
+      empty={dates.length < 2}
+      attribution={maps?.attribution}
+    >
+      <StackedAreaChart
+        dates={dates}
+        series={series}
+        normalize
+        formatValue={formatCount}
+        ariaLabel="Node implementations (Core, Knots, others) over reachable nodes over time"
+      />
+    </ChartCard>
+  );
+}
+
 function VersionAdoptionCard() {
   const { maps, error, isLoading } = useMapsSeries("version_dist");
-  const { dates, series } = alignMaps(maps?.points ?? [], SERIES_COLORS, 8);
+  // version_dist is a complete distribution: a version absent on a day with
+  // a snapshot had 0 nodes, so the stack stays drawable on every such day.
+  const { dates, series } = alignMaps(maps?.points ?? [], SERIES_COLORS, 8, { absentAsZero: true });
+  // Share-of-total is the default: it surfaces "who is still on old releases"
+  // at a glance, regardless of whether the denominator grows.
+  const [share, setShare] = useState(true);
   return (
     <ChartCard
       title="core version adoption (reachable)"
@@ -73,10 +104,32 @@ function VersionAdoptionCard() {
       error={error}
       empty={dates.length < 2}
       attribution={maps?.attribution}
+      actions={
+        <div role="group" aria-label="adoption scale" data-testid="adoption-toggle" className="flex">
+          {([
+            [true, "%"],
+            [false, "count"],
+          ] as const).map(([value, label]) => (
+            <button
+              key={label}
+              type="button"
+              aria-pressed={share === value}
+              data-testid={`adoption-toggle-${value ? "share" : "count"}`}
+              className={`border border-border text-meta px-[6px] py-[2px] -ml-px first:ml-0 ${
+                share === value ? "bg-surface-2 text-text" : "bg-surface text-text-dim hover:text-text"
+              }`}
+              onClick={() => setShare(value)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      }
     >
-      <LineChart
+      <StackedAreaChart
         dates={dates}
         series={series}
+        normalize={share}
         formatValue={formatCount}
         ariaLabel="Core version distribution over reachable nodes over time"
       />
@@ -100,6 +153,7 @@ function ReachableCard() {
         series={series}
         formatValue={formatCount}
         ariaLabel="Nodes reachable in 48h vs total known nodes over time"
+        legend
       />
     </ChartCard>
   );
@@ -121,6 +175,7 @@ function ExposureCountsCard() {
         series={series}
         formatValue={formatCount}
         ariaLabel="Vulnerable nodes and verified-RPC nodes over time"
+        legend
       />
     </ChartCard>
   );
@@ -154,7 +209,9 @@ function ConcentrationCard({ name, title }: { name: "asn_top10" | "country_top10
       empty={dates.length < 2}
       attribution={maps?.attribution}
     >
-      <LineChart dates={dates} series={series} formatValue={formatCount} ariaLabel={`${title} over time`} />
+      <LineChart dates={dates} series={series} formatValue={formatCount} ariaLabel={`${title} over time`}
+        legend
+      />
     </ChartCard>
   );
 }
@@ -211,12 +268,19 @@ function CveExposureCard() {
   const paramValid = urlCve && advisoryItems.some((i) => i.cve_id === urlCve) ? urlCve : null;
   const cve = paramValid ?? advisoryItems[0]?.cve_id ?? null;
 
-  // Four fixed hook calls (hooks rules): the total feeds the headline, the
-  // three network lines are the per-net breakdown the endpoint already serves.
+  // Lines split by network (default) or by implementation (#134), backed by
+  // ?split=impl. Six fixed hook calls (hooks rules): the total feeds the
+  // headline; the hidden split gets a null CVE, so it does not fetch.
+  const [splitParam, setSplitParam] = useUrlParam("split");
+  const split = splitParam === "impl" ? "impl" : "network";
+  const netCve = split === "network" ? cve : null;
+  const implCve = split === "impl" ? cve : null;
   const total = useCveExposure(cve);
-  const clearnet = useCveExposure(cve, 90, "clearnet");
-  const onion = useCveExposure(cve, 90, "onion");
-  const i2p = useCveExposure(cve, 90, "i2p");
+  const clearnet = useCveExposure(netCve, 90, "clearnet");
+  const onion = useCveExposure(netCve, 90, "onion");
+  const i2p = useCveExposure(netCve, 90, "i2p");
+  const core = useCveExposure(implCve, 90, undefined, "core");
+  const knots = useCveExposure(implCve, 90, undefined, "knots");
   const exposure = total.exposure;
 
   // keepPreviousData can retain the PREVIOUS CVE in any hook while the new
@@ -230,11 +294,24 @@ function CveExposureCard() {
   const switching = !!cve && !!displayedCve && cve !== displayedCve && !total.error;
   const catalogItem = advisoryItems.find((i) => i.cve_id === displayedCve) ?? null;
 
+  const splitLines =
+    split === "impl"
+      ? [
+          { label: "core", color: "var(--color-ok)", exp: core.exposure },
+          { label: "knots", color: "var(--color-accent)", exp: knots.exposure },
+        ]
+      : [
+          { label: "clearnet", color: "var(--color-ok)", exp: clearnet.exposure },
+          { label: "onion", color: "var(--color-accent)", exp: onion.exposure },
+          { label: "i2p", color: "var(--color-warn)", exp: i2p.exposure },
+        ];
   const lines = [
-    { label: "all networks", color: "var(--color-alert)", exp: exposure },
-    { label: "clearnet", color: "var(--color-ok)", exp: clearnet.exposure },
-    { label: "onion", color: "var(--color-accent)", exp: onion.exposure },
-    { label: "i2p", color: "var(--color-warn)", exp: i2p.exposure },
+    {
+      label: split === "impl" ? "all implementations" : "all networks",
+      color: "var(--color-alert)",
+      exp: exposure,
+    },
+    ...splitLines,
   ].filter((l): l is { label: string; color: string; exp: CveExposureOut } =>
     !!l.exp && l.exp.cve === displayedCve,
   );
@@ -248,11 +325,18 @@ function CveExposureCard() {
     const byDate = new Map(l.exp.points.map((p) => [p.date, p.affected_pct]));
     return { label: l.label, color: l.color, values: dates.map((d) => byDate.get(d) ?? null) };
   });
-  const netUnavailable = [
-    ["clearnet", clearnet.error],
-    ["onion", onion.error],
-    ["i2p", i2p.error],
-  ]
+  const netUnavailable = (
+    split === "impl"
+      ? [
+          ["core", core.error],
+          ["knots", knots.error],
+        ]
+      : [
+          ["clearnet", clearnet.error],
+          ["onion", onion.error],
+          ["i2p", i2p.error],
+        ]
+  )
     .filter(([, e]) => e)
     .map(([n]) => n as string);
 
@@ -279,11 +363,35 @@ function CveExposureCard() {
   const denomByDate = new Map((exposure?.points ?? []).map((p) => [p.date, p.reachable_core]));
   const bars = { label: "reachable core", values: dates.map((d) => denomByDate.get(d) ?? null) };
 
-  // The marker carries the real disclosure date even when it falls outside
-  // the window: LineChart only draws it when visible, and the tooltip
-  // computes days-since from the real date.
-  const markerDate = exposure?.published?.slice(0, 10);
-  const marker = markerDate ? { date: markerDate, label: "disclosure" } : undefined;
+  // Markers carry the real dates even when they fall outside the window:
+  // LineChart draws them when visible (edge chevron otherwise), and the
+  // tooltip computes days-since from the real dates. The fix ships first;
+  // disclosure usually follows months later (#80).
+  const disclosedDate = exposure?.published?.slice(0, 10);
+  const fixDate = exposure?.fix_released?.slice(0, 10);
+  // Knots shipped this fix on a base Core lists as affected (#134): from
+  // `applied_from` on, fixed Knots builds leave the numerator. Marked when it
+  // falls inside the window, since earlier days could not tell builds apart.
+  const knotsFix = exposure?.knots_fix ?? null;
+  const knotsMarker =
+    knotsFix?.applied_from && dates.length > 0 && knotsFix.applied_from > dates[0]
+      ? [
+          {
+            date: knotsFix.applied_from,
+            label: "knots builds counted",
+            color: "var(--color-accent)",
+          },
+        ]
+      : [];
+  const markers = [
+    ...(fixDate ? [{ date: fixDate, label: "fix released", color: "var(--color-ok)" }] : []),
+    ...(disclosedDate ? [{ date: disclosedDate, label: "disclosure" }] : []),
+    ...knotsMarker,
+  ];
+  // Drill-down to the explorer filtered by this CVE (#83). Node↔CVE links are
+  // per-IP exploitability data: gated, so anonymous visitors get a hint.
+  const riskToken = useRiskToken();
+  const affectedHref = displayedCve ? `/?q=${encodeURIComponent(`cve=${displayedCve}`)}` : null;
 
   const rangesText = exposure ? formatRanges(exposure.affected_ranges) : "";
   const severity = catalogItem ? SEVERITY_TO_CVE[catalogItem.severity?.toUpperCase() ?? ""] : undefined;
@@ -308,6 +416,16 @@ function CveExposureCard() {
       }
       actions={
         <div className="flex items-center gap-[8px]">
+          <select
+            aria-label="split lines by"
+            data-testid="cve-split"
+            className="bg-surface-2 border border-border text-text text-meta px-[6px] py-[2px]"
+            value={split}
+            onChange={(e) => setSplitParam(e.target.value === "impl" ? "impl" : null)}
+          >
+            <option value="network">by network</option>
+            <option value="impl">by implementation</option>
+          </select>
           <label htmlFor="cve-select" className="text-meta text-dim uppercase">
             cve
           </label>
@@ -413,22 +531,61 @@ function CveExposureCard() {
       <LineChart
         dates={dates}
         series={series}
-        marker={marker}
+        markers={markers}
         height={220}
         yMax={100}
         bars={bars}
         formatValue={(v) => `${Math.round(v * 10) / 10}%`}
         ariaLabel={`Share of reachable Core nodes affected by ${displayedCve ?? cve ?? "the selected CVE"} over time, total and per network`}
+        legend
       />
+      {(fixDate || disclosedDate) && (
+        <div
+          className="flex flex-wrap justify-between gap-x-[12px] border-t border-dashed border-border-dim mt-[6px] pt-[4px] text-[10px] text-dim"
+          data-testid="cve-timeline"
+        >
+          {fixDate && <span className="text-ok">⚑ fix released {fixDate}</span>}
+          {disclosedDate && <span className="text-warn">⚑ disclosed {disclosedDate}</span>}
+          {dates.length > 0 && (
+            <span>
+              history {dates[0]} → {dates[dates.length - 1]}
+              {[fixDate, disclosedDate].some((d) => d && d < dates[0]) &&
+                " · earlier markers fall before the window"}
+            </span>
+          )}
+          {affectedHref &&
+            (riskToken ? (
+              <a href={affectedHref} className="underline hover:text-text" data-testid="cve-affected-link">
+                view affected nodes →
+              </a>
+            ) : (
+              <span title="Node↔CVE links are per-IP data" data-testid="cve-affected-gated">
+                affected nodes: risk token required
+              </span>
+            ))}
+        </div>
+      )}
       {netUnavailable.length > 0 && (
         <div className="text-meta text-warn mt-[4px]" data-testid="cve-net-error">
-          network series unavailable: {netUnavailable.join(", ")}
+          {split === "impl" ? "implementation" : "network"} series unavailable:{" "}
+          {netUnavailable.join(", ")}
         </div>
       )}
       <div className="text-[10px] text-dim mt-[4px]">
-        bars = reachable core (denominator); marker = disclosure date (the fix
-        ships earlier); curves are representative for advisories published
-        after 2026-12-05. catalog: {exposure?.catalog_version ?? "—"}
+        bars = reachable core (denominator); markers = fix released and
+        disclosure dates; curves are recomputed with the current catalog, so a
+        range correction changes the whole curve, never one day; they are
+        representative for advisories published after 2026-12-05. catalog:{" "}
+        {exposure?.catalog_version ?? "—"}
+        {knotsFix && (
+          <span data-testid="cve-knots-fix">
+            {" "}
+            · Knots ≥ {knotsFix.fixed_from} ships this fix (Knots release notes)
+            {knotsFix.applied_from
+              ? ` and is counted as not affected from ${knotsFix.applied_from}.`
+              : "; the correction is not yet applied to this history (no snapshot records Knots builds yet)."}
+          </span>
+        )}
       </div>
     </ChartCard>
   );
@@ -445,6 +602,7 @@ export function TrendsView() {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-[12px]">
         <NetworkSplitCard />
         <VersionAdoptionCard />
+        <ClientSplitCard />
         <ReachableCard />
         <ExposureCountsCard />
         <ChurnCard />

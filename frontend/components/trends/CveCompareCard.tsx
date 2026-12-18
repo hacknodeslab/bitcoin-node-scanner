@@ -4,7 +4,7 @@ import { useCveExposureList, useVulnerabilities } from "@/lib/hooks";
 import type { CveExposureOut } from "@/lib/api/types";
 import { dayAxis } from "./align";
 import { ChartCard } from "./ChartCard";
-import { SERIES_COLORS } from "./colors";
+import { assignSeverityColors } from "./colors";
 import { buildCompareCsv, downloadCsv } from "./csv";
 import { LineChart } from "./LineChart";
 import { useUrlParam } from "./use-url-param";
@@ -28,6 +28,13 @@ export function CveCompareCard() {
   // Selection is backed by the URL (?cves=a,b,c), so a view is shareable.
   // Param present but empty = explicit "nothing selected"; absent = default.
   const [cvesParam, setCvesParam] = useUrlParam("cves");
+  // Drill-down: open one advisory in the per-CVE exposure card (#83).
+  const [, setFocusCve] = useUrlParam("cve");
+  const openInExposureCard = (id: string) => {
+    setFocusCve(id);
+    const target = document.querySelector('[data-testid="cve-select"]')?.closest("section, div");
+    target?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+  };
   const selected = cvesParam === null ? null : cvesParam.split(",").filter(Boolean);
   const cves = selected ?? advisoryItems.slice(0, DEFAULT_SELECTED).map((i) => i.cve_id);
   // Sorted before fetching: stable SWR key and stable colors regardless of
@@ -41,10 +48,14 @@ export function CveCompareCard() {
     setCvesParam(next.join(","));
   };
 
+  // Line colour follows the advisory's severity, with a distinct fallback
+  // when two selected advisories share a severity (#83).
+  const severityById = new Map(advisoryItems.map((i) => [i.cve_id, i.severity]));
+  const colorById = assignSeverityColors(sorted, (id) => severityById.get(id));
   const lines = sorted
     .map((cve, i) => ({
       cve,
-      color: SERIES_COLORS[i % SERIES_COLORS.length],
+      color: colorById.get(cve) as string,
       exp: exposures?.[i] ?? null,
     }))
     .filter((l): l is { cve: string; color: string; exp: CveExposureOut } => l.exp !== null);
@@ -74,29 +85,38 @@ export function CveCompareCard() {
         >
           {advisoryItems.map((item) => {
             const active = cves.includes(item.cve_id);
-            const colorIdx = sorted.indexOf(item.cve_id);
+            const chipColor = active ? colorById.get(item.cve_id) : undefined;
             return (
-              <label
-                key={item.cve_id}
-                className="flex items-center gap-[5px] cursor-pointer text-meta"
-              >
-                <input
-                  type="checkbox"
-                  checked={active}
-                  onChange={() => toggle(item.cve_id)}
-                  data-testid={`compare-${item.cve_id}`}
-                />
-                <span
-                  className="inline-block w-[8px] h-[8px] border border-border-dim"
-                  style={{
-                    background:
-                      active && colorIdx >= 0
-                        ? SERIES_COLORS[colorIdx % SERIES_COLORS.length]
-                        : "transparent",
-                  }}
-                />
-                {item.cve_id}
-              </label>
+              <span key={item.cve_id} className="flex items-center gap-[3px]">
+                <label
+                  className="flex items-center gap-[5px] cursor-pointer text-meta"
+                  title={item.severity ? `${item.severity} severity` : undefined}
+                >
+                  <input
+                    type="checkbox"
+                    checked={active}
+                    onChange={() => toggle(item.cve_id)}
+                    data-testid={`compare-${item.cve_id}`}
+                  />
+                  <span
+                    className="inline-block w-[8px] h-[8px] border border-border-dim"
+                    style={{ background: chipColor ?? "transparent" }}
+                  />
+                  {item.cve_id}
+                </label>
+                {active && (
+                  <button
+                    type="button"
+                    className="text-meta text-dim hover:text-text"
+                    aria-label={`Open ${item.cve_id} in the exposure card`}
+                    title="open in the exposure card"
+                    data-testid={`compare-open-${item.cve_id}`}
+                    onClick={() => openInExposureCard(item.cve_id)}
+                  >
+                    ↗
+                  </button>
+                )}
+              </span>
             );
           })}
           {atCap && <span className="text-meta text-dim">max {MAX_SELECTED}</span>}

@@ -152,6 +152,38 @@ describe("NodeTable", () => {
     expect(lowRow.querySelector('[data-testid="cve-count"]')?.textContent).toBe("—");
   });
 
+  it("shows the RISK column only with a risk token", () => {
+    setRiskToken("risk-token");
+    const { unmount } = render(<NodeTable nodes={[NODE_LOW]} />);
+    expect(screen.getByTestId("sort-risk")).toBeTruthy();
+    expect(screen.getByTestId("node-row-1.1.1.1").textContent).toContain("LOW");
+    unmount();
+
+    clearRiskToken();
+    render(<NodeTable nodes={[NODE_LOW]} />);
+    expect(screen.queryByTestId("sort-risk")).toBeNull();
+    expect(screen.getByTestId("node-row-1.1.1.1").textContent).not.toContain("LOW");
+  });
+
+  it("public payload without risk fields renders no CVE pill", () => {
+    const publicNode: NodeOut = {
+      ...NODE_VULN,
+      risk_level: undefined,
+      is_vulnerable: undefined,
+    };
+    render(<NodeTable nodes={[publicNode]} />);
+    const row = screen.getByTestId("node-row-5.5.5.5");
+    expect(row.querySelector('[data-pill-kind="CVE"]')).toBeNull();
+  });
+
+  it("Knots node shows a KNOTS pill; Core shows none (#132)", () => {
+    const knots: NodeOut = { ...NODE_LOW, id: 50, ip: "5.0.0.1", client: "knots" };
+    const core: NodeOut = { ...NODE_LOW, id: 51, ip: "5.0.0.2", client: "core" };
+    render(<NodeTable nodes={[knots, core]} />);
+    expect(screen.getByTestId("node-row-5.0.0.1").textContent).toContain("KNOTS");
+    expect(screen.getByTestId("node-row-5.0.0.2").textContent).not.toContain("KNOTS");
+  });
+
   it("hides the CVES column in the public view (no risk token)", () => {
     clearRiskToken();
     render(<NodeTable nodes={[NODE_VULN, NODE_LOW]} />);
@@ -217,23 +249,24 @@ describe("NodeTable", () => {
   });
 
   it("selected row carries the accent tint", () => {
-    render(<NodeTable nodes={[NODE_LOW]} selectedIp="1.1.1.1" />);
+    render(<NodeTable nodes={[NODE_LOW]} selectedId={NODE_LOW.id} />);
     const row = screen.getByTestId("node-row-1.1.1.1");
     expect(row.dataset.selected).toBe("true");
     expect(row.className).toMatch(/bg-accent-bg/);
   });
 
-  it("clicking a row calls onSelectNode with that IP", () => {
+  it("clicking a row calls onSelectNode with that node", () => {
     const onSelectNode = vi.fn();
     render(<NodeTable nodes={[NODE_LOW, NODE_EXPOSED]} onSelectNode={onSelectNode} />);
     fireEvent.click(screen.getByTestId("node-row-2.2.2.2"));
-    expect(onSelectNode).toHaveBeenCalledWith("2.2.2.2");
+    expect(onSelectNode).toHaveBeenCalledWith(NODE_EXPOSED);
   });
 
-  it("selectedIp marks the matching row with data-selected", () => {
-    render(<NodeTable nodes={[NODE_LOW, NODE_EXPOSED]} selectedIp="2.2.2.2" />);
-    expect(screen.getByTestId("node-row-2.2.2.2").getAttribute("data-selected")).toBe("true");
-    expect(screen.getByTestId("node-row-1.1.1.1").getAttribute("data-selected")).toBeNull();
+  it("selectedId marks only that row, not other ports of the same IP (#128)", () => {
+    const otherPort: NodeOut = { ...NODE_LOW, id: 99, port: 50001 };
+    render(<NodeTable nodes={[NODE_LOW, otherPort]} selectedId={99} />);
+    const rows = screen.getAllByTestId("node-row-1.1.1.1");
+    expect(rows.map((r) => r.getAttribute("data-selected"))).toEqual([null, "true"]);
   });
 
   it("clicking a sortable header toggles sort direction; aria-sort tracks the active column", () => {

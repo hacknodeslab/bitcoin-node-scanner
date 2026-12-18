@@ -2,8 +2,12 @@
 import json
 import logging
 import os
+import threading
+import time
+import weakref
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -17,31 +21,179 @@ from .models import CVEEntry, NVDAPIError
 logger = logging.getLogger(__name__)
 
 _DEFAULT_TTL_HOURS = 24
+_DEFAULT_FAILURE_COOLDOWN_SECONDS = 60.0
+
+
+@dataclass
+class _RefreshState:
+    """Per-database single-flight lock and refresh cooldown state."""
+
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    last_failure_at: Optional[float] = None
+    last_failure_status: Optional[int] = None
+    last_failure_message: Optional[str] = None
+    last_empty_refresh_at: Optional[float] = None
+
+    def in_failure_cooldown(self, cooldown_seconds: float, now: Optional[float] = None) -> bool:
+        if cooldown_seconds <= 0 or self.last_failure_at is None:
+            return False
+        current = time.monotonic() if now is None else now
+        return (current - self.last_failure_at) < cooldown_seconds
+
+    def in_empty_refresh_cooldown(self, cooldown_seconds: float, now: Optional[float] = None) -> bool:
+        if cooldown_seconds <= 0 or self.last_empty_refresh_at is None:
+            return False
+        current = time.monotonic() if now is None else now
+        return (current - self.last_empty_refresh_at) < cooldown_seconds
+
+    def record_failure(self, exc: NVDAPIError) -> None:
+        self.last_failure_at = time.monotonic()
+        self.last_failure_status = exc.status_code
+        self.last_failure_message = str(exc)
+
+    def clear_failure(self) -> None:
+        self.last_failure_at = None
+        self.last_failure_status = None
+        self.last_failure_message = None
+
+
+_STATES_GUARD = threading.Lock()
+_URL_REFRESH_STATES: Dict[str, _RefreshState] = {}
+_MEMORY_REFRESH_STATES: "weakref.WeakKeyDictionary[object, _RefreshState]" = weakref.WeakKeyDictionary()
+
+
+def _get_refresh_state(session: Session) -> _RefreshState:
+    """Return the shared single-flight refresh state for ``session``'s database."""
+    bind = session.get_bind()
+    engine = getattr(bind, "engine", bind)
+    url = str(getattr(engine, "url", "")) if engine is not None else ""
+    with _STATES_GUARD:
+        if engine is not None and url in ("sqlite://", "sqlite:///:memory:"):
+            state = _MEMORY_REFRESH_STATES.get(engine)
+            if state is None:
+                state = _RefreshState()
+                _MEMORY_REFRESH_STATES[engine] = state
+            return state
+        key = url or "default"
+        state = _URL_REFRESH_STATES.get(key)
+        if state is None:
+            state = _RefreshState()
+            _URL_REFRESH_STATES[key] = state
+        return state
+
+
+def _reset_refresh_states() -> None:
+    """Clear all in-process refresh lock/cooldown states (intended for tests)."""
+    with _STATES_GUARD:
+        _URL_REFRESH_STATES.clear()
+        _MEMORY_REFRESH_STATES.clear()
 
 
 class NVDService:
     """Manages fetching and caching of Bitcoin CVE data from NVD."""
 
-    def __init__(self, session: Session):
+    def __init__(self, session: Session, ttl_hours: Optional[float] = None):
+        """``ttl_hours`` overrides ``NVD_CACHE_TTL_HOURS`` (the daily ingestion
+        passes a shorter age so a run a few minutes "early" still refreshes)."""
         self._session = session
-        ttl_hours = int(os.getenv("NVD_CACHE_TTL_HOURS", str(_DEFAULT_TTL_HOURS)))
+        if ttl_hours is None:
+            ttl_hours = int(os.getenv("NVD_CACHE_TTL_HOURS", str(_DEFAULT_TTL_HOURS)))
         self._ttl = timedelta(hours=ttl_hours)
+        cooldown_raw = os.getenv(
+            "NVD_REFRESH_FAILURE_COOLDOWN_SECONDS",
+            str(_DEFAULT_FAILURE_COOLDOWN_SECONDS),
+        )
+        self._failure_cooldown = max(0.0, float(cooldown_raw))
 
-    def get_vulnerabilities(self) -> List[CVEEntryModel]:
+    def get_vulnerabilities(self, *, allow_refresh: bool = True) -> List[CVEEntryModel]:
         """
         Return Bitcoin CVE entries from the database cache.
 
-        If the cache is empty or stale (older than TTL), a fresh fetch from
-        the NVD API is performed first.
+        When the cache is fresh, rows are returned immediately without locking.
+        When the cache has stale rows:
+        - If ``allow_refresh`` is False (e.g. HTTP reads), stale cached rows are
+          returned immediately without blocking on upstream network I/O.
+        - If ``allow_refresh`` is True, a single-flight non-blocking lock guards
+          the refresh; concurrent callers receive the existing stale rows while
+          one caller refreshes in-place.
+        When the cache is empty (cold start), callers serialize on the
+        single-flight lock with double-checked staleness and a failure cooldown
+        so upstream outages (429/503) do not trigger repeated refresh storms.
 
         Returns a list of CVEEntryModel objects sorted by cvss_score DESC
         (NULLs last).
 
         Raises NVDAPIError if the upstream is unreachable and the cache is empty.
         """
-        if self._is_cache_stale():
-            logger.info("NVD cache is empty or stale — fetching fresh data")
-            self._refresh()
+        last_fetched = self._latest_fetched_at()
+        if last_fetched is not None and not self._is_timestamp_stale(last_fetched):
+            return self._fetch_sorted()
+
+        state = _get_refresh_state(self._session)
+
+        # Stale cache with existing rows: prefer serving stale data over blocking.
+        if last_fetched is not None:
+            if not allow_refresh:
+                return self._fetch_sorted()
+
+            if not state.lock.acquire(blocking=False):
+                logger.debug("NVD refresh already in progress — serving stale cache")
+                return self._fetch_sorted()
+
+            try:
+                if self._is_cache_stale():
+                    if state.in_failure_cooldown(self._failure_cooldown):
+                        logger.debug("NVD refresh in failure cooldown — serving stale cache")
+                    else:
+                        logger.info("NVD cache is stale — fetching fresh data")
+                        try:
+                            self._refresh()
+                        except NVDAPIError as exc:
+                            state.record_failure(exc)
+                            logger.warning(
+                                "NVD refresh failed (%s) — serving stale cache", exc
+                            )
+                        else:
+                            state.clear_failure()
+                            state.last_empty_refresh_at = None
+            finally:
+                state.lock.release()
+
+            return self._fetch_sorted()
+
+        # Empty cache (cold start): serialize behind the single-flight lock so
+        # concurrent requests wait for at most one upstream fetch.
+        with state.lock:
+            latest = self._latest_fetched_at()
+            if latest is not None and (not allow_refresh or not self._is_timestamp_stale(latest)):
+                return self._fetch_sorted()
+
+            if latest is None and state.in_empty_refresh_cooldown(self._failure_cooldown):
+                return self._fetch_sorted()
+
+            if state.in_failure_cooldown(self._failure_cooldown):
+                if latest is not None:
+                    return self._fetch_sorted()
+                raise NVDAPIError(
+                    state.last_failure_message or "NVD API temporarily unavailable",
+                    status_code=state.last_failure_status or 503,
+                )
+
+            logger.info("NVD cache is empty — fetching fresh data")
+            try:
+                self._refresh()
+            except NVDAPIError as exc:
+                state.record_failure(exc)
+                if latest is not None:
+                    logger.warning("NVD refresh failed (%s) — serving stale cache", exc)
+                    return self._fetch_sorted()
+                raise
+            else:
+                state.clear_failure()
+                if self._latest_fetched_at() is None:
+                    state.last_empty_refresh_at = time.monotonic()
+                else:
+                    state.last_empty_refresh_at = None
 
         return self._fetch_sorted()
 
@@ -49,23 +201,28 @@ class NVDService:
     # Internal helpers
     # ------------------------------------------------------------------
 
-    def _is_cache_stale(self) -> bool:
-        """Return True if the cache is empty or the most recent fetch is past TTL."""
-        result = self._session.execute(
+    def _latest_fetched_at(self) -> Optional[datetime]:
+        """Return the most recent ``fetched_at`` timestamp, or None if empty."""
+        return self._session.execute(
             select(CVEEntryModel.fetched_at)
             .order_by(CVEEntryModel.fetched_at.desc())
             .limit(1)
         ).scalar_one_or_none()
 
-        if result is None:
-            return True  # cache is empty
+    def _is_timestamp_stale(self, last_fetched: Optional[datetime]) -> bool:
+        """Return True if ``last_fetched`` is missing or older than TTL."""
+        if last_fetched is None:
+            return True
 
         # Make both datetimes naive UTC for comparison
-        last_fetched: datetime = result
         if last_fetched.tzinfo is not None:
             last_fetched = last_fetched.astimezone(timezone.utc).replace(tzinfo=None)
 
         return datetime.now(timezone.utc).replace(tzinfo=None) - last_fetched > self._ttl
+
+    def _is_cache_stale(self) -> bool:
+        """Return True if the cache is empty or the most recent fetch is past TTL."""
+        return self._is_timestamp_stale(self._latest_fetched_at())
 
     def _upsert_entry(self, values: dict) -> None:
         """Insert-or-update one catalog row, atomically (see ``upsert_cve_entry``)."""

@@ -9,7 +9,7 @@ import hashlib
 import json
 import logging
 import os
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Dict, Iterable, List, Optional
 
 from sqlalchemy.orm import Session
@@ -48,6 +48,11 @@ def apply_overrides(advisories: Iterable[Advisory], overrides: Dict[str, dict]) 
             adv.severity = str(fix["severity"]).upper()
         if "cve_id" in fix:
             adv.cve_id = fix["cve_id"]
+        if "fix_released" in fix:
+            try:
+                adv.fix_released = date.fromisoformat(str(fix["fix_released"])) if fix["fix_released"] else None
+            except ValueError:
+                logger.warning("advisories: bad fix_released override for %s", adv.url)
         out.append(adv)
     return out
 
@@ -96,6 +101,7 @@ def merge_into_catalog(session: Session, advisories: Dict[str, Advisory]) -> int
                 "fetched_at": now,
                 "source": "bitcoincore",
                 "advisory_url": url,
+                "fix_released": adv.fix_released,
             })
             changed += 1
             continue
@@ -105,6 +111,7 @@ def merge_into_catalog(session: Session, advisories: Dict[str, Advisory]) -> int
         if adv.severity != "UNKNOWN":
             row.severity = adv.severity
         row.advisory_url = url
+        row.fix_released = adv.fix_released
         # The advisory's disclosure date wins on update too, not just on
         # insert: it drives the exposure series' "disclosure" marker.
         row.published = datetime(adv.published.year, adv.published.month, adv.published.day)

@@ -102,7 +102,7 @@ describe("NodeDetailDrawer", () => {
   it("does not render content when ip is null", () => {
     const { container } = render(
       <NodeDetailDrawer
-        ip={null}
+        nodeId={null}
         onOpenChange={() => {}}
         detailOverride={HOOK_LOADED(null)}
       />,
@@ -114,7 +114,7 @@ describe("NodeDetailDrawer", () => {
   it("renders header with IP, port and last_seen", () => {
     render(
       <NodeDetailDrawer
-        ip={NODE.ip}
+        nodeId={NODE.id}
         onOpenChange={() => {}}
         detailOverride={HOOK_LOADED(NODE)}
       />,
@@ -129,7 +129,7 @@ describe("NodeDetailDrawer", () => {
   it("EXPOSED node colours the port in alert", () => {
     render(
       <NodeDetailDrawer
-        ip={EXPOSED_NODE.ip}
+        nodeId={EXPOSED_NODE.id}
         onOpenChange={() => {}}
         detailOverride={HOOK_LOADED(EXPOSED_NODE)}
       />,
@@ -142,7 +142,7 @@ describe("NodeDetailDrawer", () => {
   it("renders tab counts: ports + vulnerabilities (alert when nonzero)", () => {
     render(
       <NodeDetailDrawer
-        ip={EXPOSED_NODE.ip}
+        nodeId={EXPOSED_NODE.id}
         onOpenChange={() => {}}
         detailOverride={HOOK_LOADED(EXPOSED_NODE)}
       />,
@@ -156,7 +156,7 @@ describe("NodeDetailDrawer", () => {
   it("vulnerabilities count uses dim tone when zero", () => {
     render(
       <NodeDetailDrawer
-        ip={NODE.ip}
+        nodeId={NODE.id}
         onOpenChange={() => {}}
         detailOverride={HOOK_LOADED(NODE)}
       />,
@@ -169,7 +169,7 @@ describe("NodeDetailDrawer", () => {
   it("renders the open-ports card by default", () => {
     render(
       <NodeDetailDrawer
-        ip={NODE.ip}
+        nodeId={NODE.id}
         onOpenChange={() => {}}
         detailOverride={HOOK_LOADED(NODE)}
       />,
@@ -182,7 +182,7 @@ describe("NodeDetailDrawer", () => {
   it("loading state renders status line; error state renders alert", () => {
     const { rerender } = render(
       <NodeDetailDrawer
-        ip="1.2.3.4"
+        nodeId={1}
         onOpenChange={() => {}}
         detailOverride={HOOK_LOADING}
       />,
@@ -191,7 +191,7 @@ describe("NodeDetailDrawer", () => {
 
     rerender(
       <NodeDetailDrawer
-        ip="1.2.3.4"
+        nodeId={1}
         onOpenChange={() => {}}
         detailOverride={HOOK_ERROR}
       />,
@@ -199,26 +199,53 @@ describe("NodeDetailDrawer", () => {
     expect(screen.getByRole("alert").textContent).toContain("failed to load");
   });
 
-  it("sliver row click swaps the active IP without dismissing", () => {
-    const onActivateIp = vi.fn();
+  it("sliver lists visited nodes as ip:port and a click swaps the active node (#128/#129)", () => {
+    const onActivateNode = vi.fn();
+    // Same IP, two ports: two distinguishable entries, only the open one active.
+    const visited = [
+      { id: 1, ip: "1.2.3.4", port: 8333 },
+      { id: 7, ip: "1.2.3.4", port: 50001 },
+      { id: 9, ip: "2001:db8::1", port: 8333 },
+    ];
     render(
       <NodeDetailDrawer
-        ip={NODE.ip}
+        nodeId={NODE.id}
         onOpenChange={() => {}}
         detailOverride={HOOK_LOADED(NODE)}
-        sliverNodes={[NODE, EXPOSED_NODE]}
-        onActivateIp={onActivateIp}
+        sliverNodes={visited}
+        onActivateNode={onActivateNode}
       />,
     );
-    fireEvent.click(screen.getByText(EXPOSED_NODE.ip));
-    expect(onActivateIp).toHaveBeenCalledWith(EXPOSED_NODE.ip);
+    expect(screen.getByText("VISITED")).toBeTruthy();
+    expect(screen.getByText("1.2.3.4:8333")).toBeTruthy();
+    expect(screen.getByText("[2001:db8::1]:8333")).toBeTruthy();
+    // #69: long IPv6 rows are clipped to the column, full text on hover.
+    const v6 = screen.getByText("[2001:db8::1]:8333");
+    expect(v6.className).toContain("truncate");
+    expect(v6.getAttribute("title")).toBe("[2001:db8::1]:8333");
+    expect(v6.closest("aside")?.className).toContain("overflow-hidden");
+    fireEvent.click(screen.getByText("1.2.3.4:50001"));
+    expect(onActivateNode).toHaveBeenCalledWith(7);
+  });
+
+  it("reports the loaded node to the visited history", () => {
+    const onNodeLoaded = vi.fn();
+    render(
+      <NodeDetailDrawer
+        nodeId={NODE.id}
+        onOpenChange={() => {}}
+        detailOverride={HOOK_LOADED(NODE)}
+        onNodeLoaded={onNodeLoaded}
+      />,
+    );
+    expect(onNodeLoaded).toHaveBeenCalledWith({ id: NODE.id, ip: NODE.ip, port: NODE.port });
   });
 
   it("renders EXAMPLE badge in the header when node.is_example is true", () => {
     const exampleNode: NodeDetailOut = { ...NODE, ip: "192.0.2.7", is_example: true };
     render(
       <NodeDetailDrawer
-        ip={exampleNode.ip}
+        nodeId={exampleNode.id}
         onOpenChange={() => {}}
         detailOverride={HOOK_LOADED(exampleNode)}
       />,
@@ -231,7 +258,7 @@ describe("NodeDetailDrawer", () => {
   it("does not render EXAMPLE badge when node.is_example is false", () => {
     render(
       <NodeDetailDrawer
-        ip={NODE.ip}
+        nodeId={NODE.id}
         onOpenChange={() => {}}
         detailOverride={HOOK_LOADED(NODE)}
       />,
@@ -245,7 +272,7 @@ describe("NodeDetailDrawer", () => {
     const dev: NodeDetailOut = { ...NODE, is_dev_version: true };
     render(
       <NodeDetailDrawer
-        ip={dev.ip}
+        nodeId={dev.id}
         onOpenChange={() => {}}
         detailOverride={HOOK_LOADED(dev)}
       />,
@@ -256,7 +283,7 @@ describe("NodeDetailDrawer", () => {
   it("does not render DEV pill when is_dev_version is false", () => {
     render(
       <NodeDetailDrawer
-        ip={NODE.ip}
+        nodeId={NODE.id}
         onOpenChange={() => {}}
         detailOverride={HOOK_LOADED(NODE)}
       />,
@@ -268,7 +295,7 @@ describe("NodeDetailDrawer", () => {
     const torNode: NodeDetailOut = { ...NODE, tags: ["bitcoin", "tor"] };
     render(
       <NodeDetailDrawer
-        ip={torNode.ip}
+        nodeId={torNode.id}
         onOpenChange={() => {}}
         detailOverride={HOOK_LOADED(torNode)}
       />,
@@ -282,7 +309,7 @@ describe("NodeDetailDrawer", () => {
     const node: NodeDetailOut = { ...NODE, tags: ["custom-fork"] };
     render(
       <NodeDetailDrawer
-        ip={node.ip}
+        nodeId={node.id}
         onOpenChange={() => {}}
         detailOverride={HOOK_LOADED(node)}
       />,
@@ -296,7 +323,7 @@ describe("NodeDetailDrawer", () => {
   it("renders a RISK pill whose label is the severity uppercased", () => {
     render(
       <NodeDetailDrawer
-        ip={EXPOSED_NODE.ip}
+        nodeId={EXPOSED_NODE.id}
         onOpenChange={() => {}}
         detailOverride={HOOK_LOADED(EXPOSED_NODE)}
       />,
@@ -320,7 +347,7 @@ describe("NodeDetailDrawer", () => {
     };
     render(
       <NodeDetailDrawer
-        ip={node.ip}
+        nodeId={node.id}
         onOpenChange={() => {}}
         detailOverride={HOOK_LOADED(node)}
       />,
@@ -342,7 +369,7 @@ describe("NodeDetailDrawer", () => {
     };
     render(
       <NodeDetailDrawer
-        ip={node.ip}
+        nodeId={node.id}
         onOpenChange={() => {}}
         detailOverride={HOOK_LOADED(node)}
       />,
@@ -354,7 +381,7 @@ describe("NodeDetailDrawer", () => {
   it("first-seen segment is omitted when first_seen is null", () => {
     render(
       <NodeDetailDrawer
-        ip={NODE.ip}
+        nodeId={NODE.id}
         onOpenChange={() => {}}
         detailOverride={HOOK_LOADED(NODE)}
       />,
@@ -370,7 +397,7 @@ describe("NodeDetailDrawer", () => {
     };
     render(
       <NodeDetailDrawer
-        ip={node.ip}
+        nodeId={node.id}
         onOpenChange={() => {}}
         detailOverride={HOOK_LOADED(node)}
       />,
@@ -386,7 +413,7 @@ describe("NodeDetailDrawer", () => {
     };
     render(
       <NodeDetailDrawer
-        ip={node.ip}
+        nodeId={node.id}
         onOpenChange={() => {}}
         detailOverride={HOOK_LOADED(node)}
       />,
@@ -402,7 +429,7 @@ describe("NodeDetailDrawer", () => {
   it("does not render a banner card when banner is null", () => {
     render(
       <NodeDetailDrawer
-        ip={NODE.ip}
+        nodeId={NODE.id}
         onOpenChange={() => {}}
         detailOverride={HOOK_LOADED(NODE)}
       />,
@@ -428,7 +455,7 @@ describe("NodeDetailDrawer", () => {
     };
     render(
       <NodeDetailDrawer
-        ip={node.ip}
+        nodeId={node.id}
         onOpenChange={() => {}}
         detailOverride={HOOK_LOADED(node)}
         initialTab="host"
@@ -463,7 +490,7 @@ describe("NodeDetailDrawer", () => {
     };
     render(
       <NodeDetailDrawer
-        ip={node.ip}
+        nodeId={node.id}
         onOpenChange={() => {}}
         detailOverride={HOOK_LOADED(node)}
         initialTab="host"
@@ -473,17 +500,63 @@ describe("NodeDetailDrawer", () => {
     expect(host.textContent).toContain("· no host metadata available");
   });
 
-  it("third tab is labelled `host`", () => {
+  it("host, sightings and reputation are separate tabs; host has no count", () => {
     render(
       <NodeDetailDrawer
-        ip={NODE.ip}
+        nodeId={NODE.id}
         onOpenChange={() => {}}
         detailOverride={HOOK_LOADED(NODE)}
       />,
     );
-    // The trigger renders a count via tab-count-host; its sibling text is the label
-    const trigger = screen.getByTestId("tab-count-host").parentElement;
-    expect(trigger?.textContent?.toLowerCase()).toContain("host");
+    const labels = screen.getAllByRole("tab").map((t) => t.textContent?.trim().toLowerCase());
+    expect(labels.slice(2)).toEqual(["host", "sightings", "reputation"]);
+    expect(screen.queryByTestId("tab-count-host")).toBeNull();
+  });
+
+  it("host tab holds only host metadata", () => {
+    render(
+      <NodeDetailDrawer
+        nodeId={NODE.id}
+        onOpenChange={() => {}}
+        detailOverride={HOOK_LOADED({
+          ...NODE,
+          sightings: [{ source: "bitnodes", first_seen: "2026-12-01T00:00:00", last_seen: "2026-12-15T00:00:00" }],
+        })}
+        initialTab="host"
+      />,
+    );
+    expect(screen.getByTestId("card-host")).toBeTruthy();
+    expect(screen.queryByTestId("card-sightings")).toBeNull();
+    expect(screen.queryByTestId("card-reputation")).toBeNull();
+  });
+
+  describe("sightings tab", () => {
+    it("lists each source", () => {
+      render(
+        <NodeDetailDrawer
+          nodeId={NODE.id}
+          onOpenChange={() => {}}
+          detailOverride={HOOK_LOADED({
+            ...NODE,
+            sightings: [{ source: "bitnodes", first_seen: "2026-12-01T00:00:00", last_seen: "2026-12-15T00:00:00" }],
+          })}
+          initialTab="sightings"
+        />,
+      );
+      expect(screen.getByTestId("sighting-bitnodes")).toBeTruthy();
+    });
+
+    it("shows an empty state when no source saw the node", () => {
+      render(
+        <NodeDetailDrawer
+          nodeId={NODE.id}
+          onOpenChange={() => {}}
+          detailOverride={HOOK_LOADED({ ...NODE, sightings: [] })}
+          initialTab="sightings"
+        />,
+      );
+      expect(screen.getByTestId("card-sightings").textContent).toContain("no P2P sightings");
+    });
   });
 
   it("L402 button click reaches fetchL402Example and surfaces the challenge note", async () => {
@@ -500,7 +573,7 @@ describe("NodeDetailDrawer", () => {
 
     render(
       <NodeDetailDrawer
-        ip={NODE.ip}
+        nodeId={NODE.id}
         onOpenChange={() => {}}
         detailOverride={HOOK_LOADED(NODE)}
       />,
@@ -526,18 +599,18 @@ describe("NodeDetailDrawer", () => {
     function renderWith(reputation: NodeDetailOut["reputation"]) {
       render(
         <NodeDetailDrawer
-          ip={NODE.ip}
+          nodeId={NODE.id}
           onOpenChange={() => {}}
           detailOverride={HOOK_LOADED({ ...NODE, reputation })}
-          initialTab="host"
+          initialTab="reputation"
         />,
       );
     }
 
     it("is absent when the node was never enriched", () => {
       renderWith(null);
-      expect(screen.getByTestId("card-host")).toBeTruthy();
       expect(screen.queryByTestId("card-reputation")).toBeNull();
+      expect(screen.getByTestId("card-reputation-empty").textContent).toContain("not enriched yet");
     });
 
     it("is absent when every source failed (row exists but carries no data)", () => {
@@ -551,6 +624,7 @@ describe("NodeDetailDrawer", () => {
         sources: { abuseipdb: "error", blocklists: "error" },
       });
       expect(screen.queryByTestId("card-reputation")).toBeNull();
+      expect(screen.getByTestId("card-reputation-empty").textContent).toContain("not enriched yet");
     });
 
     it("renders an alert pill for a high abuse score", () => {
@@ -649,12 +723,40 @@ describe("NodeDetailDrawer", () => {
       cve_count: undefined,
       top_cve: undefined,
       reputation: undefined,
+      risk_level: undefined,
+      is_vulnerable: undefined,
+      city: undefined,
+      subdivision: undefined,
+      latitude: undefined,
+      longitude: undefined,
     };
+
+    it("shows country and ASN but no precise location or risk pill", () => {
+      const node: NodeDetailOut = {
+        ...PUBLIC_NODE,
+        asn: "AS22773",
+        asn_name: "Cox Communications",
+        country_name: "United States",
+      };
+      render(
+        <NodeDetailDrawer
+          nodeId={node.id}
+          onOpenChange={() => {}}
+          detailOverride={HOOK_LOADED(node)}
+          initialTab="host"
+        />,
+      );
+      const host = screen.getByTestId("card-host");
+      expect(host.textContent).toContain("AS22773");
+      expect(host.textContent).toContain("United States");
+      expect(host.textContent).not.toContain("LAT/LON");
+      expect(document.querySelector('[data-pill-kind="RISK"]')).toBeNull();
+    });
 
     it("ports tab shows the risk-token note instead of the ports grid", () => {
       render(
         <NodeDetailDrawer
-          ip={PUBLIC_NODE.ip}
+          nodeId={PUBLIC_NODE.id}
           onOpenChange={() => {}}
           detailOverride={HOOK_LOADED(PUBLIC_NODE)}
         />,
@@ -667,7 +769,7 @@ describe("NodeDetailDrawer", () => {
     it("tab counts show a dash for gated fields, never a false zero", () => {
       render(
         <NodeDetailDrawer
-          ip={PUBLIC_NODE.ip}
+          nodeId={PUBLIC_NODE.id}
           onOpenChange={() => {}}
           detailOverride={HOOK_LOADED(PUBLIC_NODE)}
         />,
@@ -676,17 +778,32 @@ describe("NodeDetailDrawer", () => {
       expect(screen.getByTestId("tab-count-vulns").textContent).toBe("—");
     });
 
+    it("sightings tab says the field is gated, not empty", () => {
+      render(
+        <NodeDetailDrawer
+          nodeId={PUBLIC_NODE.id}
+          onOpenChange={() => {}}
+          detailOverride={HOOK_LOADED({ ...PUBLIC_NODE, sightings: undefined })}
+          initialTab="sightings"
+        />,
+      );
+      const card = screen.getByTestId("card-sightings");
+      expect(card.textContent).toContain("require a risk token");
+      expect(card.textContent).not.toContain("no P2P sightings");
+    });
+
     it("hides the banner and reputation cards", () => {
       render(
         <NodeDetailDrawer
-          ip={PUBLIC_NODE.ip}
+          nodeId={PUBLIC_NODE.id}
           onOpenChange={() => {}}
           detailOverride={HOOK_LOADED(PUBLIC_NODE)}
-          initialTab="host"
+          initialTab="reputation"
         />,
       );
       expect(screen.queryByTestId("card-banner")).toBeNull();
       expect(screen.queryByTestId("card-reputation")).toBeNull();
+      expect(screen.getByTestId("card-reputation-empty").textContent).toContain("risk token");
     });
   });
 
@@ -705,7 +822,7 @@ describe("NodeDetailDrawer", () => {
     it("ports tab says so instead of claiming zero open ports", () => {
       render(
         <NodeDetailDrawer
-          ip={UNSCANNED_NODE.ip}
+          nodeId={UNSCANNED_NODE.id}
           onOpenChange={() => {}}
           detailOverride={HOOK_LOADED(UNSCANNED_NODE)}
         />,
@@ -719,7 +836,7 @@ describe("NodeDetailDrawer", () => {
     it("a scanned host with no recorded ports still shows the empty state", () => {
       render(
         <NodeDetailDrawer
-          ip={UNSCANNED_NODE.ip}
+          nodeId={UNSCANNED_NODE.id}
           onOpenChange={() => {}}
           detailOverride={HOOK_LOADED({ ...UNSCANNED_NODE, open_ports: [] })}
         />,

@@ -4,33 +4,47 @@
 
 The primary interface is the FastAPI REST API.
 
-**Auth model.** Anonymous read endpoints: `GET /api/v1/nodes`,
+**Auth model (three tiers).** Anonymous read endpoints: `GET /api/v1/nodes`,
 `/api/v1/nodes/{id}`, `/api/v1/nodes/countries`, `/api/v1/nodes/{id}/geo`,
-`GET /api/v1/vulnerabilities`, plus `/api/v1/csrf-token` and
-`/api/v1/l402/example`. Two endpoints sit outside both groups:
-`GET /api/v1/vulnerabilities/{cve_id}/nodes` and `GET /api/v1/export` require
-a **risk token** (not `WEB_API_KEY`) because their payloads are per-IP
-exploitability data. All other endpoints (`/stats`, `/trends`, `/credits`,
-`/scans`, `/enrichment`, `/enrich-geo`, `/import`, `/nostr/*`) require the
-`X-API-Key` header (`WEB_API_KEY`); mutating verbs also require
-`X-CSRF-Token`. Note: in the dashboard deployment `WEB_API_KEY` is embedded
-in the public frontend bundle, so "key-required" is an operator-convenience
-boundary, not a security boundary — the security boundary for sensitive data
-is the risk token below. Swagger UI (`/docs`) is available when
-`ENABLE_API_DOCS=1`.
+`GET /api/v1/vulnerabilities`, `/api/v1/stats/series*`,
+`/api/v1/stats/snapshots`, plus `/api/v1/csrf-token` and
+`/api/v1/l402/example`. Authenticated endpoints use `X-API-Key` across three
+distinct key tiers:
+
+1. **Public dashboard tier (`WEB_API_KEY`)** — read-only dashboard endpoints
+   (`/stats`, `/trends`, `/credits`, `GET /scans/{job_id}`, `/nostr/*`). In the
+   dashboard deployment `WEB_API_KEY` is embedded in the public frontend bundle,
+   so it is an operator-convenience boundary, not a security boundary.
+2. **Researcher read tier (`RISK_ACCESS_TOKENS`)** — per-IP exploitability data
+   (`GET /api/v1/vulnerabilities/{cve_id}/nodes`, `GET /api/v1/export`, and the
+   gated fields/filters on `/nodes` described below).
+3. **Operator write tier (`ADMIN_API_KEY`)** — mutating administrative endpoints
+   (`POST /api/v1/import`, `POST /api/v1/scans`, `POST /api/v1/enrichment/run`,
+   `POST /api/v1/enrich-geo`), which also require `X-CSRF-Token`. `ADMIN_API_KEY`
+   is strictly server-side (never exposed via `NEXT_PUBLIC_*` or frontend
+   bundles) and fails closed with HTTP 503 when unset or empty. Requests
+   presenting `WEB_API_KEY` or a `RISK_ACCESS_TOKENS` value are rejected with
+   HTTP 401.
+
+Swagger UI (`/docs`) is available when `ENABLE_API_DOCS=1`.
 
 Endpoint table with filters and auth notes: [docs/bitcoin-scanner.md](bitcoin-scanner.md#api).
 
-**Gated exploitability surface:** per-IP exploitability fields
+**Gated exploitability surface:** the per-IP risk summary (`risk_level`,
+`is_vulnerable`), precise location (`city`, `subdivision`, `latitude`,
+`longitude`, also on `/nodes/{id}/geo`), per-IP exploitability fields
 (`has_exposed_rpc`, `cve_count`, `top_cve`, the `cves` list on node detail),
 the Shodan-sourced enrichment fields (`open_ports`, `vulns`, `cpe`, `banner`,
 `os_info`, `isp`, `org`), the `reputation` object on node detail, the
 affected-nodes endpoint (`GET /api/v1/vulnerabilities/{cve_id}/nodes`) and
 the full-DB dump (`GET /api/v1/export`) require a risk token (`X-API-Key`
 listed in `RISK_ACCESS_TOKENS`). Without one, the fields are omitted from
-responses and the gated query params (`exposed`, `risk_flag`, `risk_min`,
-`blocklisted`, `blocklist`, `abuse_min`, `reported`, `sort_by=cve_count`)
-return 401. `tags` and `hostname` stay public — they carry the Tor signal,
+responses and the gated query params (`risk_level`, `exposed`, `risk_flag`,
+`risk_min`, `blocklisted`, `blocklist`, `abuse_min`, `reported`, `cve`,
+`sort_by=risk_level`, `sort_by=cve_count`) return 401. `cve=<id>` (a CVE or
+`BCADV-…` id, any case; 422 if malformed) lists the nodes with an active link
+to it; the trends CVE card links there as `/?q=cve=<id>`. Country and ASN per
+node stay public. `tags` and `hostname` stay public — they carry the Tor signal,
 already exposed as an aggregate. Aggregates stay outside the risk-token
 gate: `affected_node_count` in the catalog is anonymous, and `/api/v1/stats`
 is available to any dashboard (`WEB_API_KEY`) request.
@@ -44,13 +58,15 @@ Key endpoints:
 | `GET /api/v1/stats` | Aggregates + `freshness` block (per-source data age). `scope=fresh\|all` (default `all`): with `fresh` the node counts cover fresh nodes only; `stale_count` is the nodes left out; the response echoes `scope` and `fresh_rule` |
 | `GET /api/v1/stats/series` | **Public** daily aggregated time series: `?metric=<name>&days=<n>` (default 90, max 365). Points `{date, value}` ascending, days without a snapshot omitted. Unknown metric → 400 with the catalog. Aggregates only — no key needed |
 | `GET /api/v1/stats/series/maps` | **Public** payload-map series: `?name=version_dist\|asn_top10\|country_top10&days=<n>` (default 90, max 365 → 422 outside). Points `{date, values: {key: count}}`. `network=ipv4\|ipv6\|onion\|i2p\|cjdns\|clearnet` is valid only with `version_dist` (per-network breakdown; days without it are omitted), otherwise 400. Concentration maps omit days computed before the `concentration_base: "reachable"` marker. Response includes `attribution` (MaxMind GeoLite2 for ASN/country; bitnod.es + peer sources for versions) |
-| `GET /api/v1/stats/series/cve-exposure` | **Public** per-CVE exposure: `?cve=<id>&days=<n>&network=<net>` → `{published, source, advisory_url, affected_ranges, matchable, catalog_version, points: [{date, affected_pct, reachable_core}]}`. Derived per day from the snapshot version distribution × the catalog's affected ranges (same matcher as the CVE linker). Default catalog scope is advisories (`bitcoincore`/`both`); NVD-only entries need `include_nvd_only=true` and carry a `warning`. `catalog_version` pins the catalog the history was computed with. 404 for unknown/not-servable CVEs |
+| `GET /api/v1/stats/series/cve-exposure` | **Public** per-CVE exposure: `?cve=<id>&days=<n>&network=<net>` or `&client=core\|knots` (not both; 400) → `{published, source, advisory_url, fix_released, affected_ranges, matchable, catalog_version, client, knots_fix, points: [{date, affected_pct, reachable_core}]}`. `knots_fix` (`{fixed_from, applied_from}`) is set when Knots shipped the fix on a base Core lists as affected (`config/knots_fixes.json`, #134); fixed Knots builds leave the numerator from `applied_from`, and each point says whether it was corrected (`knots_corrected`). Derived per day from the snapshot version distribution × the catalog's affected ranges (same matcher as the CVE linker). Default catalog scope is advisories (`bitcoincore`/`both`); NVD-only entries need `include_nvd_only=true` and carry a `warning`. `catalog_version` pins the catalog the history was computed with. 404 for unknown/not-servable CVEs |
 | `GET /api/v1/stats/snapshots` | **Public** bulk export: full daily rows with parsed `payload` + `attribution`. `?days=<n>` (default 90, max 365). `Cache-Control: public, max-age=3600`. Same aggregates as the series endpoints, in one response |
 | `GET /api/v1/vulnerabilities` | CVE catalog (NVD + bitcoincore.org advisories) |
 | `GET /api/v1/trends` | Aggregate vulnerability trends |
-| `POST /api/v1/scans`, `GET /api/v1/scans/{job_id}` | Background scan jobs |
-| `GET /api/v1/export` | DB dump out — **risk token required** |
-| `POST /api/v1/import` | DB dump in (`WEB_API_KEY` + CSRF) |
+| `POST /api/v1/scans` | Trigger background scan job (**`ADMIN_API_KEY`** + CSRF) |
+| `GET /api/v1/scans/{job_id}` | Background job status (`WEB_API_KEY`) |
+| `POST /api/v1/enrichment/run`, `POST /api/v1/enrich-geo` | Trigger IP-reputation or MaxMind geo enrichment (**`ADMIN_API_KEY`** + CSRF) |
+| `GET /api/v1/export` | DB dump out — **risk token required** (`RISK_ACCESS_TOKENS`) |
+| `POST /api/v1/import` | DB dump in (**`ADMIN_API_KEY`** + CSRF) |
 
 **Fresh nodes.** A node is fresh when a peer source saw it answer a P2P
 handshake within `PEER_FRESH_HOURS` (48) or a scan observed it within

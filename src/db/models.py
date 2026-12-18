@@ -1,7 +1,7 @@
 """
 SQLAlchemy models for Bitcoin Node Scanner database.
 """
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import List, Optional
 import uuid
 
@@ -16,7 +16,7 @@ def _utcnow() -> datetime:
 
 import sqlalchemy as sa
 from sqlalchemy import (
-    Boolean, Column, Integer, String, Float, DateTime, Text, ForeignKey, Index, Table
+    Boolean, Column, Integer, String, Float, Date, DateTime, Text, ForeignKey, Index, Table
 )
 from sqlalchemy.sql import expression
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -72,6 +72,9 @@ class Node(Base):
     # Bitcoin node information
     version: Mapped[Optional[str]] = mapped_column(String(100))
     user_agent: Mapped[Optional[str]] = mapped_column(String(255))
+    # Implementation from the user-agent (node_identity.client_family, #132):
+    # core | knots | btcd | bcoin | other; None without a user-agent.
+    client: Mapped[Optional[str]] = mapped_column(String(16), index=True)
     banner: Mapped[Optional[str]] = mapped_column(Text)
     protocol_version: Mapped[Optional[int]] = mapped_column(Integer)
     services: Mapped[Optional[str]] = mapped_column(String(50))
@@ -257,6 +260,9 @@ class CVEEntry(Base):
     # advisory) or 'both'. Advisory data wins for affected versions/severity.
     source: Mapped[str] = mapped_column(String(12), nullable=False, default='nvd', server_default='nvd')
     advisory_url: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    # First Bitcoin Core release that shipped the fix, from the advisory's
+    # timeline (#80); None for NVD-only rows or when the advisory omits it.
+    fix_released: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
 
     affected_nodes: Mapped[List["NodeVulnerability"]] = relationship(
         "NodeVulnerability",

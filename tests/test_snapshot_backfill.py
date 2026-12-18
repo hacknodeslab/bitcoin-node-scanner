@@ -16,6 +16,11 @@ from src.db.snapshot_backfill import (
 NOW = datetime(2026, 12, 5, 12, 0, 0)
 
 
+@pytest.fixture(autouse=True)
+def _backup_dir(tmp_path, monkeypatch):
+    monkeypatch.setenv("BACKUP_DIR", str(tmp_path))
+
+
 def _make_backup(path, timestamp="20261203T060000"):
     """Create a minimal backup DB file with one node."""
     engine = create_engine(f"sqlite:///{path}")

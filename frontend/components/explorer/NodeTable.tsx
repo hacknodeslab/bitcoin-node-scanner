@@ -36,16 +36,18 @@ const COLUMNS: ColumnDef[] = [
   { key: "port", label: "PORT", sortKey: "port", width: "60px" },
   { key: "version", label: "VERSION", sortKey: "version", width: "180px" },
   { key: "country", label: "CC", sortKey: "country_name", width: "40px" },
+  // Gated columns — `risk_level` and `cve_count` are only sent (and
+  // sortable) when the request carries a risk token; hidden in the public view.
   { key: "risk", label: "RISK", sortKey: "risk_level", width: "80px" },
-  // Gated exploitability column — `cve_count` is only sent (and sortable)
-  // when the request carries a risk token; hidden in the public view.
   { key: "cves", label: "CVES", sortKey: "cve_count", width: "70px" },
   { key: "flags", label: "FLAGS", sortKey: null, width: "1fr" },
 ];
-const PUBLIC_COLUMNS = COLUMNS.filter((c) => c.key !== "cves");
+const GATED_COLUMNS = new Set(["risk", "cves"]);
+const GATED_SORT_KEYS = new Set(["risk_level", "cve_count"]);
+const PUBLIC_COLUMNS = COLUMNS.filter((c) => !GATED_COLUMNS.has(c.key));
 
 const GRID_TEMPLATE = `grid-cols-[180px_60px_180px_40px_80px_70px_1fr]`;
-const GRID_TEMPLATE_PUBLIC = `grid-cols-[180px_60px_180px_40px_80px_1fr]`;
+const GRID_TEMPLATE_PUBLIC = `grid-cols-[180px_60px_180px_40px_1fr]`;
 type SortDir = "asc" | "desc";
 
 const RISK_TO_CVE_SEVERITY: Record<RiskLevel, CveSeverity> = {
@@ -112,6 +114,10 @@ function pillsFor(node: NodeOut, rule: FreshRule) {
   if (isTorNode(node)) out.push(<Pill key="tor" kind="TOR" />);
   if (node.network === "i2p") out.push(<Pill key="net" kind="TAG" label="I2P" />);
   if (node.network === "cjdns") out.push(<Pill key="net" kind="TAG" label="CJDNS" />);
+  // Implementation (#132): Core is the default and gets no pill.
+  if (node.client && node.client !== "core" && node.client !== "other") {
+    out.push(<Pill key="client" kind="TAG" label={node.client.toUpperCase()} />);
+  }
   if (node.is_vulnerable && node.risk_level) {
     out.push(
       <Pill key="cve" kind="CVE" severity={RISK_TO_CVE_SEVERITY[node.risk_level]} />,
@@ -186,14 +192,15 @@ function NodeRow({
   node,
   selected,
   onSelect,
-  showCves,
+  gated,
   gridTemplate,
   freshRule,
 }: {
   node: NodeOut;
   selected: boolean;
   onSelect: () => void;
-  showCves: boolean;
+  /** Render the gated RISK and CVES cells (risk token present). */
+  gated: boolean;
   gridTemplate: string;
   freshRule: FreshRule;
 }) {
@@ -215,8 +222,10 @@ function NodeRow({
         {node.version ?? "—"}
       </span>
       <span className="text-body-sm text-muted">{node.country_code ?? "—"}</span>
-      <span className="text-body-sm text-text">{node.risk_level ?? "—"}</span>
-      {showCves ? (
+      {gated ? (
+        <span className="text-body-sm text-text">{node.risk_level ?? "—"}</span>
+      ) : null}
+      {gated ? (
         <span
           className={cn(
             "text-body-sm",
@@ -242,10 +251,11 @@ export interface NodeTableProps {
   initialSortDir?: SortDir;
   /** Filters lifted from the QueryBarController — merged into the useNodes params. */
   filters?: ExplorerFilters;
-  /** IP currently shown in the drawer. The matching row gets the selected border. */
-  selectedIp?: string | null;
-  /** Click on any row → fired with that node's IP. */
-  onSelectNode?: (ip: string) => void;
+  /** Id of the node open in the drawer; that row gets the selected border.
+   *  Rows are (ip, port), so selection is by id, never by IP (#128). */
+  selectedId?: number | null;
+  /** Click on any row → fired with that node. */
+  onSelectNode?: (node: NodeOut) => void;
   /** Windows behind the STALE pill (from `/stats` → `fresh_rule`). */
   freshRule?: FreshRule;
 }
@@ -330,14 +340,14 @@ export function NodeTable(props: NodeTableProps = {}) {
   const [page, setPage] = useState<number>(1);
   const [pageSize, setPageSize] = useState<PageSize>(DEFAULT_PAGE_SIZE);
 
-  // The CVES column and cve_count sort are gated behind the risk token; the
-  // public view renders neither.
+  // The RISK and CVES columns and their sorts are gated behind the risk
+  // token; the public view renders neither.
   const gated = useRiskToken() !== null;
   const columns = gated ? COLUMNS : PUBLIC_COLUMNS;
   const gridTemplate = gated ? GRID_TEMPLATE : GRID_TEMPLATE_PUBLIC;
   // If the token is cleared while sorting by the gated column, fall back to
   // the default sort — otherwise the backend would 401 the request.
-  if (!gated && sortBy === "cve_count") {
+  if (!gated && GATED_SORT_KEYS.has(sortBy)) {
     setSortBy("last_seen");
     setSortDir("desc");
   }
@@ -428,9 +438,9 @@ export function NodeTable(props: NodeTableProps = {}) {
                 <NodeRow
                   key={n.id}
                   node={n}
-                  selected={props.selectedIp === n.ip}
-                  onSelect={() => props.onSelectNode?.(n.ip)}
-                  showCves={gated}
+                  selected={props.selectedId === n.id}
+                  onSelect={() => props.onSelectNode?.(n)}
+                  gated={gated}
                   gridTemplate={gridTemplate}
                   freshRule={props.freshRule ?? DEFAULT_FRESH_RULE}
                 />
