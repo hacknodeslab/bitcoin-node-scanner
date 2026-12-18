@@ -92,9 +92,12 @@ def _reset_refresh_states() -> None:
 class NVDService:
     """Manages fetching and caching of Bitcoin CVE data from NVD."""
 
-    def __init__(self, session: Session):
+    def __init__(self, session: Session, ttl_hours: Optional[float] = None):
+        """``ttl_hours`` overrides ``NVD_CACHE_TTL_HOURS`` (the daily ingestion
+        passes a shorter age so a run a few minutes "early" still refreshes)."""
         self._session = session
-        ttl_hours = int(os.getenv("NVD_CACHE_TTL_HOURS", str(_DEFAULT_TTL_HOURS)))
+        if ttl_hours is None:
+            ttl_hours = int(os.getenv("NVD_CACHE_TTL_HOURS", str(_DEFAULT_TTL_HOURS)))
         self._ttl = timedelta(hours=ttl_hours)
         cooldown_raw = os.getenv(
             "NVD_REFRESH_FAILURE_COOLDOWN_SECONDS",

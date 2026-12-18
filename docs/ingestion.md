@@ -2,9 +2,13 @@
 
 The production CT ingests data on timers instead of manual runs. Chain per
 daily run: fetch alt-bitnodes snapshot union → Shodan `--ips` scan →
-db-import → db-reclassify → db-link-cves → enrich-geo → db-enrich-ips →
-freshness report. Weekly: GeoLite2 download + re-enrich + guaranteed NVD
-refresh. db-reclassify recomputes `risk_level` / `has_exposed_rpc` on stored
+db-import → db-reclassify → refresh-cves → db-link-cves → enrich-geo →
+db-enrich-ips → freshness report. refresh-cves updates the CVE catalog (NVD +
+bitcoincore.org advisories) when it is older than 12 h — one NVD request per
+run, far below the API rate limit — and is non-fatal: on an NVD outage the
+cached catalog stays and links are built on it. The public API only serves
+the cached catalog; it never refreshes on a read. Weekly: GeoLite2 download +
+re-enrich + NVD refresh (default 24 h TTL). db-reclassify recomputes `risk_level` / `has_exposed_rpc` on stored
 nodes with the current rules, so a rule change repairs old nodes without a
 rescan (no-op when nothing changed); run `db-reclassify --dry-run` to see
 before/after counts without writing.

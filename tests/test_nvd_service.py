@@ -85,6 +85,21 @@ class TestNVDServiceCache:
         # The upserted entry should now be present
         assert any(e.cve_id == "CVE-2023-NEW" for e in result)
 
+    def test_ttl_hours_overrides_env(self, db_session, monkeypatch):
+        """An explicit ttl_hours wins over NVD_CACHE_TTL_HOURS (daily ingestion
+        refreshes a catalog that is 13 h old even with the 24 h default)."""
+        monkeypatch.setenv("NVD_CACHE_TTL_HOURS", "24")
+        old_time = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=13)
+        db_session.add(_sample_cve_entry(fetched_at=old_time))
+        db_session.commit()
+
+        with patch("src.nvd.service.NVDClient") as MockClient:
+            MockClient.return_value.fetch_bitcoin_cves.return_value = _mock_client_entries()
+            NVDService(db_session).get_vulnerabilities()
+            MockClient.return_value.fetch_bitcoin_cves.assert_not_called()
+            NVDService(db_session, ttl_hours=12).get_vulnerabilities()
+            MockClient.return_value.fetch_bitcoin_cves.assert_called_once()
+
     def test_empty_cache_triggers_fetch(self, db_session):
         """When cache is empty, NVD API must be called before returning."""
         with patch("src.nvd.service.NVDClient") as MockClient:
