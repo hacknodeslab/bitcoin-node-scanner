@@ -13,6 +13,7 @@ WorkingDirectory=/home/deploy/bitcoin-node-scanner
 EnvironmentFile=/home/deploy/bitcoin-node-scanner/.env
 ExecStart=/home/deploy/bitcoin-node-scanner/venv/bin/python scripts/run_ingestion.py
 # A full --ips run (~2.7k hosts at ~1 req/s) takes about an hour.
-TimeoutStartSec=3h
+# + up to 30min waiting for the geoip job's lock (--lock-wait-minutes).
+TimeoutStartSec=3h30min
 StandardOutput=journal
 StandardError=journal
