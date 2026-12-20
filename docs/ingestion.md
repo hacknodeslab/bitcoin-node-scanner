@@ -37,7 +37,11 @@ Units live in `scripts/systemd/`:
 
 - `bitcoin-scanner-ingest.{service,timer}` — daily 04:17, runs the orchestrator.
 - `bitcoin-scanner-geoip.{service,timer}` — weekly Sun 05:23, runs
-  `scripts/download_geoip_dbs.sh` + `enrich-geo` + `scripts/refresh_nvd.py`.
+  `scripts/download_geoip_dbs.sh` + `enrich-geo` + `scripts/refresh_nvd.py`
+  under `flock --wait` on the orchestrator's `output/logs/.ingestion.lock`.
+  SQLite allows a single writer: on 2026-12-20 a long ingestion was still
+  running at 05:23 and `db-enrich-ips` + `daily-snapshot` failed with
+  `database is locked`. The geoip job now waits (up to 3h) instead.
 
 Apply on the CT (same pattern as the existing services):
 
