@@ -20,12 +20,16 @@ const NAV_LINKS = [
 export function TopNav({ current }: { current?: "explorer" | "vulnerabilities" | "trends" | "nostr" }) {
   return (
     <header
-      className="flex items-center justify-between px-[14px] py-[10px] border-b border-border"
+      className="flex flex-wrap items-center justify-between gap-x-[16px] gap-y-[8px] px-[14px] py-[10px] border-b border-border"
       data-testid="top-nav"
     >
-      <div className="flex items-center gap-[16px]">
+      <div className="flex flex-wrap items-center gap-x-[16px] gap-y-[8px]">
         <Brand />
-        <nav className="flex items-center gap-[12px] text-meta" data-testid="top-nav-links">
+        <nav
+          aria-label="Primary"
+          className="flex flex-wrap items-center gap-x-[12px] gap-y-[6px] text-meta"
+          data-testid="top-nav-links"
+        >
           {NAV_LINKS.map((l) => (
             <Link
               key={l.key}

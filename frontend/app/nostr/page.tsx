@@ -1,4 +1,5 @@
 import { TopNav } from "@/components/explorer/TopNav";
+import { PageShell } from "@/components/ui/PageShell";
 import { NostrView } from "@/components/nostr/NostrView";
 
 /**
@@ -8,9 +9,9 @@ import { NostrView } from "@/components/nostr/NostrView";
  */
 export default function NostrPage() {
   return (
-    <div className="h-[100dvh] flex flex-col">
+    <PageShell>
       <TopNav current="nostr" />
       <NostrView />
-    </div>
+    </PageShell>
   );
 }
