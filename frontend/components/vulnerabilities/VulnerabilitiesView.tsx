@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import { Glyph } from "@/components/ui/Glyph";
 import { Pagination } from "@/components/ui/Pagination";
 import { Pill, type CveSeverity } from "@/components/ui/Pill";
+import { ResponsiveTableShell } from "@/components/ui/ResponsiveTableShell";
 import { TableExpandedRow, TableRow } from "@/components/ui/TableRow";
 import { useAffectedNodes, useVulnerabilities } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
@@ -276,109 +277,111 @@ export function VulnerabilitiesView(props: VulnerabilitiesViewProps = {}) {
 
   return (
     <main className="flex-1 min-h-0 flex flex-col" data-testid="vulnerabilities-view">
-      <div
-        className={cn(
-          "grid gap-[14px] px-[14px] py-[9px] border-b border-border",
-          GRID_TEMPLATE,
-        )}
-      >
-        {COLUMNS.map((col) => (
-          <HeaderCell
-            key={col.key}
-            col={col}
-            sortBy={sortBy}
-            sortDir={sortDir}
-            onSort={handleSort}
-          />
-        ))}
-      </div>
+      <ResponsiveTableShell minWidthClassName="min-w-[720px]" label="Vulnerabilities table">
+        <div
+          className={cn(
+            "grid gap-[14px] px-[14px] py-[9px] border-b border-border",
+            GRID_TEMPLATE,
+          )}
+        >
+          {COLUMNS.map((col) => (
+            <HeaderCell
+              key={col.key}
+              col={col}
+              sortBy={sortBy}
+              sortDir={sortDir}
+              onSort={handleSort}
+            />
+          ))}
+        </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto" data-testid="vulnerabilities-body">
-        {error ? (
-          <TableRow>
-            <span role="alert" className="text-body-sm text-alert">
-              · CVE catalog failed to load
-            </span>
-          </TableRow>
-        ) : isLoading || !pageItems ? (
-          <TableRow>
-            <span className="text-body-sm text-muted">· loading CVEs…</span>
-          </TableRow>
-        ) : pageItems.length === 0 ? (
-          <TableRow>
-            <span className="text-body-sm text-muted">· no CVEs in the catalog</span>
-          </TableRow>
-        ) : (
-          pageItems.map((e) => {
-            const isOpen = expanded === e.cve_id;
-            return (
-              <div key={e.cve_id}>
-                <TableRow
-                  onClick={() => setExpanded(isOpen ? null : e.cve_id)}
-                  selected={isOpen}
-                  className={cn("cursor-pointer", `grid ${GRID_TEMPLATE} gap-[14px]`)}
-                  data-testid={`cve-row-${e.cve_id}`}
-                >
-                  <span className="flex items-center">{severityPill(e.severity)}</span>
-                  <span className="flex items-center gap-[6px] text-body-sm">
-                    <Glyph
-                      name="chevron"
-                      className={cn("text-dim", isOpen ? "rotate-90" : "")}
-                    />
-                    {/* Advisory-sourced CVEs may have no NVD entry yet — link
-                        the advisory, which always has content. */}
-                    <a
-                      href={e.advisory_url ?? nvdHref(e.cve_id)}
-                      target="_blank"
-                      rel="noreferrer"
-                      onClick={(ev) => ev.stopPropagation()}
-                      className="hover:text-text"
-                      data-testid={`cve-link-${e.cve_id}`}
-                    >
-                      {e.cve_id}
-                    </a>
-                    {isSyntheticId(e.cve_id) && (
-                      <span
-                        className="text-meta text-dim uppercase tracking-[0.3px]"
-                        title="Bitcoin Core security advisory with no CVE assigned. The id is ours; the advisory page on bitcoincore.org describes the issue."
-                        data-testid={`cve-no-cve-${e.cve_id}`}
-                      >
-                        no CVE
-                      </span>
-                    )}
-                    {e.advisory_url && e.source === "both" && (
+        <div className="flex-1 min-h-0 overflow-y-auto" data-testid="vulnerabilities-body">
+          {error ? (
+            <TableRow>
+              <span role="alert" className="text-body-sm text-alert">
+                · CVE catalog failed to load
+              </span>
+            </TableRow>
+          ) : isLoading || !pageItems ? (
+            <TableRow>
+              <span className="text-body-sm text-muted">· loading CVEs…</span>
+            </TableRow>
+          ) : pageItems.length === 0 ? (
+            <TableRow>
+              <span className="text-body-sm text-muted">· no CVEs in the catalog</span>
+            </TableRow>
+          ) : (
+            pageItems.map((e) => {
+              const isOpen = expanded === e.cve_id;
+              return (
+                <div key={e.cve_id}>
+                  <TableRow
+                    onClick={() => setExpanded(isOpen ? null : e.cve_id)}
+                    selected={isOpen}
+                    className={cn("cursor-pointer", `grid ${GRID_TEMPLATE} gap-[14px]`)}
+                    data-testid={`cve-row-${e.cve_id}`}
+                  >
+                    <span className="flex items-center">{severityPill(e.severity)}</span>
+                    <span className="flex items-center gap-[6px] text-body-sm">
+                      <Glyph
+                        name="chevron"
+                        className={cn("text-dim", isOpen ? "rotate-90" : "")}
+                      />
+                      {/* Advisory-sourced CVEs may have no NVD entry yet — link
+                          the advisory, which always has content. */}
                       <a
-                        href={nvdHref(e.cve_id)}
+                        href={e.advisory_url ?? nvdHref(e.cve_id)}
                         target="_blank"
                         rel="noreferrer"
                         onClick={(ev) => ev.stopPropagation()}
-                        className="text-meta text-dim hover:text-text"
-                        data-testid={`cve-nvd-link-${e.cve_id}`}
+                        className="hover:text-text"
+                        data-testid={`cve-link-${e.cve_id}`}
                       >
-                        nvd ↗
+                        {e.cve_id}
                       </a>
-                    )}
-                  </span>
-                  <span className="text-body-sm text-text">
-                    {e.cvss_score !== null ? e.cvss_score.toFixed(1) : "—"}
-                  </span>
-                  <span className="text-body-sm text-text-dim">{formatDate(e.published)}</span>
-                  <span className="text-body-sm text-text-dim truncate">
-                    {affectedVersionsLabel(e.affected_versions)}
-                  </span>
-                  <span className="text-body-sm text-text">{e.affected_node_count}</span>
-                </TableRow>
-                {isOpen ? (
-                  <TableExpandedRow state={SEVERITY_RANK[e.severity?.toUpperCase() ?? ""] >= 3 ? "alert" : "warn"}>
-                    <CveDetails entry={e} />
-                    <AffectedNodesPanel cveId={e.cve_id} />
-                  </TableExpandedRow>
-                ) : null}
-              </div>
-            );
-          })
-        )}
-      </div>
+                      {isSyntheticId(e.cve_id) && (
+                        <span
+                          className="text-meta text-dim uppercase tracking-[0.3px]"
+                          title="Bitcoin Core security advisory with no CVE assigned. The id is ours; the advisory page on bitcoincore.org describes the issue."
+                          data-testid={`cve-no-cve-${e.cve_id}`}
+                        >
+                          no CVE
+                        </span>
+                      )}
+                      {e.advisory_url && e.source === "both" && (
+                        <a
+                          href={nvdHref(e.cve_id)}
+                          target="_blank"
+                          rel="noreferrer"
+                          onClick={(ev) => ev.stopPropagation()}
+                          className="text-meta text-dim hover:text-text"
+                          data-testid={`cve-nvd-link-${e.cve_id}`}
+                        >
+                          nvd ↗
+                        </a>
+                      )}
+                    </span>
+                    <span className="text-body-sm text-text">
+                      {e.cvss_score !== null ? e.cvss_score.toFixed(1) : "—"}
+                    </span>
+                    <span className="text-body-sm text-text-dim">{formatDate(e.published)}</span>
+                    <span className="text-body-sm text-text-dim truncate">
+                      {affectedVersionsLabel(e.affected_versions)}
+                    </span>
+                    <span className="text-body-sm text-text">{e.affected_node_count}</span>
+                  </TableRow>
+                  {isOpen ? (
+                    <TableExpandedRow state={SEVERITY_RANK[e.severity?.toUpperCase() ?? ""] >= 3 ? "alert" : "warn"}>
+                      <CveDetails entry={e} />
+                      <AffectedNodesPanel cveId={e.cve_id} />
+                    </TableExpandedRow>
+                  ) : null}
+                </div>
+              );
+            })
+          )}
+        </div>
+      </ResponsiveTableShell>
 
       {!hasInjected && total > 0 ? (
         <Pagination

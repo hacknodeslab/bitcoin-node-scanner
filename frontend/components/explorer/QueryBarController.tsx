@@ -60,9 +60,9 @@ export function QueryBarController({
           placeholder="risk=critical exposed=true · or paste an IP ↵ to apply"
           aria-label="filter query"
           data-testid="query-bar-input"
-          className="text-text placeholder:text-dim text-body-sm flex-1 outline-hidden"
+          className="text-text placeholder:text-dim text-body-sm flex-1 min-w-0 outline-hidden"
         />
-        <span className="text-meta text-dim">↵ apply</span>
+        <span className="text-meta text-dim shrink-0">↵ apply</span>
       </form>
 
       {value.trim() ? (
