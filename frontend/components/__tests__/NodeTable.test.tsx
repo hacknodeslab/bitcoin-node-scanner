@@ -262,6 +262,39 @@ describe("NodeTable", () => {
     expect(onSelectNode).toHaveBeenCalledWith(NODE_EXPOSED);
   });
 
+  it("exposes a native button trigger per node row with accessible name and aria-expanded", () => {
+    const onSelectNode = vi.fn();
+    render(
+      <NodeTable
+        nodes={[NODE_LOW, NODE_EXPOSED]}
+        selectedId={NODE_EXPOSED.id}
+        onSelectNode={onSelectNode}
+      />,
+    );
+
+    const lowBtn = screen.getByRole("button", { name: "Inspect node 1.1.1.1:8333" });
+    const exposedBtn = screen.getByRole("button", { name: "Inspect node 2.2.2.2:8332" });
+    expect(lowBtn.tagName).toBe("BUTTON");
+    expect(lowBtn.getAttribute("type")).toBe("button");
+    expect(lowBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(exposedBtn.getAttribute("aria-expanded")).toBe("true");
+
+    // Clicking the trigger fires onSelectNode exactly once (no double-fire from row delegation).
+    fireEvent.click(lowBtn);
+    expect(onSelectNode).toHaveBeenCalledTimes(1);
+    expect(onSelectNode).toHaveBeenCalledWith(NODE_LOW);
+  });
+
+  it("empty and error status rows remain non-interactive with no row buttons", () => {
+    const { rerender } = render(<NodeTable nodes={[]} />);
+    const body = screen.getByTestId("node-table-body");
+    expect(body.querySelector("button")).toBeNull();
+    expect(body.querySelector("[tabindex]")).toBeNull();
+
+    rerender(<NodeTable error={new Error("boom")} />);
+    expect(screen.getByTestId("node-table-body").querySelector("button")).toBeNull();
+  });
+
   it("selectedId marks only that row, not other ports of the same IP (#128)", () => {
     const otherPort: NodeOut = { ...NODE_LOW, id: 99, port: 50001 };
     render(<NodeTable nodes={[NODE_LOW, otherPort]} selectedId={99} />);
