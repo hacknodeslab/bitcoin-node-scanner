@@ -65,7 +65,7 @@ Invoke pytest with `--cov=scripts.full_db_scan --cov-report=term-missing`. Becau
 ## Risks / Trade-offs
 
 - **Duplicate `except shodan.APIError` block (lines 183-184)**: the second `except` is unreachable (the first catches it). Tests cannot cover it. → Accept the dead line; 80% threshold is still reachable. Surface this in Open Questions as a follow-up cleanup rather than fixing it in this change (which is test-only).
-- **Hardcoded fallback API key in `API_KEY = os.getenv("SHODAN_API_KEY", "9Tk6l4k6...")`**: constants are module-level and evaluated at import. → Tests never exercise the real network, so the literal never matters, but the secret-looking string should be flagged to the user as a separate concern (not part of this change).
+- **Hardcoded fallback API key in `API_KEY = os.getenv("SHODAN_API_KEY", "<REDACTED>")`**: constants are module-level and evaluated at import. → Tests never exercise the real network, so the literal never matters, but the secret-looking string should be flagged to the user as a separate concern (not part of this change).
 - **Module-level side effect risk**: `API_KEY` and `QUERY` are module globals read inside `main()`. Tests that need to override them use `monkeypatch.setattr(full_db_scan, "QUERY", "...")` rather than re-importing.
 - **Pagination-loop complexity**: the retry/terminate branches are the most fragile test area. → Use explicit page-numbered side-effect functions (not `side_effect=[...]` lists) so each test clearly documents which page raises which error.
 
