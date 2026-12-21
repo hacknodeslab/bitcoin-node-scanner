@@ -71,7 +71,7 @@ export function ExplorerFooter(props: ExplorerFooterProps = {}) {
       data-testid="explorer-footer"
     >
       {/* Top row: kbd hints + optional watched job status. */}
-      <div className="flex items-center gap-[14px] px-[14px] py-[8px]" data-testid="footer-actions">
+      <div className="flex flex-wrap items-center gap-x-[14px] gap-y-[4px] px-[14px] py-[8px]" data-testid="footer-actions">
         <span className="flex items-center gap-[4px]">
           <span className="text-dim">/</span>
           <span>focus query</span>
@@ -99,7 +99,7 @@ export function ExplorerFooter(props: ExplorerFooterProps = {}) {
         className="flex flex-col sm:flex-row sm:items-center gap-[6px] sm:gap-[14px] px-[14px] py-[6px] border-t border-border text-dim"
         data-testid="footer-meta"
       >
-        <span data-testid="footer-sources" className="flex items-center gap-[10px]">
+        <span data-testid="footer-sources" className="flex flex-wrap items-center gap-x-[10px] gap-y-[6px]">
           <span className="text-dim">sources</span>
           <a
             href="https://www.shodan.io"

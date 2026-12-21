@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { TopNav } from "@/components/explorer/TopNav";
 import { Explorer } from "@/components/explorer/Explorer";
+import { PageShell } from "@/components/ui/PageShell";
 
 /**
  * Explorer view. The page is a server component composing the static top
@@ -14,17 +15,14 @@ import { Explorer } from "@/components/explorer/Explorer";
  * ExplorerFooter (`useScanJob`) + CommandPaletteRoot (⌘K listener).
  */
 export default function ExplorerPage() {
-  // h-[100dvh] (not min-h-screen) so the explorer fits the viewport: the
-  // table region scrolls internally and the footer stays pinned. `min-h-0`
-  // on flex children that should shrink is applied inside Explorer.
   return (
-    <div className="h-[100dvh] flex flex-col">
+    <PageShell>
       <TopNav current="explorer" />
       {/* Explorer reads `?ip=` via useSearchParams, which Next.js requires
           to live inside a Suspense boundary so prerendering can bail out. */}
       <Suspense fallback={null}>
         <Explorer />
       </Suspense>
-    </div>
+    </PageShell>
   );
 }

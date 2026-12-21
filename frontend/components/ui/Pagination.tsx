@@ -42,7 +42,7 @@ export function Pagination({
   return (
     <div
       data-testid="pagination"
-      className="flex items-center gap-[14px] px-[14px] py-[8px] border-t border-border text-meta text-muted"
+      className="flex flex-wrap items-center gap-x-[14px] gap-y-[6px] px-[14px] py-[8px] border-t border-border text-meta text-muted"
     >
       <button
         type="button"

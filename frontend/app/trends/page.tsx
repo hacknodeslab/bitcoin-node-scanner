@@ -1,4 +1,5 @@
 import { TopNav } from "@/components/explorer/TopNav";
+import { PageShell } from "@/components/ui/PageShell";
 import { TrendsView } from "@/components/trends/TrendsView";
 
 /**
@@ -8,9 +9,9 @@ import { TrendsView } from "@/components/trends/TrendsView";
  */
 export default function TrendsPage() {
   return (
-    <div className="h-[100dvh] flex flex-col">
+    <PageShell>
       <TopNav current="trends" />
       <TrendsView />
-    </div>
+    </PageShell>
   );
 }

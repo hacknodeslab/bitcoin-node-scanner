@@ -1,4 +1,5 @@
 import { TopNav } from "@/components/explorer/TopNav";
+import { PageShell } from "@/components/ui/PageShell";
 import { VulnerabilitiesView } from "@/components/vulnerabilities/VulnerabilitiesView";
 
 /**
@@ -8,9 +9,9 @@ import { VulnerabilitiesView } from "@/components/vulnerabilities/Vulnerabilitie
  */
 export default function VulnerabilitiesPage() {
   return (
-    <div className="h-[100dvh] flex flex-col">
+    <PageShell>
       <TopNav current="vulnerabilities" />
       <VulnerabilitiesView />
-    </div>
+    </PageShell>
   );
 }

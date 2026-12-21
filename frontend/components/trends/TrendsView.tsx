@@ -415,11 +415,11 @@ function CveExposureCard() {
             : undefined
       }
       actions={
-        <div className="flex items-center gap-[8px]">
+        <div className="flex flex-wrap items-center gap-x-[8px] gap-y-[6px]">
           <select
             aria-label="split lines by"
             data-testid="cve-split"
-            className="bg-surface-2 border border-border text-text text-meta px-[6px] py-[2px]"
+            className="bg-surface-2 border border-border text-text text-meta px-[6px] py-[2px] max-w-full"
             value={split}
             onChange={(e) => setSplitParam(e.target.value === "impl" ? "impl" : null)}
           >
@@ -432,7 +432,7 @@ function CveExposureCard() {
           <select
             id="cve-select"
             data-testid="cve-select"
-            className="bg-surface-2 border border-border text-text text-meta px-[6px] py-[2px]"
+            className="bg-surface-2 border border-border text-text text-meta px-[6px] py-[2px] max-w-full"
             value={cve ?? ""}
             onChange={(e) => setUrlCve(e.target.value)}
           >
@@ -486,8 +486,8 @@ function CveExposureCard() {
             </div>
           )}
         </div>
-        <div className="text-meta text-dim text-right">
-          <div className="flex items-center justify-end gap-[8px]">
+        <div className="text-meta text-dim sm:text-right max-w-full">
+          <div className="flex flex-wrap items-center sm:justify-end gap-x-[8px] gap-y-[6px]">
             {severity && <Pill kind="CVE" severity={severity} />}
             {catalogItem && (
               <span className="uppercase" data-testid="cve-severity">

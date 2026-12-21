@@ -90,10 +90,17 @@ export function StatsStrip(props: StatsStripProps = {}) {
   if (!data || props.loading) {
     const placeholders = ["TOTAL", "EXPOSED", "STALE", "TOR", "OK"];
     return (
-      <div className="grid grid-cols-5 gap-[1px] bg-border" data-testid="stats-strip-loading">
-        {placeholders.map((label) => (
-          <div key={label} data-testid={`stat-tile-${label}`}>
-            <StatTile label={label} value="…" />
+      <div
+        className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-[1px] bg-border"
+        data-testid="stats-strip-loading"
+      >
+        {placeholders.map((label, i) => (
+          <div
+            key={label}
+            data-testid={`stat-tile-${label}`}
+            className={i === placeholders.length - 1 ? "col-span-2 sm:col-span-1" : undefined}
+          >
+            <StatTile label={label} value="…" className="h-full" />
           </div>
         ))}
       </div>
@@ -107,8 +114,8 @@ export function StatsStrip(props: StatsStripProps = {}) {
     (data.commit ? ` · build ${data.commit}` : "");
   return (
     <section aria-label="Stats strip">
-      <div className="grid grid-cols-5 gap-[1px] bg-border">
-        {tiles.map((t) =>
+      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-[1px] bg-border">
+        {tiles.map((t, i) =>
           t.key === "STALE" && toggle ? (
             <button
               key={t.key}
@@ -119,11 +126,20 @@ export function StatsStrip(props: StatsStripProps = {}) {
               title={data.scope === "fresh" ? "Show all nodes" : "Show fresh nodes only"}
               className="text-left cursor-pointer"
             >
-              <StatTile label={t.label} value={t.value} hint={t.hint} className="hover:bg-surface" />
+              <StatTile
+                label={t.label}
+                value={t.value}
+                hint={t.hint}
+                className="h-full hover:bg-surface"
+              />
             </button>
           ) : (
-            <div key={t.key} data-testid={`stat-tile-${t.key}`}>
-              <StatTile label={t.label} value={t.value} hint={t.hint} />
+            <div
+              key={t.key}
+              data-testid={`stat-tile-${t.key}`}
+              className={i === tiles.length - 1 ? "col-span-2 sm:col-span-1" : undefined}
+            >
+              <StatTile label={t.label} value={t.value} hint={t.hint} className="h-full" />
             </div>
           ),
         )}
