@@ -377,7 +377,9 @@ describe("NodeTable pagination (live SWR)", () => {
     fetchMock.mockResolvedValue(makeListResponse(new Array(25).fill({}), 200));
     render(<FreshSWR><NodeTable /></FreshSWR>);
     await waitForLastFetchUrl((u) => u.searchParams.get("limit") === "25");
-    fireEvent.change(screen.getByTestId("pagination-page-size"), { target: { value: "100" } });
+    const select = screen.getByLabelText("Rows per page");
+    expect(select.getAttribute("data-testid")).toBe("pagination-page-size");
+    fireEvent.change(select, { target: { value: "100" } });
     const url = await waitForLastFetchUrl((u) => u.searchParams.get("limit") === "100");
     expect(url.searchParams.get("offset")).toBe("0");
   });

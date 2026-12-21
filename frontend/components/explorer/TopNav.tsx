@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Brand } from "@/components/brand/Brand";
-import { Glyph } from "@/components/ui/Glyph";
 import { cn } from "@/lib/utils";
+import { CommandPaletteTrigger } from "./CommandPaletteTrigger";
 import { ThemeToggle } from "./ThemeToggle";
 
 const NAV_LINKS = [
@@ -42,12 +42,7 @@ export function TopNav({ current }: { current?: "explorer" | "vulnerabilities" |
         </nav>
       </div>
       <ThemeToggle />
-      <div className="flex items-center gap-[6px] text-meta text-muted">
-        <Glyph name="cmd" />
-        <span>K</span>
-        <span className="text-dim">·</span>
-        <span>palette</span>
-      </div>
+      <CommandPaletteTrigger disabled={Boolean(current && current !== "explorer")} />
     </header>
   );
 }

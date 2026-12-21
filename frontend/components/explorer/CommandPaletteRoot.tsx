@@ -11,6 +11,7 @@ import {
 import { COMMAND_SPECS, type CommandSpec } from "@/lib/commands";
 import { clearRiskToken, getRiskToken, setRiskToken, validateRiskToken } from "@/lib/risk-token";
 import { cn } from "@/lib/utils";
+import { OPEN_COMMAND_PALETTE_EVENT } from "./CommandPaletteTrigger";
 import { useExplorerCommands } from "./explorer-context";
 
 const GROUP_ORDER = ["SCAN", "STATS", "NODES", "VULNERABILITIES", "RISK", "NAV"] as const;
@@ -42,6 +43,13 @@ export function CommandPaletteRoot() {
   const [notice, setNotice] = useState<PaletteNotice | null>(null);
   const cmds = useExplorerCommands();
   const router = useRouter();
+
+  // Open when the TopNav CommandPaletteTrigger button is activated.
+  useEffect(() => {
+    const onOpen = () => setOpen(true);
+    window.addEventListener(OPEN_COMMAND_PALETTE_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_COMMAND_PALETTE_EVENT, onOpen);
+  }, []);
 
   // Transient result line (token validation, filter clears) — the palette
   // closes on submit, so feedback surfaces as a small floating note instead.
