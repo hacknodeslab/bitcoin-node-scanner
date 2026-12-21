@@ -5,6 +5,7 @@ import { useNodes } from "@/lib/hooks";
 import { useRiskToken } from "@/lib/risk-token";
 import { Glyph } from "@/components/ui/Glyph";
 import { Pill, type CveSeverity } from "@/components/ui/Pill";
+import { ResponsiveTableShell } from "@/components/ui/ResponsiveTableShell";
 import { TableRow, TableRowTrigger } from "@/components/ui/TableRow";
 import { cn } from "@/lib/utils";
 import { formatEndpoint } from "@/lib/visited-nodes";
@@ -298,7 +299,7 @@ function Pagination({
   return (
     <div
       data-testid="pagination"
-      className="flex items-center gap-[14px] px-[14px] py-[8px] border-t border-border text-meta text-muted"
+      className="flex flex-wrap items-center gap-x-[14px] gap-y-[6px] px-[14px] py-[8px] border-t border-border text-meta text-muted"
     >
       <button
         type="button"
@@ -407,56 +408,54 @@ export function NodeTable(props: NodeTableProps = {}) {
       {/* Shared horizontal scroll: header and rows move together on narrow
           screens; min width = fixed tracks (610px) + gaps (84px) + padding
           (28px). */}
-      <div className="flex-1 min-h-0 overflow-x-auto flex flex-col">
-        <div className="w-full min-w-[722px] flex flex-col flex-1 min-h-0">
-          <div
-            className={cn(
-              "grid gap-[14px] px-[14px] py-[9px] border-b border-border",
-              gridTemplate,
-            )}
-          >
-            {columns.map((col) => (
-              <HeaderCell
-                key={col.key}
-                col={col}
-                sortBy={sortBy}
-                sortDir={sortDir}
-                onSort={handleSort}
-              />
-            ))}
-          </div>
-
-          <div className="flex-1 min-h-0 overflow-y-auto" data-testid="node-table-body">
-            {error ? (
-              <TableRow>
-                <span role="alert" className="text-body-sm text-alert">
-                  · nodes failed to load
-                </span>
-              </TableRow>
-            ) : isLoading || !nodes ? (
-              <TableRow>
-                <span className="text-body-sm text-muted">· loading nodes…</span>
-              </TableRow>
-            ) : nodes.length === 0 ? (
-              <TableRow>
-                <span className="text-body-sm text-muted">· no nodes match the current filters</span>
-              </TableRow>
-            ) : (
-              nodes.map((n) => (
-                <NodeRow
-                  key={n.id}
-                  node={n}
-                  selected={props.selectedId === n.id}
-                  onSelect={() => props.onSelectNode?.(n)}
-                  gated={gated}
-                  gridTemplate={gridTemplate}
-                  freshRule={props.freshRule ?? DEFAULT_FRESH_RULE}
-                />
-              ))
-            )}
-          </div>
+      <ResponsiveTableShell minWidthClassName="min-w-[722px]" label="Nodes table">
+        <div
+          className={cn(
+            "grid gap-[14px] px-[14px] py-[9px] border-b border-border",
+            gridTemplate,
+          )}
+        >
+          {columns.map((col) => (
+            <HeaderCell
+              key={col.key}
+              col={col}
+              sortBy={sortBy}
+              sortDir={sortDir}
+              onSort={handleSort}
+            />
+          ))}
         </div>
-      </div>
+
+        <div className="flex-1 min-h-0 overflow-y-auto" data-testid="node-table-body">
+          {error ? (
+            <TableRow>
+              <span role="alert" className="text-body-sm text-alert">
+                · nodes failed to load
+              </span>
+            </TableRow>
+          ) : isLoading || !nodes ? (
+            <TableRow>
+              <span className="text-body-sm text-muted">· loading nodes…</span>
+            </TableRow>
+          ) : nodes.length === 0 ? (
+            <TableRow>
+              <span className="text-body-sm text-muted">· no nodes match the current filters</span>
+            </TableRow>
+          ) : (
+            nodes.map((n) => (
+              <NodeRow
+                key={n.id}
+                node={n}
+                selected={props.selectedId === n.id}
+                onSelect={() => props.onSelectNode?.(n)}
+                gated={gated}
+                gridTemplate={gridTemplate}
+                freshRule={props.freshRule ?? DEFAULT_FRESH_RULE}
+              />
+            ))
+          )}
+        </div>
+      </ResponsiveTableShell>
 
       {!hasInjected ? (
         <Pagination

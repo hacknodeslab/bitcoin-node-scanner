@@ -49,20 +49,23 @@ export function Drawer({
         <DialogPrimitive.Content
           className={cn(
             "fixed z-50 inset-y-0 right-0 w-full max-w-[1200px]",
-            "bg-bg border-l border-border outline-hidden flex",
+            "bg-bg md:border-l border-border outline-hidden flex flex-col md:flex-row",
             className,
           )}
         >
           {sliverItems && sliverItems.length > 0 ? (
-            <aside className="w-[180px] min-w-0 overflow-hidden border-r border-border shrink-0 opacity-100">
+            <aside className="w-full md:w-[180px] min-w-0 overflow-hidden border-b md:border-b-0 md:border-r border-border shrink-0 opacity-100">
               <div className="px-[12px] py-[8px] text-label uppercase text-dim border-b border-border tracking-[0.6px]">
                 {sliverLabel}
               </div>
-              <ul>
+              <ul className="flex flex-row md:flex-col overflow-x-auto md:overflow-x-visible">
                 {sliverItems.map((item) => {
                   const fullLabel = item.ariaLabel ?? item.label;
                   return (
-                    <li key={item.id} className="border-b border-border-dim">
+                    <li
+                      key={item.id}
+                      className="border-r md:border-r-0 md:border-b border-border-dim shrink-0 md:shrink max-w-[200px] md:max-w-none"
+                    >
                       <button
                         type="button"
                         onClick={item.onActivate}
@@ -75,8 +78,8 @@ export function Drawer({
                           "block w-full text-left px-[12px] py-[8px] cursor-pointer text-body-sm truncate",
                           "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-text focus-visible:opacity-100",
                           item.active
-                            ? // Active row: full opacity, surface bg, 2px primary left border.
-                              "opacity-100 bg-surface border-l-2 border-l-primary text-text"
+                            ? // Active row: full opacity, surface bg, 2px primary border.
+                              "opacity-100 bg-surface border-b-2 md:border-b-0 md:border-l-2 border-b-primary md:border-l-primary text-text"
                             : "opacity-[0.45] text-muted",
                         )}
                       >
@@ -88,7 +91,7 @@ export function Drawer({
               </ul>
             </aside>
           ) : null}
-          <div className="flex-1 min-w-0 flex flex-col">{children}</div>
+          <div className="flex-1 min-w-0 min-h-0 flex flex-col">{children}</div>
         </DialogPrimitive.Content>
       </DialogPortal>
     </DialogPrimitive.Root>

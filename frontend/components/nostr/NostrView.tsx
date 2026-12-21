@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { Pagination } from "@/components/ui/Pagination";
 import { Pill } from "@/components/ui/Pill";
+import { ResponsiveTableShell } from "@/components/ui/ResponsiveTableShell";
 import { StatTile } from "@/components/ui/StatTile";
 import { TableRow } from "@/components/ui/TableRow";
 import { useNostrRelays, useNostrStats } from "@/lib/hooks";
@@ -34,12 +35,12 @@ function SummaryCards({ stats }: { stats: NostrStatsOut }) {
   ];
   return (
     <div
-      className="grid gap-[1px] bg-border border-b border-border md:grid-cols-3 lg:grid-cols-6"
+      className="grid grid-cols-2 gap-[1px] bg-border border-b border-border md:grid-cols-3 lg:grid-cols-6"
       data-testid="nostr-summary"
     >
       {tiles.map((t) => (
         <div key={t.key} data-testid={`nostr-stat-${t.key}`}>
-          <StatTile label={t.label} value={t.value} hint={t.hint} />
+          <StatTile label={t.label} value={t.value} hint={t.hint} className="h-full" />
         </div>
       ))}
     </div>
@@ -65,16 +66,16 @@ function FilterBar({
 }) {
   return (
     <div
-      className="flex items-center gap-[12px] px-[14px] py-[8px] border-b border-border text-meta"
+      className="flex flex-wrap items-center gap-x-[12px] gap-y-[6px] px-[14px] py-[8px] border-b border-border text-meta"
       data-testid="nostr-filters"
     >
-      <label className="flex items-center gap-[6px]">
-        <span className="text-dim uppercase tracking-[0.5px]">provider</span>
+      <label className="flex items-center gap-[6px] max-w-full min-w-0">
+        <span className="text-dim uppercase tracking-[0.5px] shrink-0">provider</span>
         <select
           data-testid="filter-provider"
           value={filters.provider ?? ""}
           onChange={(e) => onChange({ ...filters, provider: e.target.value || undefined })}
-          className="bg-surface-2 text-text-dim border border-border px-[6px] py-[2px] text-meta cursor-pointer"
+          className="bg-surface-2 text-text-dim border border-border px-[6px] py-[2px] text-meta cursor-pointer max-w-full"
         >
           <option value="">all</option>
           {PROVIDERS.map((p) => (
@@ -85,13 +86,13 @@ function FilterBar({
         </select>
       </label>
 
-      <label className="flex items-center gap-[6px]">
-        <span className="text-dim uppercase tracking-[0.5px]">verdict</span>
+      <label className="flex items-center gap-[6px] max-w-full min-w-0">
+        <span className="text-dim uppercase tracking-[0.5px] shrink-0">verdict</span>
         <select
           data-testid="filter-verdict"
           value={filters.verdict ?? ""}
           onChange={(e) => onChange({ ...filters, verdict: e.target.value || undefined })}
-          className="bg-surface-2 text-text-dim border border-border px-[6px] py-[2px] text-meta cursor-pointer"
+          className="bg-surface-2 text-text-dim border border-border px-[6px] py-[2px] text-meta cursor-pointer max-w-full"
         >
           <option value="">all</option>
           {verdictOptions.map((v) => (
@@ -201,7 +202,10 @@ export function NostrView(props: NostrViewProps = {}) {
       ) : null}
 
       {noScan ? (
-        <div className="flex-1 flex items-center justify-center text-body-sm text-muted" data-testid="nostr-empty">
+        <div
+          className="flex-1 flex flex-wrap items-center justify-center px-[14px] py-[16px] text-center text-body-sm text-muted"
+          data-testid="nostr-empty"
+        >
           · no Nostr scan imported yet — run the scanner and load it with{" "}
           <code className="mx-[4px] text-text-dim">db-import-nostr</code>
         </div>
@@ -209,53 +213,55 @@ export function NostrView(props: NostrViewProps = {}) {
         <>
           <FilterBar filters={filters} verdictOptions={verdictOptions} onChange={updateFilters} />
 
-          <div
-            className={cn("grid gap-[14px] px-[14px] py-[9px] border-b border-border", GRID_TEMPLATE)}
-          >
-            <div className="text-label uppercase text-dim tracking-[0.5px]">HOST</div>
-            <div className="text-label uppercase text-dim tracking-[0.5px]">VERDICT</div>
-            <div className="text-label uppercase text-dim tracking-[0.5px]">PROVIDERS</div>
-            <div className="text-label uppercase text-dim tracking-[0.5px]">IPS</div>
-          </div>
+          <ResponsiveTableShell minWidthClassName="min-w-[640px]" label="Nostr relays table">
+            <div
+              className={cn("grid gap-[14px] px-[14px] py-[9px] border-b border-border", GRID_TEMPLATE)}
+            >
+              <div className="text-label uppercase text-dim tracking-[0.5px]">HOST</div>
+              <div className="text-label uppercase text-dim tracking-[0.5px]">VERDICT</div>
+              <div className="text-label uppercase text-dim tracking-[0.5px]">PROVIDERS</div>
+              <div className="text-label uppercase text-dim tracking-[0.5px]">IPS</div>
+            </div>
 
-          <div className="flex-1 min-h-0 overflow-y-auto" data-testid="nostr-body">
-            {error ? (
-              <TableRow>
-                <span role="alert" className="text-body-sm text-alert">
-                  · relay list failed to load
-                </span>
-              </TableRow>
-            ) : isLoading || (stats === undefined && !statsError) || !relays ? (
-              <TableRow>
-                <span className="text-body-sm text-muted">· loading relays…</span>
-              </TableRow>
-            ) : relays.length === 0 ? (
-              <TableRow>
-                <span className="text-body-sm text-muted">· no relays match these filters</span>
-              </TableRow>
-            ) : (
-              relays.map((r) => (
-                <TableRow
-                  key={r.host}
-                  className={cn("grid gap-[14px]", GRID_TEMPLATE)}
-                  data-testid={`relay-row-${r.host}`}
-                >
-                  <span className="text-body-sm text-text truncate" title={r.host}>
-                    {r.host}
-                  </span>
-                  <span className="flex items-center">
-                    <Pill kind="CDN" verdict={r.verdict} />
-                  </span>
-                  <span className="text-body-sm text-text-dim truncate">
-                    {r.providers.length ? r.providers.join(", ") : "—"}
-                  </span>
-                  <span className="text-body-sm text-text-dim truncate" title={r.ips.join(", ")}>
-                    {r.ips.length ? r.ips.join(", ") : r.error ?? "—"}
+            <div className="flex-1 min-h-0 overflow-y-auto" data-testid="nostr-body">
+              {error ? (
+                <TableRow>
+                  <span role="alert" className="text-body-sm text-alert">
+                    · relay list failed to load
                   </span>
                 </TableRow>
-              ))
-            )}
-          </div>
+              ) : isLoading || (stats === undefined && !statsError) || !relays ? (
+                <TableRow>
+                  <span className="text-body-sm text-muted">· loading relays…</span>
+                </TableRow>
+              ) : relays.length === 0 ? (
+                <TableRow>
+                  <span className="text-body-sm text-muted">· no relays match these filters</span>
+                </TableRow>
+              ) : (
+                relays.map((r) => (
+                  <TableRow
+                    key={r.host}
+                    className={cn("grid gap-[14px]", GRID_TEMPLATE)}
+                    data-testid={`relay-row-${r.host}`}
+                  >
+                    <span className="text-body-sm text-text truncate" title={r.host}>
+                      {r.host}
+                    </span>
+                    <span className="flex items-center">
+                      <Pill kind="CDN" verdict={r.verdict} />
+                    </span>
+                    <span className="text-body-sm text-text-dim truncate">
+                      {r.providers.length ? r.providers.join(", ") : "—"}
+                    </span>
+                    <span className="text-body-sm text-text-dim truncate" title={r.ips.join(", ")}>
+                      {r.ips.length ? r.ips.join(", ") : r.error ?? "—"}
+                    </span>
+                  </TableRow>
+                ))
+              )}
+            </div>
+          </ResponsiveTableShell>
 
           {!injected && total > 0 ? (
             <Pagination

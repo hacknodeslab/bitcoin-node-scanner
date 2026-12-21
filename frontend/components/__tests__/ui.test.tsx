@@ -21,6 +21,8 @@ import { Pill } from "../ui/Pill";
 import { Button } from "../ui/Button";
 import { Card, CardLabel, CardRow } from "../ui/Card";
 import { Input } from "../ui/Input";
+import { PageShell } from "../ui/PageShell";
+import { ResponsiveTableShell } from "../ui/ResponsiveTableShell";
 import { StatTile } from "../ui/StatTile";
 import { TableRow, TableRowTrigger, TableExpandedRow } from "../ui/TableRow";
 import { Drawer, DrawerTitle, DrawerDescription } from "../ui/Drawer";
@@ -63,6 +65,13 @@ describe("/DESIGN.md hard rules — class-level smoke", () => {
     ["Button l402", <Button key="b2" variant="l402">unlock</Button>],
     ["Card", <Card key="c1"><CardLabel>OPEN PORTS</CardLabel><CardRow>row</CardRow></Card>],
     ["Input", <Input key="i1" placeholder="x" />],
+    ["PageShell", <PageShell key="ps1">page</PageShell>],
+    [
+      "ResponsiveTableShell",
+      <ResponsiveTableShell key="rts1" minWidthClassName="min-w-[720px]" label="Demo table">
+        <div>rows</div>
+      </ResponsiveTableShell>,
+    ],
     ["StatTile", <StatTile key="s1" label="EXPOSED" value={42} delta={{ value: "+3", direction: "rising-bad" }} />],
     ["TableRow selected", <TableRow key="r1" selected>row</TableRow>],
     [

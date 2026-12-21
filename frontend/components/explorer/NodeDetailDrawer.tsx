@@ -375,7 +375,7 @@ export function NodeDetailDrawer({
         data-example={node?.is_example ? "true" : undefined}
       >
         {/* Line 1 — meta row */}
-        <div className="flex items-center text-meta text-muted">
+        <div className="flex flex-wrap items-center gap-y-[4px] text-meta text-muted">
           <span data-testid="drawer-last-seen">seen {lastSeen ?? "—"}</span>
           {firstSeen ? (
             <>
@@ -508,7 +508,7 @@ export function NodeDetailDrawer({
                   ) : openPorts.length === 0 ? (
                     <CardRow className="text-meta text-muted">· no open ports recorded</CardRow>
                   ) : (
-                    <div className="grid grid-cols-3 gap-[1px] bg-border-dim">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-[1px] bg-border-dim">
                       {openPorts.map((p, i) => (
                         <div key={i} className="bg-surface px-[12px] py-[8px] text-body-sm">
                           <span className="text-text">{p.port ?? "—"}</span>
@@ -596,7 +596,7 @@ export function NodeDetailDrawer({
                           <span className="text-muted text-meta uppercase tracking-[0.3px] w-[120px] shrink-0">
                             {s.source}
                           </span>
-                          <span className="text-text-dim">
+                          <span className="text-text-dim min-w-0 break-words">
                             last {formatTimestamp(s.last_seen) ?? "—"} · first{" "}
                             {formatTimestamp(s.first_seen) ?? "—"}
                           </span>
