@@ -5,6 +5,7 @@ Test suite for Bitcoin Node Scanner
 
 import pytest
 import os
+import csv
 import json
 import tempfile
 import shutil
@@ -495,6 +496,57 @@ class TestBitcoinNodeScanner:
         json_files = list(raw_dir.glob('nodes_*.json'))
         assert len(json_files) == 1
 
+    def test_save_raw_data_csv_neutralizes_formula_injection(self, tmp_path):
+        scanner, _ = self._make_scanner(tmp_path)
+        scanner.results = [
+            {
+                'ip': '203.0.113.10',
+                'port': 8333,
+                'latitude': -34.6037,
+                'longitude': -58.3816,
+                'banner': '=1+1',
+                'version': '+1+1',
+                'city': '-1+1',
+                'isp': '@SUM(1,2)',
+                'organization': '\t=SUM(1,2)',
+                'asn': '\r=SUM(1,2)',
+                'country': 'Argentina',
+                'hostnames': ['node.example.com'],
+            }
+        ]
+        scanner.save_raw_data()
+
+        raw_dir = tmp_path / 'output' / 'raw_data'
+        csv_files = list(raw_dir.glob('nodes_*.csv'))
+        json_files = list(raw_dir.glob('nodes_*.json'))
+        assert len(csv_files) == 1
+        assert len(json_files) == 1
+
+        with open(csv_files[0], newline='') as f:
+            row = next(csv.DictReader(f))
+
+        assert row['ip'] == '203.0.113.10'
+        assert row['port'] == '8333'
+        assert row['latitude'] == '-34.6037'
+        assert row['longitude'] == '-58.3816'
+        assert row['banner'] == "'=1+1"
+        assert row['version'] == "'+1+1"
+        assert row['city'] == "'-1+1"
+        assert row['isp'] == "'@SUM(1,2)"
+        assert row['organization'] == "'\t=SUM(1,2)"
+        assert row['asn'] == "'\r=SUM(1,2)"
+        assert row['country'] == 'Argentina'
+        assert row['hostnames'] == '["node.example.com"]'
+
+        # JSON output must stay raw
+        with open(json_files[0]) as f:
+            json_data = json.load(f)
+        assert json_data[0]['banner'] == '=1+1'
+        assert json_data[0]['version'] == '+1+1'
+        assert json_data[0]['organization'] == '\t=SUM(1,2)'
+        assert json_data[0]['latitude'] == -34.6037
+        assert json_data[0]['longitude'] == -58.3816
+
     # --- generate_report ---
 
     def test_generate_report(self, tmp_path):
@@ -535,6 +587,64 @@ class TestBitcoinNodeScanner:
         assert len(critical) == 1
         assert critical[0]['ip'] == '1.2.3.4'
         assert critical[0]['risk_level'] == 'CRITICAL'
+
+    def test_generate_critical_nodes_list_csv_neutralizes_formula_injection(self, tmp_path):
+        scanner, _ = self._make_scanner(tmp_path)
+        scanner.results = [
+            {
+                'ip': '203.0.113.10',
+                'port': 8332,
+                'version': '+1+1',
+                'banner': JSONRPC_401,
+                'product': '',
+                'country_code': '-US',
+                'organization': '=SUM(1,2)',
+                'asn': '@AS1234',
+            },
+            {
+                'ip': '203.0.113.11',
+                'port': 8332,
+                'version': '\t=1+1',
+                'banner': JSONRPC_401,
+                'product': '',
+                'country_code': '\rDE',
+                'organization': 'Safe Org',
+                'asn': 'AS5678',
+            },
+        ]
+        critical = scanner.generate_critical_nodes_list()
+        assert len(critical) == 2
+
+        reports_dir = tmp_path / 'output' / 'reports'
+        csv_files = list(reports_dir.glob('critical_nodes_*.csv'))
+        json_files = list(reports_dir.glob('critical_nodes_*.json'))
+        assert len(csv_files) == 1
+        assert len(json_files) == 1
+
+        with open(csv_files[0], newline='') as f:
+            rows = list(csv.DictReader(f))
+
+        assert len(rows) == 2
+        assert rows[0]['ip'] == '203.0.113.10'
+        assert rows[0]['port'] == '8332'
+        assert rows[0]['version'] == "'+1+1"
+        assert rows[0]['country'] == "'-US"
+        assert rows[0]['organization'] == "'=SUM(1,2)"
+        assert rows[0]['asn'] == "'@AS1234"
+        assert rows[0]['risk_level'] == 'CRITICAL'
+
+        assert rows[1]['version'] == "'\t=1+1"
+        assert rows[1]['country'] == "'\rDE"
+        assert rows[1]['organization'] == 'Safe Org'
+        assert rows[1]['asn'] == 'AS5678'
+
+        # JSON output and returned list must remain raw and unmutated
+        with open(json_files[0]) as f:
+            json_data = json.load(f)
+        assert json_data[0]['organization'] == '=SUM(1,2)'
+        assert json_data[0]['version'] == '+1+1'
+        assert critical[0]['organization'] == '=SUM(1,2)'
+        assert critical[0]['version'] == '+1+1'
 
     # --- search_bitcoin_nodes pagination & credit guards ---
 

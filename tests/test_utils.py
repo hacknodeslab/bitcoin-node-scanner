@@ -19,6 +19,7 @@ from utils import (
     parse_version_number,
     compare_versions,
     sanitize_filename,
+    sanitize_csv_cell,
     ensure_directory,
     format_bytes,
     format_timestamp,
@@ -112,6 +113,36 @@ class TestStringUtils:
         assert sanitize_filename("normal_file.txt") == "normal_file.txt"
         assert sanitize_filename("file:with<invalid>chars.txt") == "file_with_invalid_chars.txt"
         assert sanitize_filename("  ..spaced..  ") == "spaced"
+
+    def test_sanitize_csv_cell_formula_prefixes(self):
+        """Test CSV cell sanitization neutralizes all dangerous formula prefixes"""
+        assert sanitize_csv_cell("=1+1") == "'=1+1"
+        assert sanitize_csv_cell("+1+1") == "'+1+1"
+        assert sanitize_csv_cell("-1+1") == "'-1+1"
+        assert sanitize_csv_cell("@SUM(1,2)") == "'@SUM(1,2)"
+        assert sanitize_csv_cell("\t=1+1") == "'\t=1+1"
+        assert sanitize_csv_cell("\tplain") == "'\tplain"
+        assert sanitize_csv_cell("\r=1+1") == "'\r=1+1"
+        assert sanitize_csv_cell("\rplain") == "'\rplain"
+        # Leading whitespace before formula prefix
+        assert sanitize_csv_cell(" =SUM(1,2)") == "' =SUM(1,2)"
+        assert sanitize_csv_cell("\n+1+1") == "'\n+1+1"
+        assert sanitize_csv_cell("\x0b-1+1") == "'\x0b-1+1"
+
+    def test_sanitize_csv_cell_preserves_safe_values(self):
+        """Test CSV cell sanitization preserves None, bool, numbers, JSON types, and plain strings"""
+        assert sanitize_csv_cell(None) is None
+        assert sanitize_csv_cell(True) is True
+        assert sanitize_csv_cell(False) is False
+        assert sanitize_csv_cell(8333) == 8333
+        assert sanitize_csv_cell(-42) == -42
+        assert sanitize_csv_cell(37.7749) == 37.7749
+        assert sanitize_csv_cell(-122.4194) == -122.4194
+        assert sanitize_csv_cell("") == ""
+        assert sanitize_csv_cell("Satoshi:25.0") == "Satoshi:25.0"
+        assert sanitize_csv_cell("  plain text") == "  plain text"
+        assert sanitize_csv_cell([22, 80, 443]) == "[22, 80, 443]"
+        assert sanitize_csv_cell({"country": "US"}) == '{"country": "US"}'
     
     def test_truncate_string(self):
         """Test string truncation"""

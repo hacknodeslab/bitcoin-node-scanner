@@ -4,6 +4,7 @@ Bitcoin Node Security Scanner - Utility Functions
 Helper functions for data processing, validation, and common operations
 """
 
+import json
 import os
 import re
 import time
@@ -122,6 +123,39 @@ def sanitize_filename(filename: str) -> str:
     sanitized = sanitized.strip('. ')
     
     return sanitized
+
+
+CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def sanitize_csv_cell(value: Any) -> Any:
+    """
+    Neutralize spreadsheet formula prefixes in CSV cell values (CWE-1236).
+
+    Preserves None, bool, int, and float values so numeric columns
+    (including negative coordinates) remain valid numbers. Serializes
+    list and dict values with json.dumps before checking for formula prefixes.
+
+    Args:
+        value: Cell value to sanitize for CSV output
+
+    Returns:
+        Sanitized cell value safe for spreadsheet applications
+    """
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+
+    if isinstance(value, (list, dict)):
+        text = json.dumps(value)
+    elif isinstance(value, str):
+        text = value
+    else:
+        text = str(value)
+
+    if text.startswith(CSV_FORMULA_PREFIXES) or text.lstrip().startswith(CSV_FORMULA_PREFIXES):
+        return f"'{text}"
+
+    return text
 
 
 def ensure_directory(directory: str):
