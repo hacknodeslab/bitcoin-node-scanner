@@ -9,6 +9,8 @@ import csv
 from datetime import datetime
 from typing import Dict, List
 
+from src.utils import sanitize_csv_cell
+
 
 class SecurityReporter:
     """Generates reports and exports scan data"""
@@ -209,13 +211,8 @@ class SecurityReporter:
             writer.writeheader()
             
             for row in data:
-                # Clean complex types for CSV
-                row_clean = {}
-                for k, v in row.items():
-                    if isinstance(v, (list, dict)):
-                        row_clean[k] = json.dumps(v)
-                    else:
-                        row_clean[k] = v
+                # Clean complex types and neutralize formula prefixes for CSV
+                row_clean = {k: sanitize_csv_cell(v) for k, v in row.items()}
                 writer.writerow(row_clean)
         
         return filename

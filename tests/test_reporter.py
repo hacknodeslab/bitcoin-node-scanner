@@ -240,6 +240,57 @@ class TestSecurityReporter:
         """Test CSV saving with empty data"""
         file_path = self.reporter.save_csv_data([], 'empty', 'reports')
         assert file_path is None
+
+    def test_save_csv_data_neutralizes_formula_injection(self):
+        """Test CSV saving neutralizes formula prefixes while preserving numbers and JSON"""
+        results = [
+            {
+                'ip': '203.0.113.10',
+                'port': 8333,
+                'latitude': -33.8688,
+                'longitude': -122.4194,
+                'banner': '=1+1',
+                'version': '+1+1',
+                'city': '-1+1',
+                'isp': '@SUM(1,2)',
+                'organization': '\t=CMD()',
+                'asn': '\r=1+2',
+                'note': ' =SUM(A1:A2)',
+                'safe_text': 'Satoshi:25.0',
+                'empty_val': None,
+            }
+        ]
+
+        json_path, csv_path = self.reporter.save_raw_data(results)
+
+        with open(csv_path, 'r', newline='') as f:
+            row = next(csv.DictReader(f))
+
+        assert row['ip'] == '203.0.113.10'
+        assert row['port'] == '8333'
+        assert row['latitude'] == '-33.8688'
+        assert row['longitude'] == '-122.4194'
+        assert row['banner'] == "'=1+1"
+        assert row['version'] == "'+1+1"
+        assert row['city'] == "'-1+1"
+        assert row['isp'] == "'@SUM(1,2)"
+        assert row['organization'] == "'\t=CMD()"
+        assert row['asn'] == "'\r=1+2"
+        assert row['note'] == "' =SUM(A1:A2)"
+        assert row['safe_text'] == 'Satoshi:25.0'
+        assert row['empty_val'] == ''
+
+        # JSON payload must remain raw and unmutated
+        with open(json_path, 'r') as f:
+            loaded = json.load(f)
+        assert loaded[0]['banner'] == '=1+1'
+        assert loaded[0]['version'] == '+1+1'
+        assert loaded[0]['city'] == '-1+1'
+        assert loaded[0]['isp'] == '@SUM(1,2)'
+        assert loaded[0]['organization'] == '\t=CMD()'
+        assert loaded[0]['asn'] == '\r=1+2'
+        assert loaded[0]['latitude'] == -33.8688
+        assert loaded[0]['longitude'] == -122.4194
     
     def test_save_raw_data(self):
         """Test raw data saving"""
