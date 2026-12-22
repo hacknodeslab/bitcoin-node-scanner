@@ -18,7 +18,7 @@ export const TabsList = forwardRef<
     <TabsPrimitive.List
       ref={ref}
       className={cn(
-        "flex border-b border-border text-meta px-[16px] overflow-x-auto",
+        "flex flex-wrap border-b border-border text-meta px-[16px] gap-x-[16px] gap-y-[2px]",
         className,
       )}
       {...rest}
@@ -34,10 +34,7 @@ export const TabsTrigger = forwardRef<
     <TabsPrimitive.Trigger
       ref={ref}
       className={cn(
-        // No -mb-px: TabsList is overflow-x-auto, which would clip a border
-        // pulled 1px down onto the list's own border (v3 never generated
-        // -mb-px with our custom spacing scale, so this keeps the same look).
-        "py-[10px] mr-[18px] whitespace-nowrap text-muted",
+        "py-[8px] md:py-[10px] whitespace-nowrap text-muted",
         // Radix sets data-state="active" on the active trigger; tie the
         // primary bottom border to that — the only place outside Button
         // (l402) where Bitcoin orange appears in this file.

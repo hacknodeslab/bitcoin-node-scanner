@@ -374,24 +374,24 @@ export function NodeDetailDrawer({
         data-example={node?.is_example ? "true" : undefined}
       >
         {/* Line 1 — meta row */}
-        <div className="flex flex-wrap items-center gap-y-[4px] text-meta text-muted">
+        <div className="flex flex-wrap items-center gap-x-[6px] gap-y-[4px] min-w-0 text-meta text-muted">
           <span data-testid="drawer-last-seen">seen {lastSeen ?? "—"}</span>
           {firstSeen ? (
             <>
-              <span className="mx-[8px] text-dim">·</span>
+              <span className="text-dim">·</span>
               <span data-testid="drawer-first-seen">since {firstSeen}</span>
             </>
           ) : null}
           {reachable ? (
             <>
-              <span className="mx-[8px] text-dim">·</span>
+              <span className="text-dim">·</span>
               <span data-testid="drawer-reachable">answered {reachable}</span>
             </>
           ) : null}
           {node?.asn ? (
             <>
-              <span className="mx-[8px] text-dim">·</span>
-              <span>
+              <span className="text-dim">·</span>
+              <span className="break-words min-w-0">
                 {node.asn}
                 {node.asn_name ? ` ${node.asn_name}` : ""}
               </span>

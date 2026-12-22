@@ -23,6 +23,7 @@ import { Card, CardLabel, CardRow } from "../ui/Card";
 import { Input } from "../ui/Input";
 import { PageShell } from "../ui/PageShell";
 import { ResponsiveTableShell } from "../ui/ResponsiveTableShell";
+import { RecordCard, ResponsiveRecordList } from "../ui/ResponsiveRecordList";
 import { StatTile } from "../ui/StatTile";
 import { TableRow, TableExpandedRow } from "../ui/TableRow";
 import { QueryBar, parseQuery } from "../ui/QueryBar";
@@ -70,6 +71,23 @@ describe("/DESIGN.md hard rules — class-level smoke", () => {
       <ResponsiveTableShell key="rts1" minWidthClassName="min-w-[720px]" label="Demo table">
         <div>rows</div>
       </ResponsiveTableShell>,
+    ],
+    [
+      "ResponsiveRecordList",
+      <ResponsiveRecordList
+        key="rrl1"
+        items={[{ id: "1", name: "row" }]}
+        getKey={(i) => i.id}
+        label="Demo list"
+        loadingMessage="loading"
+        errorMessage="error"
+        emptyMessage="empty"
+        desktopHeader={<div>header</div>}
+        renderDesktopRow={(i) => <div>{i.name}</div>}
+        renderMobileCard={(i) => (
+          <RecordCard header={<span>{i.name}</span>} fields={[{ label: "ID", value: i.id }]} />
+        )}
+      />,
     ],
     ["StatTile", <StatTile key="s1" label="EXPOSED" value={42} delta={{ value: "+3", direction: "rising-bad" }} />],
     ["TableRow selected", <TableRow key="r1" selected>row</TableRow>],
