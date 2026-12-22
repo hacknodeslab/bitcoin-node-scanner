@@ -6,7 +6,7 @@ import { Glyph } from "@/components/ui/Glyph";
 import { Pagination } from "@/components/ui/Pagination";
 import { Pill, type CveSeverity } from "@/components/ui/Pill";
 import { ResponsiveTableShell } from "@/components/ui/ResponsiveTableShell";
-import { TableExpandedRow, TableRow } from "@/components/ui/TableRow";
+import { TableExpandedRow, TableRow, TableRowTrigger } from "@/components/ui/TableRow";
 import { useAffectedNodes, useVulnerabilities } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 import type { CVEEntryOut } from "@/lib/api/types";
@@ -313,20 +313,31 @@ export function VulnerabilitiesView(props: VulnerabilitiesViewProps = {}) {
           ) : (
             pageItems.map((e) => {
               const isOpen = expanded === e.cve_id;
+              const panelId = `cve-panel-${e.cve_id}`;
+              const toggleExpanded = () => setExpanded(isOpen ? null : e.cve_id);
               return (
                 <div key={e.cve_id}>
                   <TableRow
-                    onClick={() => setExpanded(isOpen ? null : e.cve_id)}
+                    onActivate={toggleExpanded}
                     selected={isOpen}
-                    className={cn("cursor-pointer", `grid ${GRID_TEMPLATE} gap-[14px]`)}
+                    className={cn(`grid ${GRID_TEMPLATE} gap-[14px]`)}
                     data-testid={`cve-row-${e.cve_id}`}
                   >
                     <span className="flex items-center">{severityPill(e.severity)}</span>
                     <span className="flex items-center gap-[6px] text-body-sm">
-                      <Glyph
-                        name="chevron"
-                        className={cn("text-dim", isOpen ? "rotate-90" : "")}
-                      />
+                      <TableRowTrigger
+                        onClick={toggleExpanded}
+                        aria-expanded={isOpen}
+                        aria-controls={panelId}
+                        aria-label={`${e.cve_id} details`}
+                        className="shrink-0"
+                        data-testid={`cve-toggle-${e.cve_id}`}
+                      >
+                        <Glyph
+                          name="chevron"
+                          className={cn("text-dim", isOpen ? "rotate-90" : "")}
+                        />
+                      </TableRowTrigger>
                       {/* Advisory-sourced CVEs may have no NVD entry yet — link
                           the advisory, which always has content. */}
                       <a
@@ -334,7 +345,7 @@ export function VulnerabilitiesView(props: VulnerabilitiesViewProps = {}) {
                         target="_blank"
                         rel="noreferrer"
                         onClick={(ev) => ev.stopPropagation()}
-                        className="hover:text-text"
+                        className="hover:text-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[2px] focus-visible:outline-text"
                         data-testid={`cve-link-${e.cve_id}`}
                       >
                         {e.cve_id}
@@ -354,7 +365,7 @@ export function VulnerabilitiesView(props: VulnerabilitiesViewProps = {}) {
                           target="_blank"
                           rel="noreferrer"
                           onClick={(ev) => ev.stopPropagation()}
-                          className="text-meta text-dim hover:text-text"
+                          className="text-meta text-dim hover:text-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[2px] focus-visible:outline-text"
                           data-testid={`cve-nvd-link-${e.cve_id}`}
                         >
                           nvd ↗
@@ -371,7 +382,10 @@ export function VulnerabilitiesView(props: VulnerabilitiesViewProps = {}) {
                     <span className="text-body-sm text-text">{e.affected_node_count}</span>
                   </TableRow>
                   {isOpen ? (
-                    <TableExpandedRow state={SEVERITY_RANK[e.severity?.toUpperCase() ?? ""] >= 3 ? "alert" : "warn"}>
+                    <TableExpandedRow
+                      id={panelId}
+                      state={SEVERITY_RANK[e.severity?.toUpperCase() ?? ""] >= 3 ? "alert" : "warn"}
+                    >
                       <CveDetails entry={e} />
                       <AffectedNodesPanel cveId={e.cve_id} />
                     </TableExpandedRow>

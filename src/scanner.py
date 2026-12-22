@@ -20,6 +20,7 @@ import yaml
 from dotenv import load_dotenv, find_dotenv
 
 from src.safe_paths import UnsafePathError
+from src.utils import sanitize_csv_cell
 from src.analyzer import (
     compute_risk_level,
     is_dev_core_version,
@@ -533,12 +534,7 @@ class BitcoinNodeScanner:
                 writer = csv.DictWriter(f, fieldnames=keys)
                 writer.writeheader()
                 for row in self.results:
-                    row_clean = {}
-                    for k, v in row.items():
-                        if isinstance(v, (list, dict)):
-                            row_clean[k] = json.dumps(v)
-                        else:
-                            row_clean[k] = v
+                    row_clean = {k: sanitize_csv_cell(v) for k, v in row.items()}
                     writer.writerow(row_clean)
 
             self.log(f"CSV saved: {csv_filename}")
@@ -655,7 +651,10 @@ class BitcoinNodeScanner:
             with open(csv_filename, 'w', newline='') as f:
                 writer = csv.DictWriter(f, fieldnames=critical_nodes[0].keys())
                 writer.writeheader()
-                writer.writerows(critical_nodes)
+                writer.writerows(
+                    {k: sanitize_csv_cell(v) for k, v in node.items()}
+                    for node in critical_nodes
+                )
 
         return critical_nodes
 

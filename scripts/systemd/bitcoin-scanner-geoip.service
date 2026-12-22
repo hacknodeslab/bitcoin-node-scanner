@@ -1,7 +1,9 @@
 [Unit]
 Description=Bitcoin Node Scanner — weekly GeoIP + NVD refresh (openspec automate-ingestion-pipeline)
 Documentation=https://github.com/hacknodeslab/bitcoin-node-scanner
-After=network-online.target
+# After a downtime both persistent timers catch up at boot; when both start
+# jobs are queued, let the daily ingestion go first.
+After=network-online.target bitcoin-scanner-ingest.service
 Wants=network-online.target
 
 [Service]
@@ -16,12 +18,15 @@ EnvironmentFile=/home/deploy/bitcoin-node-scanner/.env
 # and a long Sunday ingestion still running at 05:23 made both runs fail with
 # "database is locked". Holding the same lock also makes an ingestion fire
 # during this job skip instead of colliding. The wait is bounded by the
-# ingestion's own 3h timeout.
+# ingestion's own timeout.
 # Steps: GeoLite2 download, enrich-geo, guaranteed weekly NVD refresh (the API
 # path only refreshes lazily on reads).
+# flock cannot create the lock file if output/logs is missing (fresh checkout).
+ExecStartPre=/bin/mkdir -p /home/deploy/bitcoin-node-scanner/output/logs
 ExecStart=/usr/bin/flock --wait 10800 /home/deploy/bitcoin-node-scanner/output/logs/.ingestion.lock \
     /bin/sh -ec 'scripts/download_geoip_dbs.sh && venv/bin/python -m src.db.cli enrich-geo && venv/bin/python scripts/refresh_nvd.py'
-# 3h of waiting for the lock + ~30min of work.
-TimeoutStartSec=3h30min
+# 3h of waiting for the lock + up to 1h for the three steps (each used to have
+# its own 30min).
+TimeoutStartSec=4h
 StandardOutput=journal
 StandardError=journal

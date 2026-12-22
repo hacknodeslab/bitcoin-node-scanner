@@ -89,4 +89,12 @@ describe("NostrView", () => {
     fireEvent.click(screen.getByTestId("pagination-next"));
     expect(cap.lastParams?.offset).toBe(50);
   });
+
+  it("keeps relay TableRow entries non-interactive with no buttons or focus stops", () => {
+    render(<NostrView />);
+    const body = screen.getByTestId("nostr-body");
+    expect(body.querySelector("button")).toBeNull();
+    expect(body.querySelector("[tabindex]")).toBeNull();
+    expect(body.querySelector('[role="button"]')).toBeNull();
+  });
 });
