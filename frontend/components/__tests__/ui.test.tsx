@@ -13,8 +13,8 @@
  * our ESLint rules guard at static-analysis time. This catches both lint
  * regressions and any inline `style` shortcut that bypasses Tailwind.
  */
-import { describe, it, expect } from "vitest";
-import { render } from "@testing-library/react";
+import { describe, it, expect, vi } from "vitest";
+import { fireEvent, render } from "@testing-library/react";
 
 import { Glyph, GLYPHS } from "../ui/Glyph";
 import { Pill } from "../ui/Pill";
@@ -24,7 +24,8 @@ import { Input } from "../ui/Input";
 import { PageShell } from "../ui/PageShell";
 import { ResponsiveTableShell } from "../ui/ResponsiveTableShell";
 import { StatTile } from "../ui/StatTile";
-import { TableRow, TableExpandedRow } from "../ui/TableRow";
+import { TableRow, TableRowTrigger, TableExpandedRow } from "../ui/TableRow";
+import { Drawer, DrawerTitle, DrawerDescription } from "../ui/Drawer";
 import { QueryBar, parseQuery } from "../ui/QueryBar";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "../ui/Tabs";
 
@@ -73,6 +74,12 @@ describe("/DESIGN.md hard rules — class-level smoke", () => {
     ],
     ["StatTile", <StatTile key="s1" label="EXPOSED" value={42} delta={{ value: "+3", direction: "rising-bad" }} />],
     ["TableRow selected", <TableRow key="r1" selected>row</TableRow>],
+    [
+      "TableRow interactive with trigger",
+      <TableRow key="r1b" onActivate={() => {}}>
+        <TableRowTrigger onClick={() => {}}>row</TableRowTrigger>
+      </TableRow>,
+    ],
     ["TableExpandedRow alert", <TableExpandedRow key="r2" state="alert">findings</TableExpandedRow>],
     ["QueryBar", <QueryBar key="q1" query="exposed=true risk=critical" matchCount={7} />],
     [
@@ -266,5 +273,74 @@ describe("TableRow selection state", () => {
   it("non-selected row does not carry primary", () => {
     const { container } = render(<TableRow>row</TableRow>);
     expect(container.firstElementChild?.className).not.toMatch(/-primary/);
+  });
+
+  it("non-interactive TableRow has no button role or focus stop", () => {
+    const { container } = render(<TableRow>static row</TableRow>);
+    const row = container.firstElementChild as HTMLElement;
+    expect(row.getAttribute("role")).toBeNull();
+    expect(row.getAttribute("tabindex")).toBeNull();
+    expect(row.querySelector("button")).toBeNull();
+  });
+
+  it("interactive TableRow delegates non-interactive clicks and ignores nested button/link clicks", () => {
+    const onActivate = vi.fn();
+    const { getByTestId, getByRole } = render(
+      <TableRow onActivate={onActivate} data-testid="interactive-row">
+        <TableRowTrigger onClick={onActivate}>Open</TableRowTrigger>
+        <a href="https://example.com">External</a>
+        <span data-testid="plain-cell">Plain</span>
+      </TableRow>,
+    );
+
+    // Clicking a plain cell delegates to onActivate once.
+    fireEvent.click(getByTestId("plain-cell"));
+    expect(onActivate).toHaveBeenCalledTimes(1);
+
+    // Clicking the trigger button fires its own onClick once without row double-firing.
+    const trigger = getByRole("button", { name: "Open" });
+    expect(trigger.getAttribute("type")).toBe("button");
+    expect(trigger.className).toContain("focus-visible:outline");
+    fireEvent.click(trigger);
+    expect(onActivate).toHaveBeenCalledTimes(2);
+
+    // Clicking a sibling link does NOT trigger row activation.
+    fireEvent.click(getByRole("link", { name: "External" }));
+    expect(onActivate).toHaveBeenCalledTimes(2);
+    expect(getByTestId("interactive-row").className).toContain("cursor-pointer");
+  });
+});
+
+describe("Drawer sliver accessibility", () => {
+  it("renders full-width native buttons inside li with aria-current and focus-visible classes", () => {
+    const onFirst = vi.fn();
+    const onSecond = vi.fn();
+    const { getByRole } = render(
+      <Drawer
+        open
+        onOpenChange={() => {}}
+        sliverItems={[
+          { id: "1", label: "1.2.3.4:8333", active: true, onActivate: onFirst },
+          { id: "2", label: "5.6.7.8:8333", active: false, onActivate: onSecond },
+        ]}
+      >
+        <DrawerTitle>Title</DrawerTitle>
+        <DrawerDescription>Description</DrawerDescription>
+      </Drawer>,
+    );
+
+    const activeBtn = getByRole("button", { name: "1.2.3.4:8333" });
+    const inactiveBtn = getByRole("button", { name: "5.6.7.8:8333" });
+    expect(activeBtn.tagName).toBe("BUTTON");
+    expect(activeBtn.getAttribute("type")).toBe("button");
+    expect(activeBtn.closest("li")).toBeTruthy();
+    expect(activeBtn.getAttribute("aria-current")).toBe("true");
+    expect(inactiveBtn.getAttribute("aria-current")).toBeNull();
+    expect(activeBtn.className).toContain("focus-visible:outline");
+    expect(inactiveBtn.className).toContain("focus-visible:outline");
+
+    fireEvent.click(inactiveBtn);
+    expect(onSecond).toHaveBeenCalledTimes(1);
+    expect(onFirst).not.toHaveBeenCalled();
   });
 });

@@ -6,8 +6,9 @@ import { useRiskToken } from "@/lib/risk-token";
 import { Glyph } from "@/components/ui/Glyph";
 import { Pill, type CveSeverity } from "@/components/ui/Pill";
 import { ResponsiveTableShell } from "@/components/ui/ResponsiveTableShell";
-import { TableRow } from "@/components/ui/TableRow";
+import { TableRow, TableRowTrigger } from "@/components/ui/TableRow";
 import { cn } from "@/lib/utils";
+import { formatEndpoint } from "@/lib/visited-nodes";
 import type { FreshRule, NodeOut, RiskLevel } from "@/lib/api/types";
 import type { ExplorerFilters } from "@/lib/query-grammar";
 
@@ -206,18 +207,25 @@ function NodeRow({
   freshRule: FreshRule;
 }) {
   const portClass = node.has_exposed_rpc ? "text-alert" : "text-text";
+  const endpoint = formatEndpoint(node.ip, node.port);
   return (
     <TableRow
-      onClick={onSelect}
+      onActivate={onSelect}
       selected={selected}
-      className={cn("cursor-pointer", `grid ${gridTemplate} gap-[14px]`)}
+      className={cn(`grid ${gridTemplate} gap-[14px]`)}
       data-example={node.is_example ? "true" : undefined}
       data-testid={`node-row-${node.ip}`}
     >
-      <span className="flex items-center gap-[6px] text-body-sm">
-        <Glyph name="chevron" className="text-dim" />
+      <TableRowTrigger
+        onClick={onSelect}
+        aria-expanded={selected}
+        aria-label={`Inspect node ${endpoint}`}
+        className="gap-[6px] text-body-sm"
+        data-testid={`node-trigger-${node.ip}`}
+      >
+        <Glyph name="chevron" className="text-dim shrink-0" />
         <span className="truncate" title={node.ip}>{shortAddress(node.ip)}</span>
-      </span>
+      </TableRowTrigger>
       <span className={cn("text-body-sm", portClass)}>{node.port}</span>
       <span className="text-body-sm text-text-dim truncate">
         {node.version ?? "—"}

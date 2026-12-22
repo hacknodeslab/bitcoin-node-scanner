@@ -228,6 +228,37 @@ describe("NodeDetailDrawer", () => {
     expect(onActivateNode).toHaveBeenCalledWith(7);
   });
 
+  it("sliver items render native buttons inside li with aria-current on the active node and full endpoint accessible names", () => {
+    const onActivateNode = vi.fn();
+    const onionIp = "abcdefghijklmnop1234567890abcdefghijklmnopqrstuvwxyz1234.onion";
+    const visited = [
+      { id: 1, ip: "1.2.3.4", port: 8333 },
+      { id: 8, ip: onionIp, port: 8333 },
+    ];
+    render(
+      <NodeDetailDrawer
+        nodeId={NODE.id}
+        onOpenChange={() => {}}
+        detailOverride={HOOK_LOADED(NODE)}
+        sliverNodes={visited}
+        onActivateNode={onActivateNode}
+      />,
+    );
+
+    const activeBtn = screen.getByRole("button", { name: "1.2.3.4:8333" });
+    const onionBtn = screen.getByRole("button", { name: `${onionIp}:8333` });
+
+    expect(activeBtn.tagName).toBe("BUTTON");
+    expect(activeBtn.getAttribute("type")).toBe("button");
+    expect(activeBtn.closest("li")).toBeTruthy();
+    expect(activeBtn.getAttribute("aria-current")).toBe("true");
+    expect(onionBtn.getAttribute("aria-current")).toBeNull();
+    expect(onionBtn.closest("li")).toBeTruthy();
+
+    fireEvent.click(onionBtn);
+    expect(onActivateNode).toHaveBeenCalledWith(8);
+  });
+
   it("reports the loaded node to the visited history", () => {
     const onNodeLoaded = vi.fn();
     render(

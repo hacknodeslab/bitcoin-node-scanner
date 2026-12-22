@@ -314,6 +314,7 @@ export function NodeDetailDrawer({
   const sliverItems: DrawerSliverItem[] | undefined = sliverNodes?.map((n) => ({
     id: String(n.id),
     label: formatEndpoint(shortAddress(n.ip), n.port),
+    ariaLabel: formatEndpoint(n.ip, n.port),
     active: n.id === nodeId,
     onActivate: () => onActivateNode?.(n.id),
   }));
