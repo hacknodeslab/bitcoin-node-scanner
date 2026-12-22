@@ -41,7 +41,11 @@ Units live in `scripts/systemd/`:
   under `flock --wait` on the orchestrator's `output/logs/.ingestion.lock`.
   SQLite allows a single writer: on 2026-12-20 a long ingestion was still
   running at 05:23 and `db-enrich-ips` + `daily-snapshot` failed with
-  `database is locked`. The geoip job now waits (up to 3h) instead.
+  `database is locked`. The geoip job now waits (up to 3h) instead, is ordered
+  `After=` the ingestion when both catch up at boot, and the orchestrator in
+  turn waits up to `--lock-wait-minutes` (default 30) for the geoip job; if
+  the lock is still held it exits 75 so the unit shows as failed rather than a
+  silent skip.
 
 Apply on the CT (same pattern as the existing services):
 
@@ -59,7 +63,7 @@ Prerequisites in `~/bitcoin-node-scanner/.env` on the CT: `SHODAN_API_KEY`,
 and `MAXMIND_LICENSE_KEY` for the geo timer. Optional `INGESTION_MAX_IPS`
 caps the scan volume of timer runs.
 
-### Time budget (the unit is killed at `TimeoutStartSec=3h`)
+### Time budget (the unit is killed at `TimeoutStartSec=3h30min`: 3h of work + 30min of lock wait)
 
 The Shodan scan is the only stage whose length depends on the backlog, so it
 runs under its own deadline: `INGESTION_SCAN_MINUTES` (default 100, capped at

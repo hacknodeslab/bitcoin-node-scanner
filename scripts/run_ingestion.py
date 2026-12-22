@@ -9,8 +9,10 @@ freshness report (openspec peer-observer-altbitnodes-merge,
 add-aggregated-time-series). Each stage logs its outcome;
 dependents are skipped when their input stage failed, independent stages
 always run, and the process exits non-zero if any required stage failed. A
-flock on output/logs/.ingestion.lock makes overlapping timer fires skip
-instead of stack. Before import-sightings, the SQLite DB is copied to backups/
+flock on output/logs/.ingestion.lock serialises runs with each other and with
+the weekly geoip job (which holds the same lock): a fire that finds it taken
+waits up to --lock-wait-minutes, then gives up with exit 75 so systemd marks
+the missed run as failed instead of a silent success. Before import-sightings, the SQLite DB is copied to backups/
 for rollback. db-reclassify recomputes risk_level / has_exposed_rpc with the
 current rules so stored nodes stay coherent when the rules change (no-op
 when nothing changed). refresh-cves refreshes the NVD + bitcoincore.org
@@ -33,6 +35,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -43,6 +46,12 @@ LOG_DIR = REPO / "output" / "logs"
 RAW_DIR = REPO / "output" / "raw_data"
 BACKUP_DIR = REPO / "backups"
 LOCK_FILE = LOG_DIR / ".ingestion.lock"
+# The weekly geoip job holds LOCK_FILE for a few minutes; after downtime both
+# persistent timers fire together and it may win the race. Wait for it rather
+# than skip the day.
+DEFAULT_LOCK_WAIT_MINUTES = 30.0
+LOCK_POLL_SECONDS = 10.0
+EXIT_LOCK_TIMEOUT = 75  # EX_TEMPFAIL
 
 logger = logging.getLogger("run_ingestion")
 
@@ -61,7 +70,8 @@ def _now() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-# The scan stage gets a deadline well inside the unit's TimeoutStartSec=3h, so
+# The scan stage gets a deadline well inside the unit's 3h work budget
+# (TimeoutStartSec=3h30min = 3h + the lock wait), so
 # the stages after it (db-import, reclassify, link-cves, enrichment and the
 # daily snapshot) always run (issue #105). The scanner stops itself at the
 # deadline and still writes its dump; the subprocess timeout is a backstop for
@@ -332,12 +342,34 @@ def run(dry_run: bool = False, full: bool = False, now=None) -> int:
     return 1 if failed else 0
 
 
+def _acquire_lock(lock_fd, wait_seconds: float) -> bool:
+    deadline = time.monotonic() + wait_seconds
+    waiting_logged = False
+    while True:
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            if not waiting_logged:
+                logger.warning("lock %s is held; waiting up to %.0f s", LOCK_FILE, wait_seconds)
+                waiting_logged = True
+            time.sleep(min(LOCK_POLL_SECONDS, remaining))
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--dry-run", action="store_true", help="Log stages without running them")
     parser.add_argument("--full", action="store_true",
                         help="Backfill mode: ignore INGESTION_MAX_IPS")
+    parser.add_argument("--lock-wait-minutes", type=float, default=DEFAULT_LOCK_WAIT_MINUTES,
+                        help="How long to wait for another run or the geoip job "
+                             f"to release the lock (default {DEFAULT_LOCK_WAIT_MINUTES:g})")
     args = parser.parse_args(argv)
+    if args.lock_wait_minutes < 0:
+        parser.error("--lock-wait-minutes must be >= 0")
 
     logging.basicConfig(
         level=logging.INFO,
@@ -347,11 +379,13 @@ def main(argv=None) -> int:
 
     LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
     lock_fd = open(LOCK_FILE, "w")
-    try:
-        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        logger.warning("another ingestion run holds the lock; skipping this fire")
-        return 0
+    if not _acquire_lock(lock_fd, args.lock_wait_minutes * 60):
+        lock_fd.close()
+        logger.error(
+            "lock %s still held after %.0f min (another ingestion run or the "
+            "geoip job); this run did not happen", LOCK_FILE, args.lock_wait_minutes,
+        )
+        return EXIT_LOCK_TIMEOUT
     try:
         return run(dry_run=args.dry_run, full=args.full)
     finally:
