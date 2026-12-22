@@ -80,6 +80,7 @@ def db_setup(monkeypatch):
     monkeypatch.setattr(_db_conn, "_engine", engine)
     monkeypatch.setattr(_db_conn, "_SessionLocal", session_factory)
     monkeypatch.setenv("DATABASE_URL", "sqlite:///:memory:")
+    monkeypatch.setenv("SHODAN_API_KEY", "test-key")
 
     yield engine
 
@@ -386,6 +387,53 @@ class TestMainCli:
 
         out = capsys.readouterr().out
         assert "DATABASE_URL" in out
+
+    @pytest.mark.parametrize("key_value", [None, "", "   ", "YOUR_API_KEY_HERE", " YOUR_API_KEY_HERE "])
+    def test_missing_or_invalid_shodan_api_key_exits_nonzero(
+        self, db_setup, monkeypatch, capsys, key_value
+    ):
+        if key_value is None:
+            monkeypatch.delenv("SHODAN_API_KEY", raising=False)
+        else:
+            monkeypatch.setenv("SHODAN_API_KEY", key_value)
+
+        def fail_init_db(*a, **kw):
+            raise AssertionError("init_db should not be called when SHODAN_API_KEY is invalid")
+
+        def fail_shodan(*a, **kw):
+            raise AssertionError("Shodan should not be instantiated when SHODAN_API_KEY is invalid")
+
+        monkeypatch.setattr(full_db_scan, "init_db", fail_init_db)
+        monkeypatch.setattr(full_db_scan.shodan, "Shodan", fail_shodan)
+        set_argv(monkeypatch, "--dry-run")
+
+        with pytest.raises(SystemExit) as exc:
+            full_db_scan.main()
+        assert exc.value.code == 1
+
+        err = capsys.readouterr().err
+        assert "SHODAN_API_KEY" in err
+
+    def test_stripped_shodan_api_key_passed_to_clients(self, db_setup, monkeypatch):
+        monkeypatch.setenv("SHODAN_API_KEY", "  my-valid-key  ")
+        pages_map = {1: [make_match(ip="9.0.0.1")]}
+        fake = FakeShodan(credits=1000, total=1, pages_map=pages_map)
+        shodan_factory = install_fake_shodan(monkeypatch, fake)
+
+        scanner_keys = []
+        stub = StubScanner()
+
+        def capture_scanner(api_key=None):
+            scanner_keys.append(api_key)
+            return stub
+
+        monkeypatch.setattr(full_db_scan, "BitcoinNodeScanner", capture_scanner)
+        set_argv(monkeypatch)
+
+        full_db_scan.main()
+
+        shodan_factory.assert_called_once_with("my-valid-key")
+        assert scanner_keys == ["my-valid-key"]
 
     def test_dry_run_skips_writes(self, db_setup, monkeypatch, capsys):
         fake = FakeShodan(credits=1000, total=10_000)
