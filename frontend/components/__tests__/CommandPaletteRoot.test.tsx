@@ -7,6 +7,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 
 import { CommandPaletteRoot } from "../explorer/CommandPaletteRoot";
+import { CommandPaletteTrigger } from "../explorer/CommandPaletteTrigger";
 import {
   ExplorerCommandsContext,
   type ExplorerCommands,
@@ -49,6 +50,25 @@ describe("CommandPaletteRoot", () => {
     expect(screen.getByText("vuln: list")).toBeTruthy();
     expect(screen.getByText("go: explorer")).toBeTruthy();
     expect(screen.getByText("palette: close")).toBeTruthy();
+  });
+
+  it("clicking the TopNav CommandPaletteTrigger opens the palette", () => {
+    render(
+      <ExplorerCommandsContext.Provider
+        value={{
+          setQuery: vi.fn(),
+          setThemeMode: vi.fn(),
+          showScanStatus: vi.fn(),
+          setRiskMin: vi.fn(),
+        }}
+      >
+        <CommandPaletteTrigger />
+        <CommandPaletteRoot />
+      </ExplorerCommandsContext.Provider>,
+    );
+    expect(screen.queryByRole("combobox", { name: "Search commands" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open command palette" }));
+    expect(screen.getByRole("combobox", { name: "Search commands" })).toBeTruthy();
   });
 
   it("clicking 'node: filter risk critical' calls setQuery('risk=CRITICAL')", () => {

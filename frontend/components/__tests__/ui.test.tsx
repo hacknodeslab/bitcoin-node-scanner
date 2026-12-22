@@ -14,9 +14,11 @@
  * regressions and any inline `style` shortcut that bypasses Tailwind.
  */
 import { describe, it, expect, vi } from "vitest";
-import { fireEvent, render } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 
 import { Glyph, GLYPHS } from "../ui/Glyph";
+import { Pagination } from "../ui/Pagination";
+import { CommandPalette, type CommandGroup } from "../ui/CommandPalette";
 import { Pill } from "../ui/Pill";
 import { Button } from "../ui/Button";
 import { Card, CardLabel, CardRow } from "../ui/Card";
@@ -194,6 +196,150 @@ describe("Glyph allow-list", () => {
       const { container } = render(<Glyph name={n} />);
       expect(container.textContent).toBe(GLYPHS[n]);
     }
+  });
+
+  it("renders role='img' with aria-label and no aria-hidden when aria-label is provided", () => {
+    render(<Glyph name="warn" aria-label="Warning" />);
+    const icon = screen.getByRole("img", { name: "Warning" });
+    expect(icon.getAttribute("aria-hidden")).toBeNull();
+    expect(icon.textContent).toBe(GLYPHS.warn);
+  });
+
+  it("renders aria-hidden='true' with no role when aria-label is omitted", () => {
+    const { container } = render(<Glyph name="warn" />);
+    const span = container.firstElementChild!;
+    expect(span.getAttribute("aria-hidden")).toBe("true");
+    expect(span.getAttribute("role")).toBeNull();
+    expect(span.getAttribute("aria-label")).toBeNull();
+  });
+});
+
+describe("Pagination", () => {
+  it("exposes an accessible name on the rows-per-page select and formats known totals", () => {
+    const onPageSizeChange = vi.fn();
+    render(
+      <Pagination
+        page={1}
+        pageSize={25}
+        total={80}
+        noun="results"
+        onPrev={vi.fn()}
+        onNext={vi.fn()}
+        onPageSizeChange={onPageSizeChange}
+      />,
+    );
+    const select = screen.getByLabelText("Rows per page") as HTMLSelectElement;
+    expect(select.getAttribute("data-testid")).toBe("pagination-page-size");
+    expect(screen.getByTestId("pagination-status").textContent).toBe("Page 1 of 4 · 80 results");
+    expect((screen.getByTestId("pagination-prev") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId("pagination-next") as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.change(select, { target: { value: "50" } });
+    expect(onPageSizeChange).toHaveBeenCalledWith(50);
+  });
+
+  it("renders 'Page X' when total is null and disables next when itemsOnPage < pageSize", () => {
+    const { rerender } = render(
+      <Pagination
+        page={2}
+        pageSize={25}
+        total={null}
+        itemsOnPage={25}
+        onPrev={vi.fn()}
+        onNext={vi.fn()}
+        onPageSizeChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("pagination-status").textContent).toBe("Page 2");
+    expect((screen.getByTestId("pagination-next") as HTMLButtonElement).disabled).toBe(false);
+
+    rerender(
+      <Pagination
+        page={2}
+        pageSize={25}
+        total={null}
+        itemsOnPage={10}
+        onPrev={vi.fn()}
+        onNext={vi.fn()}
+        onPageSizeChange={vi.fn()}
+      />,
+    );
+    expect((screen.getByTestId("pagination-next") as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe("CommandPalette ARIA combobox", () => {
+  const GROUPS: CommandGroup[] = [
+    {
+      label: "STATS",
+      items: [{ id: "stats.refresh", label: "stats: refresh", onRun: vi.fn() }],
+    },
+    {
+      label: "NODES",
+      items: [
+        { id: "node.list", label: "node: list", onRun: vi.fn() },
+        {
+          id: "node.filter.country",
+          label: "node: filter country <code>",
+          requiresArg: true,
+          argPlaceholder: "country code…",
+          onRun: vi.fn(),
+          onRunArg: vi.fn(),
+        },
+      ],
+    },
+  ];
+
+  it("exposes WAI-ARIA 1.2 combobox, listbox, group, and option semantics with active descendant tracking", () => {
+    render(
+      <CommandPalette
+        open
+        onOpenChange={vi.fn()}
+        groups={GROUPS}
+        installShortcut={false}
+      />,
+    );
+    const combobox = screen.getByRole("combobox", { name: "Search commands" });
+    const listbox = screen.getByRole("listbox", { name: "Commands" });
+    expect(combobox.getAttribute("aria-expanded")).toBe("true");
+    expect(combobox.getAttribute("aria-autocomplete")).toBe("list");
+    expect(combobox.getAttribute("aria-controls")).toBe(listbox.id);
+
+    const groups = screen.getAllByRole("group");
+    expect(groups).toHaveLength(2);
+    expect(groups[0].getAttribute("aria-labelledby")).toBeTruthy();
+
+    const options = screen.getAllByRole("option");
+    expect(options).toHaveLength(3);
+    expect(combobox.getAttribute("aria-activedescendant")).toBe(options[0].id);
+    expect(options[0].getAttribute("aria-selected")).toBe("true");
+    expect(options[1].getAttribute("aria-selected")).toBe("false");
+
+    fireEvent.keyDown(combobox, { key: "ArrowDown" });
+    expect(combobox.getAttribute("aria-activedescendant")).toBe(options[1].id);
+    expect(options[0].getAttribute("aria-selected")).toBe("false");
+    expect(options[1].getAttribute("aria-selected")).toBe("true");
+
+    fireEvent.keyDown(combobox, { key: "ArrowUp" });
+    expect(combobox.getAttribute("aria-activedescendant")).toBe(options[0].id);
+
+    // Clearing matches removes aria-activedescendant so no dangling reference remains.
+    fireEvent.change(combobox, { target: { value: "zzzz-no-match" } });
+    expect(combobox.getAttribute("aria-activedescendant")).toBeNull();
+  });
+
+  it("labels the argument input with the active command name", () => {
+    render(
+      <CommandPalette
+        open
+        onOpenChange={vi.fn()}
+        groups={GROUPS}
+        installShortcut={false}
+      />,
+    );
+    fireEvent.click(screen.getByRole("option", { name: "node: filter country <code>" }));
+    const argInput = screen.getByRole("textbox", { name: "node: filter country <code>" });
+    expect(argInput).toBeTruthy();
+    expect(argInput.getAttribute("aria-labelledby")).toBeTruthy();
   });
 });
 
