@@ -240,4 +240,38 @@ describe("VulnerabilitiesView", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(document.getElementById(panelId!)).toBeNull();
   });
+
+  it("exposes a complete ARIA table hierarchy with aria-colspan=6 on expanded and empty rows", () => {
+    const { rerender } = render(<VulnerabilitiesView items={FIXTURE} />);
+    const table = screen.getByRole("table", { name: "Vulnerabilities table" });
+    expect(table.getAttribute("aria-colcount")).toBe("6");
+
+    const headers = table.querySelectorAll('[role="columnheader"]');
+    expect(headers).toHaveLength(6);
+    // Default sort is NODES (index 5) descending; CVE (1) and AFFECTS (4) are non-sortable.
+    expect(headers[0].getAttribute("aria-sort")).toBe("none");
+    expect(headers[1].getAttribute("aria-sort")).toBeNull();
+    expect(headers[4].getAttribute("aria-sort")).toBeNull();
+    expect(headers[5].getAttribute("aria-sort")).toBe("descending");
+
+    const row = screen.getByTestId("cve-row-CVE-2023-BBBB");
+    expect(row.getAttribute("role")).toBe("row");
+    expect(row.querySelectorAll('[role="cell"]')).toHaveLength(6);
+
+    // Expanding places TableExpandedRow directly under the body rowgroup with role="row" > role="cell"[aria-colspan="6"].
+    fireEvent.click(row);
+    const body = screen.getByTestId("vulnerabilities-body");
+    expect(body.getAttribute("role")).toBe("rowgroup");
+    const expanded = document.getElementById("cve-panel-CVE-2023-BBBB")!;
+    expect(expanded.parentElement).toBe(body);
+    expect(expanded.getAttribute("role")).toBe("row");
+    const expandedCell = expanded.firstElementChild as HTMLElement;
+    expect(expandedCell.getAttribute("role")).toBe("cell");
+    expect(expandedCell.getAttribute("aria-colspan")).toBe("6");
+
+    // Empty state renders a spanning cell with aria-colspan="6".
+    rerender(<VulnerabilitiesView items={[]} />);
+    const emptyCell = screen.getByTestId("vulnerabilities-body").querySelector('[role="row"] > [role="cell"]');
+    expect(emptyCell?.getAttribute("aria-colspan")).toBe("6");
+  });
 });

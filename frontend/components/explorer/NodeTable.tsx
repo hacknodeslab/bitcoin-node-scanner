@@ -11,7 +11,12 @@ import {
   ResponsiveRecordList,
   type RecordCardField,
 } from "@/components/ui/ResponsiveRecordList";
-import { TableRow, TableRowTrigger } from "@/components/ui/TableRow";
+import {
+  TableCell,
+  TableHeaderCell,
+  TableRow,
+  TableRowTrigger,
+} from "@/components/ui/TableRow";
 import { cn } from "@/lib/utils";
 import { formatEndpoint } from "@/lib/visited-nodes";
 import type { FreshRule, NodeOut, RiskLevel } from "@/lib/api/types";
@@ -147,54 +152,6 @@ function pillsFor(node: NodeOut, rule: FreshRule) {
   return out;
 }
 
-function SortIndicator({ active, dir }: { active: boolean; dir: SortDir }) {
-  if (!active) return null;
-  return (
-    <Glyph
-      name="caret"
-      className={cn("ml-[4px] text-muted", dir === "asc" ? "rotate-180" : "")}
-    />
-  );
-}
-
-interface HeaderCellProps {
-  col: ColumnDef;
-  sortBy: string | null;
-  sortDir: SortDir;
-  onSort: (key: string) => void;
-}
-
-function HeaderCell({ col, sortBy, sortDir, onSort }: HeaderCellProps) {
-  const sortable = col.sortKey !== null;
-  const active = sortable && sortBy === col.sortKey;
-  if (!sortable) {
-    return (
-      <div role="columnheader" className="text-label uppercase text-dim tracking-[0.5px]">
-        {col.label}
-      </div>
-    );
-  }
-  return (
-    <div
-      role="columnheader"
-      aria-sort={active ? (sortDir === "asc" ? "ascending" : "descending") : "none"}
-    >
-      <button
-        type="button"
-        onClick={() => onSort(col.sortKey!)}
-        className={cn(
-          "flex items-center text-label uppercase tracking-[0.5px] text-left",
-          active ? "text-text" : "text-dim",
-        )}
-        data-testid={`sort-${col.key}`}
-      >
-        {col.label}
-        <SortIndicator active={active} dir={sortDir} />
-      </button>
-    </div>
-  );
-}
-
 function NodeRow({
   node,
   selected,
@@ -221,26 +178,28 @@ function NodeRow({
       data-example={node.is_example ? "true" : undefined}
       data-testid={`node-row-${node.ip}`}
     >
-      <TableRowTrigger
-        onClick={onSelect}
-        aria-expanded={selected}
-        aria-label={`Inspect node ${endpoint}`}
-        className="gap-[6px] text-body-sm"
-        data-testid={`node-trigger-${node.ip}`}
-      >
-        <Glyph name="chevron" className="text-dim shrink-0" />
-        <span className="truncate" title={node.ip}>{shortAddress(node.ip)}</span>
-      </TableRowTrigger>
-      <span className={cn("text-body-sm", portClass)}>{node.port}</span>
-      <span className="text-body-sm text-text-dim truncate">
+      <TableCell className="min-w-0 flex items-center">
+        <TableRowTrigger
+          onClick={onSelect}
+          aria-expanded={selected}
+          aria-label={`Inspect node ${endpoint}`}
+          className="gap-[6px] text-body-sm"
+          data-testid={`node-trigger-${node.ip}`}
+        >
+          <Glyph name="chevron" className="text-dim shrink-0" />
+          <span className="truncate" title={node.ip}>{shortAddress(node.ip)}</span>
+        </TableRowTrigger>
+      </TableCell>
+      <TableCell className={cn("text-body-sm", portClass)}>{node.port}</TableCell>
+      <TableCell className="text-body-sm text-text-dim truncate">
         {node.version ?? "—"}
-      </span>
-      <span className="text-body-sm text-muted">{node.country_code ?? "—"}</span>
+      </TableCell>
+      <TableCell className="text-body-sm text-muted">{node.country_code ?? "—"}</TableCell>
       {gated ? (
-        <span className="text-body-sm text-text">{node.risk_level ?? "—"}</span>
+        <TableCell className="text-body-sm text-text">{node.risk_level ?? "—"}</TableCell>
       ) : null}
       {gated ? (
-        <span
+        <TableCell
           className={cn(
             "text-body-sm",
             node.cve_count ? "text-text" : "text-muted",
@@ -248,9 +207,9 @@ function NodeRow({
           data-testid="cve-count"
         >
           {node.cve_count ? node.cve_count : "—"}
-        </span>
+        </TableCell>
       ) : null}
-      <span className="flex flex-wrap gap-[4px]">{pillsFor(node, freshRule)}</span>
+      <TableCell className="flex flex-wrap gap-[4px]">{pillsFor(node, freshRule)}</TableCell>
     </TableRow>
   );
 }
@@ -413,6 +372,7 @@ export function NodeTable(props: NodeTableProps = {}) {
         items={nodes}
         getKey={(n) => n.id}
         label="Nodes table"
+        columnCount={columns.length}
         bodyTestId="node-table-body"
         loading={isLoading}
         loadingMessage="· loading nodes…"
@@ -425,22 +385,18 @@ export function NodeTable(props: NodeTableProps = {}) {
         onSortChange={handleSort}
         onSortDirToggle={() => setSortDir((d) => (d === "asc" ? "desc" : "asc"))}
         desktopHeader={
-          <div
-            className={cn(
-              "grid gap-[14px] px-[14px] py-[9px] border-b border-border",
-              gridTemplate,
-            )}
-          >
+          <TableRow className={cn("grid gap-[14px] border-border last:border-b", gridTemplate)}>
             {columns.map((col) => (
-              <HeaderCell
+              <TableHeaderCell
                 key={col.key}
-                col={col}
-                sortBy={sortBy}
-                sortDir={sortDir}
-                onSort={handleSort}
-              />
+                sortDirection={col.sortKey ? (sortBy === col.sortKey ? sortDir : null) : undefined}
+                onSort={col.sortKey ? () => handleSort(col.sortKey!) : undefined}
+                sortButtonTestId={col.sortKey ? `sort-${col.key}` : undefined}
+              >
+                {col.label}
+              </TableHeaderCell>
             ))}
-          </div>
+          </TableRow>
         }
         renderDesktopRow={(n) => (
           <NodeRow
