@@ -11,7 +11,13 @@ import {
   ResponsiveRecordList,
   type RecordCardField,
 } from "@/components/ui/ResponsiveRecordList";
-import { TableRow, TableRowTrigger } from "@/components/ui/TableRow";
+import {
+  TableCell,
+  TableHeaderCell,
+  TableRow,
+  TableRowTrigger,
+  type SortDirection,
+} from "@/components/ui/DataTable";
 import { cn } from "@/lib/utils";
 import { formatEndpoint } from "@/lib/visited-nodes";
 import type { FreshRule, NodeOut, RiskLevel } from "@/lib/api/types";
@@ -35,27 +41,24 @@ interface ColumnDef {
   key: string;
   label: string;
   sortKey: string | null; // null → not sortable
-  width: string; // tailwind grid-column track
+  colWidth?: string; // Tailwind width utility for `<colgroup><col /></colgroup>`
 }
 
 const COLUMNS: ColumnDef[] = [
-  { key: "ip", label: "IP", sortKey: "ip", width: "180px" },
-  { key: "port", label: "PORT", sortKey: "port", width: "60px" },
-  { key: "version", label: "VERSION", sortKey: "version", width: "180px" },
-  { key: "country", label: "CC", sortKey: "country_name", width: "40px" },
+  { key: "ip", label: "IP", sortKey: "ip", colWidth: "w-[201px]" },
+  { key: "port", label: "PORT", sortKey: "port", colWidth: "w-[74px]" },
+  { key: "version", label: "VERSION", sortKey: "version", colWidth: "w-[194px]" },
+  { key: "country", label: "CC", sortKey: "country_name", colWidth: "w-[54px]" },
   // Gated columns — `risk_level` and `cve_count` are only sent (and
   // sortable) when the request carries a risk token; hidden in the public view.
-  { key: "risk", label: "RISK", sortKey: "risk_level", width: "80px" },
-  { key: "cves", label: "CVES", sortKey: "cve_count", width: "70px" },
-  { key: "flags", label: "FLAGS", sortKey: null, width: "1fr" },
+  { key: "risk", label: "RISK", sortKey: "risk_level", colWidth: "w-[94px]" },
+  { key: "cves", label: "CVES", sortKey: "cve_count", colWidth: "w-[84px]" },
+  { key: "flags", label: "FLAGS", sortKey: null },
 ];
 const GATED_COLUMNS = new Set(["risk", "cves"]);
 const GATED_SORT_KEYS = new Set(["risk_level", "cve_count"]);
 const PUBLIC_COLUMNS = COLUMNS.filter((c) => !GATED_COLUMNS.has(c.key));
-
-const GRID_TEMPLATE = `grid-cols-[180px_60px_180px_40px_80px_70px_1fr]`;
-const GRID_TEMPLATE_PUBLIC = `grid-cols-[180px_60px_180px_40px_1fr]`;
-type SortDir = "asc" | "desc";
+type SortDir = SortDirection;
 
 const RISK_TO_CVE_SEVERITY: Record<RiskLevel, CveSeverity> = {
   CRITICAL: "critical",
@@ -147,60 +150,11 @@ function pillsFor(node: NodeOut, rule: FreshRule) {
   return out;
 }
 
-function SortIndicator({ active, dir }: { active: boolean; dir: SortDir }) {
-  if (!active) return null;
-  return (
-    <Glyph
-      name="caret"
-      className={cn("ml-[4px] text-muted", dir === "asc" ? "rotate-180" : "")}
-    />
-  );
-}
-
-interface HeaderCellProps {
-  col: ColumnDef;
-  sortBy: string | null;
-  sortDir: SortDir;
-  onSort: (key: string) => void;
-}
-
-function HeaderCell({ col, sortBy, sortDir, onSort }: HeaderCellProps) {
-  const sortable = col.sortKey !== null;
-  const active = sortable && sortBy === col.sortKey;
-  if (!sortable) {
-    return (
-      <div role="columnheader" className="text-label uppercase text-dim tracking-[0.5px]">
-        {col.label}
-      </div>
-    );
-  }
-  return (
-    <div
-      role="columnheader"
-      aria-sort={active ? (sortDir === "asc" ? "ascending" : "descending") : "none"}
-    >
-      <button
-        type="button"
-        onClick={() => onSort(col.sortKey!)}
-        className={cn(
-          "flex items-center text-label uppercase tracking-[0.5px] text-left",
-          active ? "text-text" : "text-dim",
-        )}
-        data-testid={`sort-${col.key}`}
-      >
-        {col.label}
-        <SortIndicator active={active} dir={sortDir} />
-      </button>
-    </div>
-  );
-}
-
 function NodeRow({
   node,
   selected,
   onSelect,
   gated,
-  gridTemplate,
   freshRule,
 }: {
   node: NodeOut;
@@ -208,7 +162,6 @@ function NodeRow({
   onSelect: () => void;
   /** Render the gated RISK and CVES cells (risk token present). */
   gated: boolean;
-  gridTemplate: string;
   freshRule: FreshRule;
 }) {
   const portClass = node.has_exposed_rpc ? "text-alert" : "text-text";
@@ -217,30 +170,33 @@ function NodeRow({
     <TableRow
       onActivate={onSelect}
       selected={selected}
-      className={cn(`grid ${gridTemplate} gap-[14px]`)}
       data-example={node.is_example ? "true" : undefined}
       data-testid={`node-row-${node.ip}`}
     >
-      <TableRowTrigger
-        onClick={onSelect}
-        aria-expanded={selected}
-        aria-label={`Inspect node ${endpoint}`}
-        className="gap-[6px] text-body-sm"
-        data-testid={`node-trigger-${node.ip}`}
-      >
-        <Glyph name="chevron" className="text-dim shrink-0" />
-        <span className="truncate" title={node.ip}>{shortAddress(node.ip)}</span>
-      </TableRowTrigger>
-      <span className={cn("text-body-sm", portClass)}>{node.port}</span>
-      <span className="text-body-sm text-text-dim truncate">
+      <TableCell className="truncate">
+        <TableRowTrigger
+          onClick={onSelect}
+          aria-expanded={selected}
+          aria-label={`Inspect node ${endpoint}`}
+          className="gap-[6px] text-body-sm"
+          data-testid={`node-trigger-${node.ip}`}
+        >
+          <Glyph name="chevron" className="text-dim shrink-0" />
+          <span className="truncate" title={node.ip}>
+            {shortAddress(node.ip)}
+          </span>
+        </TableRowTrigger>
+      </TableCell>
+      <TableCell className={cn("text-body-sm", portClass)}>{node.port}</TableCell>
+      <TableCell className="text-body-sm text-text-dim truncate" title={node.version ?? undefined}>
         {node.version ?? "—"}
-      </span>
-      <span className="text-body-sm text-muted">{node.country_code ?? "—"}</span>
+      </TableCell>
+      <TableCell className="text-body-sm text-muted">{node.country_code ?? "—"}</TableCell>
       {gated ? (
-        <span className="text-body-sm text-text">{node.risk_level ?? "—"}</span>
+        <TableCell className="text-body-sm text-text">{node.risk_level ?? "—"}</TableCell>
       ) : null}
       {gated ? (
-        <span
+        <TableCell
           className={cn(
             "text-body-sm",
             node.cve_count ? "text-text" : "text-muted",
@@ -248,9 +204,11 @@ function NodeRow({
           data-testid="cve-count"
         >
           {node.cve_count ? node.cve_count : "—"}
-        </span>
+        </TableCell>
       ) : null}
-      <span className="flex flex-wrap gap-[4px]">{pillsFor(node, freshRule)}</span>
+      <TableCell>
+        <span className="flex flex-wrap gap-[4px]">{pillsFor(node, freshRule)}</span>
+      </TableCell>
     </TableRow>
   );
 }
@@ -353,7 +311,7 @@ export function NodeTable(props: NodeTableProps = {}) {
   // token; the public view renders neither.
   const gated = useRiskToken() !== null;
   const columns = gated ? COLUMNS : PUBLIC_COLUMNS;
-  const gridTemplate = gated ? GRID_TEMPLATE : GRID_TEMPLATE_PUBLIC;
+  const colWidths = columns.map((c) => c.colWidth);
   // If the token is cleared while sorting by the gated column, fall back to
   // the default sort — otherwise the backend would 401 the request.
   if (!gated && GATED_SORT_KEYS.has(sortBy)) {
@@ -413,6 +371,9 @@ export function NodeTable(props: NodeTableProps = {}) {
         items={nodes}
         getKey={(n) => n.id}
         label="Nodes table"
+        columnCount={columns.length}
+        colWidths={colWidths}
+        tableMinWidthClassName="min-w-[722px]"
         bodyTestId="node-table-body"
         loading={isLoading}
         loadingMessage="· loading nodes…"
@@ -425,22 +386,19 @@ export function NodeTable(props: NodeTableProps = {}) {
         onSortChange={handleSort}
         onSortDirToggle={() => setSortDir((d) => (d === "asc" ? "desc" : "asc"))}
         desktopHeader={
-          <div
-            className={cn(
-              "grid gap-[14px] px-[14px] py-[9px] border-b border-border",
-              gridTemplate,
-            )}
-          >
+          <tr>
             {columns.map((col) => (
-              <HeaderCell
+              <TableHeaderCell
                 key={col.key}
-                col={col}
-                sortBy={sortBy}
+                label={col.label}
+                sortable={col.sortKey !== null}
+                active={col.sortKey !== null && sortBy === col.sortKey}
                 sortDir={sortDir}
-                onSort={handleSort}
+                onSort={col.sortKey !== null ? () => handleSort(col.sortKey!) : undefined}
+                sortTestId={col.sortKey !== null ? `sort-${col.key}` : undefined}
               />
             ))}
-          </div>
+          </tr>
         }
         renderDesktopRow={(n) => (
           <NodeRow
@@ -448,7 +406,6 @@ export function NodeTable(props: NodeTableProps = {}) {
             selected={props.selectedId === n.id}
             onSelect={() => props.onSelectNode?.(n)}
             gated={gated}
-            gridTemplate={gridTemplate}
             freshRule={props.freshRule ?? DEFAULT_FRESH_RULE}
           />
         )}

@@ -233,11 +233,30 @@ describe("VulnerabilitiesView", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     const panel = document.getElementById(panelId!);
     expect(panel).toBeTruthy();
+    expect(panel?.tagName).toBe("TR");
+    expect(panel?.parentElement?.tagName).toBe("TBODY");
+    expect(panel?.querySelector("td")?.getAttribute("colspan")).toBe("6");
     expect(panel?.contains(screen.getByTestId("affected-nodes-list"))).toBe(true);
 
     // Clicking again collapses it.
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(document.getElementById(panelId!)).toBeNull();
+  });
+
+  it("exposes a semantic table with <th scope='col'>, aria-sort on sortable columns only, and no wrapper divs in tbody", () => {
+    render(<VulnerabilitiesView items={FIXTURE} />);
+    const table = screen.getByRole("table", { name: "Vulnerabilities table" });
+    const tbody = table.querySelector("tbody")!;
+    expect(Array.from(tbody.children).every((el) => el.tagName === "TR")).toBe(true);
+
+    const nodesHeader = screen.getByTestId("sort-nodes").closest("th")!;
+    expect(nodesHeader.getAttribute("scope")).toBe("col");
+    expect(nodesHeader.getAttribute("aria-sort")).toBe("descending");
+
+    const cveHeader = screen.getByRole("columnheader", { name: "CVE" });
+    expect(cveHeader.tagName).toBe("TH");
+    expect(cveHeader.getAttribute("scope")).toBe("col");
+    expect(cveHeader.getAttribute("aria-sort")).toBeNull();
   });
 });

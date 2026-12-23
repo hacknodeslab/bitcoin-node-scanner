@@ -27,7 +27,17 @@ import { PageShell } from "../ui/PageShell";
 import { ResponsiveTableShell } from "../ui/ResponsiveTableShell";
 import { RecordCard, ResponsiveRecordList } from "../ui/ResponsiveRecordList";
 import { StatTile } from "../ui/StatTile";
-import { TableRow, TableRowTrigger, TableExpandedRow } from "../ui/TableRow";
+import {
+  DataTable,
+  TableBody,
+  TableCell,
+  TableExpandedRow,
+  TableHead,
+  TableHeaderCell,
+  TableRow,
+  TableRowTrigger,
+  TableStatusRow,
+} from "../ui/DataTable";
 import { Drawer, DrawerTitle, DrawerDescription } from "../ui/Drawer";
 import { QueryBar, parseQuery } from "../ui/QueryBar";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "../ui/Tabs";
@@ -82,25 +92,63 @@ describe("/DESIGN.md hard rules — class-level smoke", () => {
         items={[{ id: "1", name: "row" }]}
         getKey={(i) => i.id}
         label="Demo list"
+        columnCount={1}
         loadingMessage="loading"
         errorMessage="error"
         emptyMessage="empty"
-        desktopHeader={<div>header</div>}
-        renderDesktopRow={(i) => <div>{i.name}</div>}
+        desktopHeader={
+          <tr>
+            <TableHeaderCell label="NAME" />
+          </tr>
+        }
+        renderDesktopRow={(i) => (
+          <TableRow>
+            <TableCell>{i.name}</TableCell>
+          </TableRow>
+        )}
         renderMobileCard={(i) => (
           <RecordCard header={<span>{i.name}</span>} fields={[{ label: "ID", value: i.id }]} />
         )}
       />,
     ],
     ["StatTile", <StatTile key="s1" label="EXPOSED" value={42} delta={{ value: "+3", direction: "rising-bad" }} />],
-    ["TableRow selected", <TableRow key="r1" selected>row</TableRow>],
+    [
+      "DataTable with TableRow selected",
+      <DataTable key="r1" caption="Selected row demo">
+        <TableHead>
+          <tr>
+            <TableHeaderCell label="COL" sortable active sortDir="asc" onSort={() => {}} />
+          </tr>
+        </TableHead>
+        <TableBody>
+          <TableRow selected>
+            <TableCell>row</TableCell>
+          </TableRow>
+        </TableBody>
+      </DataTable>,
+    ],
     [
       "TableRow interactive with trigger",
-      <TableRow key="r1b" onActivate={() => {}}>
-        <TableRowTrigger onClick={() => {}}>row</TableRowTrigger>
-      </TableRow>,
+      <table key="r1b">
+        <tbody>
+          <TableRow onActivate={() => {}}>
+            <TableCell>
+              <TableRowTrigger onClick={() => {}}>row</TableRowTrigger>
+            </TableCell>
+          </TableRow>
+        </tbody>
+      </table>,
     ],
-    ["TableExpandedRow alert", <TableExpandedRow key="r2" state="alert">findings</TableExpandedRow>],
+    [
+      "TableExpandedRow alert",
+      <table key="r2">
+        <tbody>
+          <TableExpandedRow state="alert" colSpan={2}>
+            findings
+          </TableExpandedRow>
+        </tbody>
+      </table>,
+    ],
     ["QueryBar", <QueryBar key="q1" query="exposed=true risk=critical" matchCount={7} />],
     [
       "Tabs",
@@ -427,21 +475,46 @@ describe("StatTile delta direction", () => {
 });
 
 describe("TableRow selection state", () => {
-  it("selected row carries the 2px primary left border", () => {
-    const { container } = render(<TableRow selected>row</TableRow>);
-    const cls = container.firstElementChild?.className ?? "";
-    expect(cls).toMatch(/border-l-primary/);
-    expect(cls).toMatch(/border-l-2/);
+  it("selected row carries the 2px primary left border on <tr>", () => {
+    const { container } = render(
+      <table>
+        <tbody>
+          <TableRow selected>
+            <TableCell>row</TableCell>
+          </TableRow>
+        </tbody>
+      </table>,
+    );
+    const row = container.querySelector("tr")!;
+    expect(row.className).toMatch(/border-l-primary/);
+    expect(row.className).toMatch(/border-l-2/);
+    expect(row.className).toMatch(/bg-accent-bg/);
   });
 
   it("non-selected row does not carry primary", () => {
-    const { container } = render(<TableRow>row</TableRow>);
-    expect(container.firstElementChild?.className).not.toMatch(/-primary/);
+    const { container } = render(
+      <table>
+        <tbody>
+          <TableRow>
+            <TableCell>row</TableCell>
+          </TableRow>
+        </tbody>
+      </table>,
+    );
+    expect(container.querySelector("tr")?.className).not.toMatch(/-primary/);
   });
 
   it("non-interactive TableRow has no button role or focus stop", () => {
-    const { container } = render(<TableRow>static row</TableRow>);
-    const row = container.firstElementChild as HTMLElement;
+    const { container } = render(
+      <table>
+        <tbody>
+          <TableRow>
+            <TableCell>static row</TableCell>
+          </TableRow>
+        </tbody>
+      </table>,
+    );
+    const row = container.querySelector("tr") as HTMLElement;
     expect(row.getAttribute("role")).toBeNull();
     expect(row.getAttribute("tabindex")).toBeNull();
     expect(row.querySelector("button")).toBeNull();
@@ -450,11 +523,19 @@ describe("TableRow selection state", () => {
   it("interactive TableRow delegates non-interactive clicks and ignores nested button/link clicks", () => {
     const onActivate = vi.fn();
     const { getByTestId, getByRole } = render(
-      <TableRow onActivate={onActivate} data-testid="interactive-row">
-        <TableRowTrigger onClick={onActivate}>Open</TableRowTrigger>
-        <a href="https://example.com">External</a>
-        <span data-testid="plain-cell">Plain</span>
-      </TableRow>,
+      <table>
+        <tbody>
+          <TableRow onActivate={onActivate} data-testid="interactive-row">
+            <TableCell>
+              <TableRowTrigger onClick={onActivate}>Open</TableRowTrigger>
+            </TableCell>
+            <TableCell>
+              <a href="https://example.com">External</a>
+            </TableCell>
+            <TableCell data-testid="plain-cell">Plain</TableCell>
+          </TableRow>
+        </tbody>
+      </table>,
     );
 
     // Clicking a plain cell delegates to onActivate once.
@@ -472,6 +553,71 @@ describe("TableRow selection state", () => {
     fireEvent.click(getByRole("link", { name: "External" }));
     expect(onActivate).toHaveBeenCalledTimes(2);
     expect(getByTestId("interactive-row").className).toContain("cursor-pointer");
+  });
+
+  it("TableExpandedRow renders <tr><td colSpan={...}> with state border", () => {
+    const { container } = render(
+      <table>
+        <tbody>
+          <TableExpandedRow state="alert" colSpan={6} id="panel-1">
+            findings
+          </TableExpandedRow>
+        </tbody>
+      </table>,
+    );
+    const row = container.querySelector("tr")!;
+    const cell = row.querySelector("td")!;
+    expect(row.getAttribute("data-state")).toBe("alert");
+    expect(row.className).toMatch(/border-l-alert/);
+    expect(row.className).toMatch(/border-l-2/);
+    expect(cell.getAttribute("colspan")).toBe("6");
+    expect(cell.textContent).toBe("findings");
+  });
+});
+
+describe("DataTable semantic primitives", () => {
+  it("renders native table, sr-only caption, colgroup, th[scope=col] with aria-sort only on sortable headers, and status row", () => {
+    const onSort = vi.fn();
+    render(
+      <DataTable caption="Sample data table" colWidths={["w-[180px]", undefined]}>
+        <TableHead>
+          <tr>
+            <TableHeaderCell
+              label="HOST"
+              sortable
+              active
+              sortDir="asc"
+              onSort={onSort}
+              sortTestId="sort-host"
+            />
+            <TableHeaderCell label="FLAGS" />
+          </tr>
+        </TableHead>
+        <TableBody>
+          <TableStatusRow colSpan={2}>· empty</TableStatusRow>
+        </TableBody>
+      </DataTable>,
+    );
+
+    const table = screen.getByRole("table", { name: "Sample data table" });
+    expect(table.querySelector("caption")?.className).toContain("sr-only");
+    expect(table.querySelectorAll("colgroup col")).toHaveLength(2);
+
+    const headers = screen.getAllByRole("columnheader");
+    expect(headers).toHaveLength(2);
+    expect(headers[0].tagName).toBe("TH");
+    expect(headers[0].getAttribute("scope")).toBe("col");
+    expect(headers[0].getAttribute("aria-sort")).toBe("ascending");
+    expect(headers[1].tagName).toBe("TH");
+    expect(headers[1].getAttribute("scope")).toBe("col");
+    expect(headers[1].getAttribute("aria-sort")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("sort-host"));
+    expect(onSort).toHaveBeenCalledTimes(1);
+
+    const statusCell = table.querySelector("tbody td")!;
+    expect(statusCell.getAttribute("colspan")).toBe("2");
+    expect(statusCell.textContent).toBe("· empty");
   });
 });
 

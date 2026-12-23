@@ -1,9 +1,9 @@
 "use client";
 
-import { ReactNode } from "react";
+import { Fragment, ReactNode } from "react";
 import { Card, CardRow } from "@/components/ui/Card";
+import { DataTable, TableBody, TableHead, TableStatusRow } from "@/components/ui/DataTable";
 import { Glyph } from "@/components/ui/Glyph";
-import { TableRow } from "@/components/ui/TableRow";
 import { cn } from "@/lib/utils";
 
 export interface RecordSortOption {
@@ -81,8 +81,14 @@ export interface ResponsiveRecordListProps<T> {
   items: T[] | null | undefined;
   /** Stable React key per record. */
   getKey: (item: T) => string | number;
-  /** Accessible label for the record list region. */
+  /** Accessible label for the record list region and desktop `<table>` caption. */
   label: string;
+  /** Number of columns in the desktop table (used for `colSpan` on status rows). */
+  columnCount?: number;
+  /** Optional Tailwind width utility classes for desktop `<colgroup><col /></colgroup>`. */
+  colWidths?: ReadonlyArray<string | undefined>;
+  /** Optional minimum width class for the desktop `<table>` (e.g. `min-w-[722px]`). */
+  tableMinWidthClassName?: string;
   /** Optional `data-testid` applied to the scrollable body container. */
   bodyTestId?: string;
   /** Loading / error / empty states (rendered once for all viewports). */
@@ -97,25 +103,27 @@ export interface ResponsiveRecordListProps<T> {
   sortDir?: "asc" | "desc";
   onSortChange?: (key: string) => void;
   onSortDirToggle?: () => void;
-  /** Desktop CSS Grid header row (shown at `md` and above). */
+  /** Desktop `<tr>` header row containing `<TableHeaderCell>` elements (shown at `md` and above). */
   desktopHeader: ReactNode;
-  /** Desktop CSS Grid row renderer (shown at `md` and above). */
+  /** Desktop `<TableRow>` (`<tr>`) renderer (shown at `md` and above). */
   renderDesktopRow: (item: T) => ReactNode;
+  /** Optional desktop `<TableExpandedRow>` (`<tr>`) rendered as a sibling directly after the row in `<tbody>`. */
+  renderDesktopExpanded?: (item: T) => ReactNode;
   /** Mobile stacked card renderer (shown below `md`). */
   renderMobileCard: (item: T) => ReactNode;
-  /** Optional expanded panel rendered once directly below the active item. */
-  renderExpanded?: (item: T) => ReactNode;
+  /** Optional mobile expanded panel rendered directly below the mobile card. */
+  renderMobileExpanded?: (item: T) => ReactNode;
   className?: string;
 }
 
 /**
- * Shared responsive data list (WCAG 2.2 Techniques C32 & G206).
+ * Shared responsive data list (WCAG 2.2 Techniques C32, G206, G115, G140).
  *
  * - Below `md` (768px): renders labeled stacked cards built on `Card` /
  *   `CardRow` with an optional compact sort bar, eliminating horizontal
  *   scrolling even inside data tables.
- * - At `md` and above: renders the existing CSS Grid table header and rows
- *   unchanged.
+ * - At `md` and above: renders a native semantic HTML `<table>` (`DataTable`)
+ *   with `<caption>`, `<thead>`, `<tbody>`, `<th scope="col">`, `<tr>`, and `<td>`.
  *
  * Uses pure CSS media queries (`md:hidden` / `hidden md:block`) with zero JS
  * viewport-resize listeners.
@@ -124,6 +132,9 @@ export function ResponsiveRecordList<T>({
   items,
   getKey,
   label,
+  columnCount,
+  colWidths,
+  tableMinWidthClassName,
   bodyTestId,
   loading,
   loadingMessage,
@@ -137,11 +148,14 @@ export function ResponsiveRecordList<T>({
   onSortDirToggle,
   desktopHeader,
   renderDesktopRow,
+  renderDesktopExpanded,
   renderMobileCard,
-  renderExpanded,
+  renderMobileExpanded,
   className,
 }: ResponsiveRecordListProps<T>) {
   const showMobileSort = Boolean(sortOptions && sortOptions.length > 0 && onSortChange);
+  const isStatusState = Boolean(error || loading || !items || items.length === 0);
+  const resolvedColSpan = columnCount ?? colWidths?.length ?? 1;
 
   return (
     <div
@@ -188,32 +202,56 @@ export function ResponsiveRecordList<T>({
         </div>
       ) : null}
 
-      <div className="hidden md:block shrink-0">{desktopHeader}</div>
+      <div
+        className="flex-1 min-h-0 overflow-y-auto overflow-x-auto"
+        data-testid={bodyTestId}
+      >
+        <div className={isStatusState ? "block" : "hidden md:block"}>
+          <DataTable
+            caption={label}
+            colWidths={colWidths}
+            className={isStatusState ? undefined : tableMinWidthClassName}
+          >
+            <TableHead className={isStatusState ? "hidden md:table-header-group" : undefined}>
+              {desktopHeader}
+            </TableHead>
+            <TableBody>
+              {error ? (
+                <TableStatusRow colSpan={resolvedColSpan}>
+                  <span role="alert" className="text-body-sm text-alert">
+                    {errorMessage}
+                  </span>
+                </TableStatusRow>
+              ) : loading || !items ? (
+                <TableStatusRow colSpan={resolvedColSpan}>
+                  <span className="text-body-sm text-muted">{loadingMessage}</span>
+                </TableStatusRow>
+              ) : items.length === 0 ? (
+                <TableStatusRow colSpan={resolvedColSpan}>
+                  <span className="text-body-sm text-muted">{emptyMessage}</span>
+                </TableStatusRow>
+              ) : (
+                items.map((item) => (
+                  <Fragment key={getKey(item)}>
+                    {renderDesktopRow(item)}
+                    {renderDesktopExpanded?.(item)}
+                  </Fragment>
+                ))
+              )}
+            </TableBody>
+          </DataTable>
+        </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto" data-testid={bodyTestId}>
-        {error ? (
-          <TableRow>
-            <span role="alert" className="text-body-sm text-alert">
-              {errorMessage}
-            </span>
-          </TableRow>
-        ) : loading || !items ? (
-          <TableRow>
-            <span className="text-body-sm text-muted">{loadingMessage}</span>
-          </TableRow>
-        ) : items.length === 0 ? (
-          <TableRow>
-            <span className="text-body-sm text-muted">{emptyMessage}</span>
-          </TableRow>
-        ) : (
-          items.map((item) => (
-            <div key={getKey(item)}>
-              <div className="md:hidden px-[10px] py-[6px]">{renderMobileCard(item)}</div>
-              <div className="hidden md:block">{renderDesktopRow(item)}</div>
-              {renderExpanded?.(item)}
-            </div>
-          ))
-        )}
+        {!isStatusState && items ? (
+          <div className="md:hidden">
+            {items.map((item) => (
+              <div key={getKey(item)} className="px-[10px] py-[6px]">
+                {renderMobileCard(item)}
+                {renderMobileExpanded?.(item)}
+              </div>
+            ))}
+          </div>
+        ) : null}
       </div>
     </div>
   );

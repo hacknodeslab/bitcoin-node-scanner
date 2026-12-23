@@ -285,14 +285,17 @@ describe("NodeTable", () => {
     expect(onSelectNode).toHaveBeenCalledWith(NODE_LOW);
   });
 
-  it("empty and error status rows remain non-interactive with no row buttons", () => {
+  it("empty and error status rows remain non-interactive with no row buttons inside tbody", () => {
     const { rerender } = render(<NodeTable nodes={[]} />);
-    const body = screen.getByTestId("node-table-body");
-    expect(body.querySelector("button")).toBeNull();
-    expect(body.querySelector("[tabindex]")).toBeNull();
+    const tbody = screen.getByTestId("node-table-body").querySelector("tbody")!;
+    expect(tbody.querySelector("button")).toBeNull();
+    expect(tbody.querySelector("[tabindex]")).toBeNull();
+    expect(tbody.querySelector("td")?.getAttribute("colspan")).toBe("5");
 
     rerender(<NodeTable error={new Error("boom")} />);
-    expect(screen.getByTestId("node-table-body").querySelector("button")).toBeNull();
+    const errTbody = screen.getByTestId("node-table-body").querySelector("tbody")!;
+    expect(errTbody.querySelector("button")).toBeNull();
+    expect(errTbody.querySelector("td")?.getAttribute("colspan")).toBe("5");
   });
 
   it("selectedId marks only that row, not other ports of the same IP (#128)", () => {
@@ -302,10 +305,15 @@ describe("NodeTable", () => {
     expect(rows.map((r) => r.getAttribute("data-selected"))).toEqual([null, "true"]);
   });
 
-  it("clicking a sortable header toggles sort direction; aria-sort tracks the active column", () => {
+  it("clicking a sortable header toggles sort direction; aria-sort tracks the active column on <th scope='col'>", () => {
     render(<NodeTable nodes={[NODE_LOW]} />);
+    const table = screen.getByRole("table", { name: "Nodes table" });
+    expect(table.querySelector("thead")).toBeTruthy();
+    expect(table.querySelector("tbody")).toBeTruthy();
+
     const ipButton = screen.getByTestId("sort-ip");
-    const ipCell = ipButton.closest('[role="columnheader"]')!;
+    const ipCell = ipButton.closest("th")!;
+    expect(ipCell.getAttribute("scope")).toBe("col");
     expect(ipCell.getAttribute("aria-sort")).toBe("none");
     fireEvent.click(ipButton);
     expect(ipCell.getAttribute("aria-sort")).toBe("ascending");
@@ -313,9 +321,13 @@ describe("NodeTable", () => {
     expect(ipCell.getAttribute("aria-sort")).toBe("descending");
   });
 
-  it("FLAGS column header is not interactive", () => {
+  it("FLAGS column header is a non-sortable <th scope='col'> without aria-sort", () => {
     render(<NodeTable nodes={[NODE_LOW]} />);
     expect(screen.queryByTestId("sort-flags")).toBeNull();
+    const flagsHeader = screen.getByRole("columnheader", { name: "FLAGS" });
+    expect(flagsHeader.tagName).toBe("TH");
+    expect(flagsHeader.getAttribute("scope")).toBe("col");
+    expect(flagsHeader.getAttribute("aria-sort")).toBeNull();
   });
 
   it("renders empty-state line when nodes=[] and no error", () => {
