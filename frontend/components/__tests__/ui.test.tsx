@@ -27,7 +27,15 @@ import { PageShell } from "../ui/PageShell";
 import { ResponsiveTableShell } from "../ui/ResponsiveTableShell";
 import { RecordCard, ResponsiveRecordList } from "../ui/ResponsiveRecordList";
 import { StatTile } from "../ui/StatTile";
-import { TableRow, TableRowTrigger, TableExpandedRow } from "../ui/TableRow";
+import {
+  DataTableRoot,
+  TableCell,
+  TableExpandedRow,
+  TableHeaderCell,
+  TableRow,
+  TableRowGroup,
+  TableRowTrigger,
+} from "../ui/TableRow";
 import { Drawer, DrawerTitle, DrawerDescription } from "../ui/Drawer";
 import { QueryBar, parseQuery } from "../ui/QueryBar";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "../ui/Tabs";
@@ -101,6 +109,23 @@ describe("/DESIGN.md hard rules — class-level smoke", () => {
       </TableRow>,
     ],
     ["TableExpandedRow alert", <TableExpandedRow key="r2" state="alert">findings</TableExpandedRow>],
+    [
+      "DataTableRoot full hierarchy",
+      <DataTableRoot key="dt1" aria-label="Demo table" colCount={2}>
+        <TableRowGroup>
+          <TableRow>
+            <TableHeaderCell sortDirection="asc" onSort={() => {}}>NAME</TableHeaderCell>
+            <TableHeaderCell>STATUS</TableHeaderCell>
+          </TableRow>
+        </TableRowGroup>
+        <TableRowGroup>
+          <TableRow>
+            <TableCell>alpha</TableCell>
+            <TableCell>ok</TableCell>
+          </TableRow>
+        </TableRowGroup>
+      </DataTableRoot>,
+    ],
     ["QueryBar", <QueryBar key="q1" query="exposed=true risk=critical" matchCount={7} />],
     [
       "Tabs",
@@ -439,12 +464,63 @@ describe("TableRow selection state", () => {
     expect(container.firstElementChild?.className).not.toMatch(/-primary/);
   });
 
-  it("non-interactive TableRow has no button role or focus stop", () => {
+  it("non-interactive TableRow has row role and no button role or focus stop", () => {
     const { container } = render(<TableRow>static row</TableRow>);
     const row = container.firstElementChild as HTMLElement;
-    expect(row.getAttribute("role")).toBeNull();
+    expect(row.getAttribute("role")).toBe("row");
+    expect(row.getAttribute("role")).not.toBe("button");
     expect(row.getAttribute("tabindex")).toBeNull();
     expect(row.querySelector("button")).toBeNull();
+  });
+
+  it("ARIA table primitives expose table, rowgroup, row, columnheader, cell, and expanded colSpan semantics", () => {
+    const onSort = vi.fn();
+    render(
+      <DataTableRoot aria-label="Demo metrics" colCount={3}>
+        <TableRowGroup>
+          <TableRow>
+            <TableHeaderCell sortDirection="asc" onSort={onSort} sortButtonTestId="sort-name">
+              NAME
+            </TableHeaderCell>
+            <TableHeaderCell sortDirection={null} onSort={onSort} sortButtonTestId="sort-val">
+              VALUE
+            </TableHeaderCell>
+            <TableHeaderCell>NOTES</TableHeaderCell>
+          </TableRow>
+        </TableRowGroup>
+        <TableRowGroup>
+          <TableRow>
+            <TableCell>alpha</TableCell>
+            <TableCell>42</TableCell>
+            <TableCell>ok</TableCell>
+          </TableRow>
+          <TableExpandedRow state="alert" colSpan={3} data-testid="expanded-row">
+            Expanded findings
+          </TableExpandedRow>
+        </TableRowGroup>
+      </DataTableRoot>,
+    );
+
+    const table = screen.getByRole("table", { name: "Demo metrics" });
+    expect(table.getAttribute("aria-colcount")).toBe("3");
+
+    const rowgroups = screen.getAllByRole("rowgroup");
+    expect(rowgroups).toHaveLength(2);
+
+    const headers = screen.getAllByRole("columnheader");
+    expect(headers).toHaveLength(3);
+    expect(headers[0].getAttribute("aria-sort")).toBe("ascending");
+    expect(headers[1].getAttribute("aria-sort")).toBe("none");
+    expect(headers[2].getAttribute("aria-sort")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("sort-name"));
+    expect(onSort).toHaveBeenCalledTimes(1);
+
+    const expanded = screen.getByTestId("expanded-row");
+    expect(expanded.getAttribute("role")).toBe("row");
+    const expandedCell = expanded.firstElementChild as HTMLElement;
+    expect(expandedCell.getAttribute("role")).toBe("cell");
+    expect(expandedCell.getAttribute("aria-colspan")).toBe("3");
   });
 
   it("interactive TableRow delegates non-interactive clicks and ignores nested button/link clicks", () => {

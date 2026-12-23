@@ -1,9 +1,9 @@
 "use client";
 
-import { ReactNode } from "react";
+import { Fragment, ReactNode } from "react";
 import { Card, CardRow } from "@/components/ui/Card";
 import { Glyph } from "@/components/ui/Glyph";
-import { TableRow } from "@/components/ui/TableRow";
+import { DataTableRoot, TableCell, TableRow, TableRowGroup } from "@/components/ui/TableRow";
 import { cn } from "@/lib/utils";
 
 export interface RecordSortOption {
@@ -81,8 +81,10 @@ export interface ResponsiveRecordListProps<T> {
   items: T[] | null | undefined;
   /** Stable React key per record. */
   getKey: (item: T) => string | number;
-  /** Accessible label for the record list region. */
+  /** Accessible label for the data table. */
   label: string;
+  /** Number of columns in the desktop table (maps to `aria-colcount` and full-width `aria-colspan`). */
+  columnCount?: number;
   /** Optional `data-testid` applied to the scrollable body container. */
   bodyTestId?: string;
   /** Loading / error / empty states (rendered once for all viewports). */
@@ -115,7 +117,8 @@ export interface ResponsiveRecordListProps<T> {
  *   `CardRow` with an optional compact sort bar, eliminating horizontal
  *   scrolling even inside data tables.
  * - At `md` and above: renders the existing CSS Grid table header and rows
- *   unchanged.
+ *   inside a complete WAI-ARIA `table` → `rowgroup` → `row` → `columnheader` /
+ *   `cell` hierarchy.
  *
  * Uses pure CSS media queries (`md:hidden` / `hidden md:block`) with zero JS
  * viewport-resize listeners.
@@ -124,6 +127,7 @@ export function ResponsiveRecordList<T>({
   items,
   getKey,
   label,
+  columnCount,
   bodyTestId,
   loading,
   loadingMessage,
@@ -144,11 +148,7 @@ export function ResponsiveRecordList<T>({
   const showMobileSort = Boolean(sortOptions && sortOptions.length > 0 && onSortChange);
 
   return (
-    <div
-      role="region"
-      aria-label={label}
-      className={cn("flex-1 min-h-0 flex flex-col min-w-0", className)}
-    >
+    <div className={cn("flex-1 min-h-0 flex flex-col min-w-0", className)}>
       {showMobileSort ? (
         <div
           data-testid="mobile-sort-bar"
@@ -188,33 +188,55 @@ export function ResponsiveRecordList<T>({
         </div>
       ) : null}
 
-      <div className="hidden md:block shrink-0">{desktopHeader}</div>
+      <DataTableRoot
+        aria-label={label}
+        colCount={columnCount}
+        className="flex-1 min-h-0 flex flex-col min-w-0"
+      >
+        <TableRowGroup className="hidden md:block shrink-0">{desktopHeader}</TableRowGroup>
 
-      <div className="flex-1 min-h-0 overflow-y-auto" data-testid={bodyTestId}>
-        {error ? (
-          <TableRow>
-            <span role="alert" className="text-body-sm text-alert">
-              {errorMessage}
-            </span>
-          </TableRow>
-        ) : loading || !items ? (
-          <TableRow>
-            <span className="text-body-sm text-muted">{loadingMessage}</span>
-          </TableRow>
-        ) : items.length === 0 ? (
-          <TableRow>
-            <span className="text-body-sm text-muted">{emptyMessage}</span>
-          </TableRow>
-        ) : (
-          items.map((item) => (
-            <div key={getKey(item)}>
-              <div className="md:hidden px-[10px] py-[6px]">{renderMobileCard(item)}</div>
-              <div className="hidden md:block">{renderDesktopRow(item)}</div>
-              {renderExpanded?.(item)}
-            </div>
-          ))
-        )}
-      </div>
+        <TableRowGroup className="flex-1 min-h-0 overflow-y-auto" data-testid={bodyTestId}>
+          {error ? (
+            <TableRow>
+              <TableCell colSpan={columnCount}>
+                <span role="alert" className="text-body-sm text-alert">
+                  {errorMessage}
+                </span>
+              </TableCell>
+            </TableRow>
+          ) : loading || !items ? (
+            <TableRow>
+              <TableCell colSpan={columnCount}>
+                <span className="text-body-sm text-muted">{loadingMessage}</span>
+              </TableCell>
+            </TableRow>
+          ) : items.length === 0 ? (
+            <TableRow>
+              <TableCell colSpan={columnCount}>
+                <span className="text-body-sm text-muted">{emptyMessage}</span>
+              </TableCell>
+            </TableRow>
+          ) : (
+            items.map((item) => (
+              <Fragment key={getKey(item)}>
+                <div role="row" className="md:hidden">
+                  <div
+                    role="cell"
+                    aria-colspan={columnCount}
+                    className="md:hidden px-[10px] py-[6px]"
+                  >
+                    {renderMobileCard(item)}
+                  </div>
+                </div>
+                <div role="none" className="hidden md:block">
+                  {renderDesktopRow(item)}
+                </div>
+                {renderExpanded?.(item)}
+              </Fragment>
+            ))
+          )}
+        </TableRowGroup>
+      </DataTableRoot>
     </div>
   );
 }
