@@ -5,9 +5,8 @@ import { Pagination } from "@/components/ui/Pagination";
 import { Pill } from "@/components/ui/Pill";
 import { RecordCard, ResponsiveRecordList } from "@/components/ui/ResponsiveRecordList";
 import { StatTile } from "@/components/ui/StatTile";
-import { TableRow } from "@/components/ui/TableRow";
+import { TableCell, TableHeaderCell, TableRow } from "@/components/ui/DataTable";
 import { useNostrRelays, useNostrStats } from "@/lib/hooks";
-import { cn } from "@/lib/utils";
 import type { NostrRelayOut, NostrStatsOut } from "@/lib/api/types";
 
 const PAGE_SIZES = [25, 50, 100] as const;
@@ -17,7 +16,12 @@ const DEFAULT_PAGE_SIZE: PageSize = 50;
 // CDNs with a public IP list (the only ones the scanner can classify).
 const PROVIDERS = ["cloudflare", "cloudfront", "fastly"] as const;
 
-const GRID_TEMPLATE = "grid-cols-[1fr_140px_160px_1fr]";
+const COL_WIDTHS: ReadonlyArray<string | undefined> = [
+  undefined,
+  "w-[154px]",
+  "w-[174px]",
+  undefined,
+];
 
 function SummaryCards({ stats }: { stats: NostrStatsOut }) {
   // Per-provider counts come from the API (`stats.providers`) — no client-side
@@ -217,6 +221,8 @@ export function NostrView(props: NostrViewProps = {}) {
             items={relays}
             getKey={(r) => r.host}
             label="Nostr relays table"
+            columnCount={4}
+            colWidths={COL_WIDTHS}
             bodyTestId="nostr-body"
             loading={isLoading || (stats === undefined && !statsError)}
             loadingMessage="· loading relays…"
@@ -224,35 +230,32 @@ export function NostrView(props: NostrViewProps = {}) {
             errorMessage="· relay list failed to load"
             emptyMessage="· no relays match these filters"
             desktopHeader={
-              <div
-                className={cn(
-                  "grid gap-[14px] px-[14px] py-[9px] border-b border-border",
-                  GRID_TEMPLATE,
-                )}
-              >
-                <div className="text-label uppercase text-dim tracking-[0.5px]">HOST</div>
-                <div className="text-label uppercase text-dim tracking-[0.5px]">VERDICT</div>
-                <div className="text-label uppercase text-dim tracking-[0.5px]">PROVIDERS</div>
-                <div className="text-label uppercase text-dim tracking-[0.5px]">IPS</div>
-              </div>
+              <tr>
+                <TableHeaderCell label="HOST" />
+                <TableHeaderCell label="VERDICT" />
+                <TableHeaderCell label="PROVIDERS" />
+                <TableHeaderCell label="IPS" />
+              </tr>
             }
             renderDesktopRow={(r) => (
-              <TableRow
-                className={cn("grid gap-[14px]", GRID_TEMPLATE)}
-                data-testid={`relay-row-${r.host}`}
-              >
-                <span className="text-body-sm text-text truncate" title={r.host}>
+              <TableRow data-testid={`relay-row-${r.host}`}>
+                <TableCell className="text-body-sm text-text truncate" title={r.host}>
                   {r.host}
-                </span>
-                <span className="flex items-center">
-                  <Pill kind="CDN" verdict={r.verdict} />
-                </span>
-                <span className="text-body-sm text-text-dim truncate">
+                </TableCell>
+                <TableCell>
+                  <span className="flex items-center">
+                    <Pill kind="CDN" verdict={r.verdict} />
+                  </span>
+                </TableCell>
+                <TableCell className="text-body-sm text-text-dim truncate">
                   {r.providers.length ? r.providers.join(", ") : "—"}
-                </span>
-                <span className="text-body-sm text-text-dim truncate" title={r.ips.join(", ")}>
+                </TableCell>
+                <TableCell
+                  className="text-body-sm text-text-dim truncate"
+                  title={r.ips.join(", ")}
+                >
                   {r.ips.length ? r.ips.join(", ") : r.error ?? "—"}
-                </span>
+                </TableCell>
               </TableRow>
             )}
             renderMobileCard={(r) => (
