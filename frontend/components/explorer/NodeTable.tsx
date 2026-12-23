@@ -4,14 +4,16 @@ import { useMemo, useState } from "react";
 import { useNodes } from "@/lib/hooks";
 import { useRiskToken } from "@/lib/risk-token";
 import { Glyph } from "@/components/ui/Glyph";
+import { Pagination } from "@/components/ui/Pagination";
 import { Pill, type CveSeverity } from "@/components/ui/Pill";
 import {
   RecordCard,
   ResponsiveRecordList,
   type RecordCardField,
 } from "@/components/ui/ResponsiveRecordList";
-import { TableRow } from "@/components/ui/TableRow";
+import { TableRow, TableRowTrigger } from "@/components/ui/TableRow";
 import { cn } from "@/lib/utils";
+import { formatEndpoint } from "@/lib/visited-nodes";
 import type { FreshRule, NodeOut, RiskLevel } from "@/lib/api/types";
 import type { ExplorerFilters } from "@/lib/query-grammar";
 
@@ -210,18 +212,25 @@ function NodeRow({
   freshRule: FreshRule;
 }) {
   const portClass = node.has_exposed_rpc ? "text-alert" : "text-text";
+  const endpoint = formatEndpoint(node.ip, node.port);
   return (
     <TableRow
-      onClick={onSelect}
+      onActivate={onSelect}
       selected={selected}
-      className={cn("cursor-pointer", `grid ${gridTemplate} gap-[14px]`)}
+      className={cn(`grid ${gridTemplate} gap-[14px]`)}
       data-example={node.is_example ? "true" : undefined}
       data-testid={`node-row-${node.ip}`}
     >
-      <span className="flex items-center gap-[6px] text-body-sm">
-        <Glyph name="chevron" className="text-dim" />
+      <TableRowTrigger
+        onClick={onSelect}
+        aria-expanded={selected}
+        aria-label={`Inspect node ${endpoint}`}
+        className="gap-[6px] text-body-sm"
+        data-testid={`node-trigger-${node.ip}`}
+      >
+        <Glyph name="chevron" className="text-dim shrink-0" />
         <span className="truncate" title={node.ip}>{shortAddress(node.ip)}</span>
-      </span>
+      </TableRowTrigger>
       <span className={cn("text-body-sm", portClass)}>{node.port}</span>
       <span className="text-body-sm text-text-dim truncate">
         {node.version ?? "—"}
@@ -332,80 +341,6 @@ export interface NodeTableProps {
   onSelectNode?: (node: NodeOut) => void;
   /** Windows behind the STALE pill (from `/stats` → `fresh_rule`). */
   freshRule?: FreshRule;
-}
-
-interface PaginationProps {
-  page: number;
-  pageSize: PageSize;
-  total: number | null;
-  itemsOnPage: number;
-  onPrev: () => void;
-  onNext: () => void;
-  onPageSizeChange: (size: PageSize) => void;
-}
-
-function Pagination({
-  page,
-  pageSize,
-  total,
-  itemsOnPage,
-  onPrev,
-  onNext,
-  onPageSizeChange,
-}: PaginationProps) {
-  const offset = (page - 1) * pageSize;
-  const totalPages = total !== null ? Math.max(1, Math.ceil(total / pageSize)) : null;
-  const prevDisabled = page <= 1;
-  const nextDisabled =
-    total !== null
-      ? offset + itemsOnPage >= total
-      : itemsOnPage < pageSize;
-
-  return (
-    <div
-      data-testid="pagination"
-      className="flex flex-wrap items-center gap-x-[14px] gap-y-[6px] px-[14px] py-[8px] border-t border-border text-meta text-muted"
-    >
-      <button
-        type="button"
-        onClick={onPrev}
-        disabled={prevDisabled}
-        data-testid="pagination-prev"
-        className="text-text-dim hover:text-text disabled:text-dim disabled:cursor-not-allowed cursor-pointer"
-      >
-        ‹ prev
-      </button>
-      <span data-testid="pagination-status">
-        {totalPages !== null
-          ? `Page ${page} of ${totalPages} · ${total} results`
-          : `Page ${page}`}
-      </span>
-      <button
-        type="button"
-        onClick={onNext}
-        disabled={nextDisabled}
-        data-testid="pagination-next"
-        className="text-text-dim hover:text-text disabled:text-dim disabled:cursor-not-allowed cursor-pointer"
-      >
-        next ›
-      </button>
-      <span className="ml-auto flex items-center gap-[6px]">
-        <span className="text-dim">rows</span>
-        <select
-          data-testid="pagination-page-size"
-          value={pageSize}
-          onChange={(e) => onPageSizeChange(Number(e.target.value) as PageSize)}
-          className="bg-surface-2 text-text-dim border border-border px-[6px] py-[2px] text-meta cursor-pointer"
-        >
-          {PAGE_SIZES.map((s) => (
-            <option key={s} value={s}>
-              {s}
-            </option>
-          ))}
-        </select>
-      </span>
-    </div>
-  );
 }
 
 export function NodeTable(props: NodeTableProps = {}) {
@@ -534,9 +469,11 @@ export function NodeTable(props: NodeTableProps = {}) {
           pageSize={pageSize}
           total={total}
           itemsOnPage={nodes?.length ?? 0}
+          noun="results"
+          pageSizes={PAGE_SIZES}
           onPrev={() => setPage((p) => Math.max(1, p - 1))}
           onNext={() => setPage((p) => p + 1)}
-          onPageSizeChange={setPageSize}
+          onPageSizeChange={(size) => setPageSize(size as PageSize)}
         />
       ) : null}
     </div>

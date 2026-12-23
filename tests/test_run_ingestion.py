@@ -3,6 +3,7 @@ import fcntl
 import json
 import os
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -313,16 +314,42 @@ class TestScanTimeBudget:
 
 
 class TestLock:
-    def test_second_fire_skips(self, env):
-        env_lock = run_ingestion.LOCK_FILE
-        env_lock.parent.mkdir(parents=True, exist_ok=True)
-        fd = open(env_lock, "w")
+    def _hold(self):
+        lock = run_ingestion.LOCK_FILE
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        fd = open(lock, "w")
         fcntl.flock(fd, fcntl.LOCK_EX)
+        return fd
+
+    def test_held_lock_times_out_with_tempfail(self, env, monkeypatch):
+        calls = []
+        monkeypatch.setattr(run_ingestion.subprocess, "run", make_fake(calls))
+        fd = self._hold()
         try:
-            assert run_ingestion.main([]) == 0  # skips quietly
+            rc = run_ingestion.main(["--lock-wait-minutes", "0"])
         finally:
             fcntl.flock(fd, fcntl.LOCK_UN)
             fd.close()
+        # A missed run must not look like a success to systemd.
+        assert rc == run_ingestion.EXIT_LOCK_TIMEOUT != 0
+        assert calls == []
+
+    def test_waits_for_the_lock_then_runs(self, env, monkeypatch):
+        calls = []
+        monkeypatch.setattr(run_ingestion.subprocess, "run", make_fake(calls))
+        monkeypatch.setattr(run_ingestion, "LOCK_POLL_SECONDS", 0.01)
+        fd = self._hold()
+        released = threading.Timer(0.2, lambda: (fcntl.flock(fd, fcntl.LOCK_UN), fd.close()))
+        released.start()
+        try:
+            rc = run_ingestion.main(["--dry-run", "--lock-wait-minutes", "1"])
+        finally:
+            released.join()
+        assert rc != run_ingestion.EXIT_LOCK_TIMEOUT
+
+    def test_negative_wait_rejected(self, env):
+        with pytest.raises(SystemExit):
+            run_ingestion.main(["--lock-wait-minutes", "-1"])
 
 
 class TestBackup:

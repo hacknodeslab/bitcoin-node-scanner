@@ -6,11 +6,12 @@
  * TopNav, NodeTablePlaceholder, ExplorerFooter — to catch structural drift
  * without dragging in the network layer.
  */
-import { describe, it, expect } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { describe, it, expect, vi } from "vitest";
+import { render, screen, fireEvent } from "@testing-library/react";
 
 import { Brand } from "../brand/Brand";
 import { TopNav } from "../explorer/TopNav";
+import { OPEN_COMMAND_PALETTE_EVENT } from "../explorer/CommandPaletteTrigger";
 import { ExplorerFooter } from "../explorer/ExplorerFooter";
 import { NodeTable } from "../explorer/NodeTable";
 import { ThemeProvider } from "../providers/ThemeProvider";
@@ -30,17 +31,36 @@ describe("Brand", () => {
 });
 
 describe("TopNav", () => {
-  it("renders the brand, theme toggle, and the ⌘K palette hint", () => {
+  it("renders the brand, theme toggle, and an interactive ⌘K palette button", () => {
+    const onOpen = vi.fn();
+    window.addEventListener(OPEN_COMMAND_PALETTE_EVENT, onOpen);
+    try {
+      render(
+        <ThemeProvider>
+          <TopNav current="explorer" />
+        </ThemeProvider>,
+      );
+      expect(screen.getByTestId("brand")).toBeTruthy();
+      expect(screen.getByTestId("theme-toggle")).toBeTruthy();
+      const trigger = screen.getByRole("button", { name: "Open command palette" }) as HTMLButtonElement;
+      expect(trigger.disabled).toBe(false);
+      expect(trigger.textContent).toContain("K");
+      expect(trigger.textContent?.toLowerCase()).toContain("palette");
+      fireEvent.click(trigger);
+      expect(onOpen).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener(OPEN_COMMAND_PALETTE_EVENT, onOpen);
+    }
+  });
+
+  it("disables the palette trigger on non-explorer routes where CommandPaletteRoot is not mounted", () => {
     render(
       <ThemeProvider>
-        <TopNav />
+        <TopNav current="vulnerabilities" />
       </ThemeProvider>,
     );
-    expect(screen.getByTestId("brand")).toBeTruthy();
-    expect(screen.getByTestId("theme-toggle")).toBeTruthy();
-    const nav = screen.getByTestId("top-nav");
-    expect(nav.textContent).toContain("K");
-    expect(nav.textContent?.toLowerCase()).toContain("palette");
+    const trigger = screen.getByRole("button", { name: "Open command palette" }) as HTMLButtonElement;
+    expect(trigger.disabled).toBe(true);
   });
 });
 

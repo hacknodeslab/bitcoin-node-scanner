@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useRef, ReactNode } from "react";
+import { useEffect, useId, useState, useRef, ReactNode } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { cn } from "@/lib/utils";
 import { DialogOverlay, DialogPortal, DialogTitle, DialogDescription } from "./Dialog";
@@ -73,6 +73,11 @@ export function CommandPalette({
   const [argItem, setArgItem] = useState<CommandItem | null>(null);
   const [argValue, setArgValue] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
+  const idPrefix = useId();
+  const listboxId = `${idPrefix}-listbox`;
+  const argLabelId = `${idPrefix}-arg-label`;
+  const getOptionId = (itemId: string) =>
+    `${idPrefix}-opt-${itemId.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
 
   // Filter items by case-insensitive substring match on label.
   const filtered = groups
@@ -86,6 +91,10 @@ export function CommandPalette({
 
   const flatItems = filtered.flatMap((g) => g.items);
   const matchCount = flatItems.length;
+  const safeFocusedIndex =
+    matchCount > 0 ? Math.min(Math.max(focusedIndex, 0), matchCount - 1) : -1;
+  const activeItem = safeFocusedIndex >= 0 ? flatItems[safeFocusedIndex] : undefined;
+  const activeOptionId = activeItem ? getOptionId(activeItem.id) : undefined;
 
   // Reset state during render when `open` flips to true (React's documented
   // "adjust state when props change" pattern — avoids cascading renders from
@@ -101,12 +110,18 @@ export function CommandPalette({
     }
   }
 
-  // Auto-focus the input when opening (DOM side effect stays in an effect).
+  // Auto-focus the active input when opening or toggling argument mode.
   useEffect(() => {
     if (open) {
       inputRef.current?.focus();
     }
-  }, [open]);
+  }, [open, argItem]);
+
+  // Keep the highlighted option visible during keyboard navigation.
+  useEffect(() => {
+    if (!open || argItem || !activeOptionId) return;
+    document.getElementById(activeOptionId)?.scrollIntoView?.({ block: "nearest" });
+  }, [open, argItem, activeOptionId]);
 
   // Optional global ⌘K / Ctrl+K listener.
   useEffect(() => {
@@ -161,13 +176,17 @@ export function CommandPalette({
     }
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      setFocusedIndex((i) => (i + 1) % Math.max(matchCount, 1));
+      if (matchCount > 0) {
+        setFocusedIndex((i) => (i + 1) % matchCount);
+      }
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      setFocusedIndex((i) => (i - 1 + matchCount) % Math.max(matchCount, 1));
+      if (matchCount > 0) {
+        setFocusedIndex((i) => (i - 1 + matchCount) % matchCount);
+      }
     } else if (e.key === "Enter") {
       e.preventDefault();
-      const item = flatItems[focusedIndex];
+      const item = safeFocusedIndex >= 0 ? flatItems[safeFocusedIndex] : undefined;
       if (item) runItem(item);
     }
   };
@@ -203,11 +222,16 @@ export function CommandPalette({
             <Glyph name="chevron" className="text-primary" />
             {argItem ? (
               <>
-                <span className="text-body-sm text-dim whitespace-nowrap">
+                <span
+                  id={argLabelId}
+                  className="text-body-sm text-dim whitespace-nowrap"
+                >
                   {argItem.label}
                 </span>
                 <input
                   ref={inputRef}
+                  type="text"
+                  aria-labelledby={argLabelId}
                   value={argValue}
                   onChange={(e) => setArgValue(e.target.value)}
                   placeholder={argItem.argPlaceholder ?? "argument…"}
@@ -219,6 +243,13 @@ export function CommandPalette({
               <>
                 <input
                   ref={inputRef}
+                  type="text"
+                  role="combobox"
+                  aria-label="Search commands"
+                  aria-expanded={true}
+                  aria-autocomplete="list"
+                  aria-controls={listboxId}
+                  aria-activedescendant={activeOptionId}
                   value={query}
                   onChange={(e) => {
                     setQuery(e.target.value);
@@ -234,22 +265,32 @@ export function CommandPalette({
 
           {/* Groups (hidden while the argument-input row is active) */}
           {!argItem ? (
-            <div className="max-h-[420px] overflow-y-auto">
+            <div
+              id={listboxId}
+              role="listbox"
+              aria-label="Commands"
+              className="max-h-[420px] overflow-y-auto"
+            >
               {filtered.length === 0 ? (
-                <div className="px-[14px] py-[12px] text-meta text-dim">
+                <div
+                  role="presentation"
+                  className="px-[14px] py-[12px] text-meta text-dim"
+                >
                   · no commands match
                 </div>
               ) : (
-                filtered.map((g) => {
+                filtered.map((g, groupIndex) => {
                   const before = filtered
-                    .slice(0, filtered.indexOf(g))
+                    .slice(0, groupIndex)
                     .reduce((n, gg) => n + gg.items.length, 0);
                   return (
                     <CommandGroupBlock
                       key={g.label}
                       group={g}
+                      headingId={`${idPrefix}-group-${groupIndex}`}
+                      getOptionId={getOptionId}
                       indexOffset={before}
-                      focusedIndex={focusedIndex}
+                      focusedIndex={safeFocusedIndex}
                       onHover={setFocusedIndex}
                       onRun={runItem}
                     />
@@ -288,20 +329,32 @@ function Kbd({ children }: { children: ReactNode }) {
 
 function CommandGroupBlock({
   group,
+  headingId,
+  getOptionId,
   indexOffset,
   focusedIndex,
   onHover,
   onRun,
 }: {
   group: CommandGroup;
+  headingId: string;
+  getOptionId: (itemId: string) => string;
   indexOffset: number;
   focusedIndex: number;
   onHover: (i: number) => void;
   onRun: (item: CommandItem) => void;
 }) {
   return (
-    <div className="border-t border-border-dim first:border-t-0 py-[6px]">
-      <div className="px-[14px] py-[4px] text-label uppercase text-dim tracking-[0.6px]">
+    <div
+      role="group"
+      aria-labelledby={headingId}
+      className="border-t border-border-dim first:border-t-0 py-[6px]"
+    >
+      <div
+        id={headingId}
+        role="presentation"
+        className="px-[14px] py-[4px] text-label uppercase text-dim tracking-[0.6px]"
+      >
         {group.label}
       </div>
       {group.items.map((item, i) => {
@@ -310,6 +363,9 @@ function CommandGroupBlock({
         return (
           <div
             key={item.id}
+            id={getOptionId(item.id)}
+            role="option"
+            aria-selected={focused}
             data-focused={focused ? "true" : undefined}
             onMouseEnter={() => onHover(absIndex)}
             onClick={() => onRun(item)}

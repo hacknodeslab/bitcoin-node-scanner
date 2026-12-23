@@ -23,10 +23,12 @@ export function Glyph({
   className?: string;
   "aria-label"?: string;
 }) {
+  const hasLabel = Boolean(ariaLabel);
   return (
     <span
-      aria-hidden={ariaLabel ? undefined : "true"}
-      aria-label={ariaLabel}
+      role={hasLabel ? "img" : undefined}
+      aria-hidden={hasLabel ? undefined : "true"}
+      aria-label={hasLabel ? ariaLabel : undefined}
       className={cn("inline-block leading-none", className)}
     >
       {GLYPHS[name]}

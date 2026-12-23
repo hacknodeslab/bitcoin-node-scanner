@@ -68,4 +68,25 @@ def test_geoip_timeout_covers_the_lock_wait():
     unit = UNITS / "bitcoin-scanner-geoip.service"
     argv = shlex.split(_exec_starts(unit)[0])
     wait = int(argv[argv.index("--wait") + 1])
-    assert _timeout_seconds(unit) > wait
+    # Leave the three steps at least the hour they shared before.
+    assert _timeout_seconds(unit) >= wait + 3600
+
+
+def test_geoip_creates_the_lock_directory_first():
+    text = (UNITS / "bitcoin-scanner-geoip.service").read_text()
+    assert f"ExecStartPre=/bin/mkdir -p {DEPLOY_ROOT}/output/logs" in text
+
+
+def test_geoip_is_ordered_after_ingestion():
+    after = [
+        line.split("=", 1)[1].split()
+        for line in (UNITS / "bitcoin-scanner-geoip.service").read_text().splitlines()
+        if line.startswith("After=")
+    ]
+    assert any("bitcoin-scanner-ingest.service" in a for a in after)
+
+
+def test_ingest_timeout_covers_the_lock_wait():
+    work_budget = 3 * 3600
+    wait = int(_load_run_ingestion().DEFAULT_LOCK_WAIT_MINUTES * 60)
+    assert _timeout_seconds(UNITS / "bitcoin-scanner-ingest.service") >= work_budget + wait

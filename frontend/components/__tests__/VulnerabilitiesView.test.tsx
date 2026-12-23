@@ -197,4 +197,47 @@ describe("VulnerabilitiesView", () => {
     expect((within(details).getByTestId("cve-advisory-link-BCADV-20241008-f9553") as HTMLAnchorElement).href)
       .toBe(url);
   });
+
+  it("exposes a native disclosure button with aria-expanded and aria-controls while keeping links as siblings", () => {
+    const items = [
+      cveEntry(
+        "CVE-2026-117348",
+        "both",
+        "https://bitcoincore.org/en/2026/11/10/disclose-cve-2026-117348/",
+      ),
+    ];
+    render(<VulnerabilitiesView items={items} />);
+
+    const toggle = screen.getByRole("button", { name: "CVE-2026-117348 details" });
+    expect(toggle.tagName).toBe("BUTTON");
+    expect(toggle.getAttribute("type")).toBe("button");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    const panelId = toggle.getAttribute("aria-controls");
+    expect(panelId).toBe("cve-panel-CVE-2026-117348");
+    expect(document.getElementById(panelId!)).toBeNull();
+
+    // External advisory and NVD links must stay outside the disclosure button.
+    const advisoryLink = screen.getByTestId("cve-link-CVE-2026-117348");
+    const nvdLink = screen.getByTestId("cve-nvd-link-CVE-2026-117348");
+    expect(toggle.contains(advisoryLink)).toBe(false);
+    expect(toggle.contains(nvdLink)).toBe(false);
+    expect(advisoryLink.closest("button")).toBeNull();
+    expect(nvdLink.closest("button")).toBeNull();
+
+    // Clicking the advisory link must NOT expand the row.
+    fireEvent.click(advisoryLink);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+
+    // Activating the disclosure button expands the controlled TableExpandedRow.
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const panel = document.getElementById(panelId!);
+    expect(panel).toBeTruthy();
+    expect(panel?.contains(screen.getByTestId("affected-nodes-list"))).toBe(true);
+
+    // Clicking again collapses it.
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(document.getElementById(panelId!)).toBeNull();
+  });
 });

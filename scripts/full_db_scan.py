@@ -28,7 +28,6 @@ from src.node_identity import core_version
 
 QUERY = "product:Satoshi"
 BATCH_SIZE = 200  # nodes to accumulate before bulk-writing to DB
-API_KEY = os.getenv("SHODAN_API_KEY", "9Tk6l4k6Gr1xsHdL8mJJg2aQuoyd16LS")
 
 
 def extract_version(match: dict) -> str | None:
@@ -106,8 +105,13 @@ def main():
         print("ERROR: DATABASE_URL not set")
         sys.exit(1)
 
+    api_key = (os.getenv("SHODAN_API_KEY") or "").strip()
+    if not api_key or api_key == "YOUR_API_KEY_HERE":
+        print("ERROR: SHODAN_API_KEY not set", file=sys.stderr)
+        sys.exit(1)
+
     init_db()
-    api = shodan.Shodan(API_KEY)
+    api = shodan.Shodan(api_key)
 
     # Credit check
     info = api.info()
@@ -136,7 +140,7 @@ def main():
         scan_id = scan.id
         print(f"Scan iniciado en BD: ID={scan_id}\n")
 
-    scanner = BitcoinNodeScanner(api_key=API_KEY)
+    scanner = BitcoinNodeScanner(api_key=api_key)
 
     batch = []
     total_saved = 0

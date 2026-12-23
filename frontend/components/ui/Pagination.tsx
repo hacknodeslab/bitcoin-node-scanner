@@ -1,16 +1,19 @@
 "use client";
 
 /**
- * Shared table pagination footer: prev/next, "Page X of Y · N <noun>", and a
- * rows-per-page select. Used by the explorer-style tables (vulnerabilities,
- * nostr). Page numbers are 1-based; the caller owns page/pageSize state.
+ * Shared table pagination footer: prev/next, "Page X of Y · N <noun>" (or
+ * "Page X" when total is unknown), and a rows-per-page select. Used by the
+ * explorer-style tables (explorer, vulnerabilities, nostr). Page numbers are
+ * 1-based; the caller owns page/pageSize state.
  */
 export interface PaginationProps {
   page: number;
   pageSize: number;
-  total: number;
-  /** Plural noun for the total, e.g. "CVEs" or "relays". */
-  noun: string;
+  total: number | null;
+  /** Number of rows currently rendered on this page (used to disable next when total is null). */
+  itemsOnPage?: number;
+  /** Plural noun for the total, e.g. "results", "CVEs", or "relays". */
+  noun?: string;
   /** Page-size options offered in the select. */
   pageSizes?: readonly number[];
   onPrev: () => void;
@@ -24,13 +27,18 @@ export function Pagination({
   page,
   pageSize,
   total,
-  noun,
+  itemsOnPage,
+  noun = "results",
   pageSizes = DEFAULT_PAGE_SIZES,
   onPrev,
   onNext,
   onPageSizeChange,
 }: PaginationProps) {
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const totalPages = total !== null ? Math.max(1, Math.ceil(total / pageSize)) : null;
+  const nextDisabled =
+    totalPages !== null
+      ? page >= totalPages
+      : (itemsOnPage ?? 0) < pageSize;
   return (
     <div
       data-testid="pagination"
@@ -46,12 +54,14 @@ export function Pagination({
         ‹ prev
       </button>
       <span data-testid="pagination-status">
-        Page {page} of {totalPages} · {total} {noun}
+        {totalPages !== null
+          ? `Page ${page} of ${totalPages} · ${total} ${noun}`
+          : `Page ${page}`}
       </span>
       <button
         type="button"
         onClick={onNext}
-        disabled={page >= totalPages}
+        disabled={nextDisabled}
         data-testid="pagination-next"
         className="text-text-dim hover:text-text disabled:text-dim disabled:cursor-not-allowed cursor-pointer"
       >
