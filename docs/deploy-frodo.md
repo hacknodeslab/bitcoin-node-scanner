@@ -425,7 +425,7 @@ values was worth bringing over.
          `pesquisa.hacknodes.xyz`, another product.
    - [ ] Delete the ACM certificate that backed it (and its `_…audit`
          validation CNAME in the Cloudflare zone, if it was imported).
-   - [ ] Delete the GitHub repository secrets `EC2_SSH_KEY` and `WEB_API_KEY`
+   - [x] Delete the GitHub repository secrets `EC2_SSH_KEY` and `WEB_API_KEY`
          (`gh secret delete EC2_SSH_KEY && gh secret delete WEB_API_KEY`);
          only the removed `deploy.yml` used them.
 
