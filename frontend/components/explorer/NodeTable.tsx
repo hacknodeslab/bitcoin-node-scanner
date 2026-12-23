@@ -6,7 +6,11 @@ import { useRiskToken } from "@/lib/risk-token";
 import { Glyph } from "@/components/ui/Glyph";
 import { Pagination } from "@/components/ui/Pagination";
 import { Pill, type CveSeverity } from "@/components/ui/Pill";
-import { ResponsiveTableShell } from "@/components/ui/ResponsiveTableShell";
+import {
+  RecordCard,
+  ResponsiveRecordList,
+  type RecordCardField,
+} from "@/components/ui/ResponsiveRecordList";
 import { TableRow, TableRowTrigger } from "@/components/ui/TableRow";
 import { cn } from "@/lib/utils";
 import { formatEndpoint } from "@/lib/visited-nodes";
@@ -251,6 +255,75 @@ function NodeRow({
   );
 }
 
+function NodeCard({
+  node,
+  selected,
+  onSelect,
+  gated,
+  freshRule,
+}: {
+  node: NodeOut;
+  selected: boolean;
+  onSelect: () => void;
+  gated: boolean;
+  freshRule: FreshRule;
+}) {
+  const portClass = node.has_exposed_rpc ? "text-alert" : "text-text";
+  const pills = pillsFor(node, freshRule);
+  const fields: RecordCardField[] = [
+    { label: "VERSION", value: node.version ?? "—" },
+    { label: "COUNTRY", value: node.country_code ?? "—" },
+  ];
+  if (gated) {
+    fields.push(
+      { label: "RISK", value: node.risk_level ?? "—", valueClassName: "text-text" },
+      {
+        label: "CVES",
+        value: node.cve_count ? node.cve_count : "—",
+        valueClassName: node.cve_count ? "text-text" : "text-muted",
+      },
+    );
+  }
+  if (pills.length > 0) {
+    fields.push({
+      label: "FLAGS",
+      value: <span className="inline-flex flex-wrap justify-end gap-[4px]">{pills}</span>,
+    });
+  }
+
+  return (
+    <RecordCard
+      testId={`node-card-${node.ip}`}
+      dataExample={node.is_example}
+      selected={selected}
+      onClick={onSelect}
+      header={
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onSelect();
+          }}
+          className="w-full flex items-center justify-between gap-[8px] text-left focus-visible:outline focus-visible:outline-1 focus-visible:outline-primary"
+        >
+          <span className="flex items-center gap-[6px] min-w-0 text-body-sm font-medium text-text">
+            <Glyph name="chevron" className="text-dim shrink-0" />
+            <span className="break-all" title={node.ip}>
+              {shortAddress(node.ip)}
+            </span>
+            <span className="text-dim">:</span>
+            <span className={cn("shrink-0", portClass)}>{node.port}</span>
+          </span>
+          <span className="text-label uppercase text-dim shrink-0">
+            {node.has_exposed_rpc ? "ALERT" : "NODE"}
+          </span>
+        </button>
+      }
+      fields={fields}
+    />
+  );
+}
+
 export interface NodeTableProps {
   /** Override the SWR result — used for tests. */
   nodes?: NodeOut[];
@@ -330,59 +403,65 @@ export function NodeTable(props: NodeTableProps = {}) {
     }
   }
 
-  return (
-    <div data-testid="node-table" className="flex flex-col min-h-0">
-      {/* Shared horizontal scroll: header and rows move together on narrow
-          screens; min width = fixed tracks (610px) + gaps (84px) + padding
-          (28px). */}
-      <ResponsiveTableShell minWidthClassName="min-w-[722px]" label="Nodes table">
-        <div
-          className={cn(
-            "grid gap-[14px] px-[14px] py-[9px] border-b border-border",
-            gridTemplate,
-          )}
-        >
-          {columns.map((col) => (
-            <HeaderCell
-              key={col.key}
-              col={col}
-              sortBy={sortBy}
-              sortDir={sortDir}
-              onSort={handleSort}
-            />
-          ))}
-        </div>
+  const sortOptions = columns
+    .filter((c): c is ColumnDef & { sortKey: string } => c.sortKey !== null)
+    .map((c) => ({ key: c.sortKey, label: c.label }));
 
-        <div className="flex-1 min-h-0 overflow-y-auto" data-testid="node-table-body">
-          {error ? (
-            <TableRow>
-              <span role="alert" className="text-body-sm text-alert">
-                · nodes failed to load
-              </span>
-            </TableRow>
-          ) : isLoading || !nodes ? (
-            <TableRow>
-              <span className="text-body-sm text-muted">· loading nodes…</span>
-            </TableRow>
-          ) : nodes.length === 0 ? (
-            <TableRow>
-              <span className="text-body-sm text-muted">· no nodes match the current filters</span>
-            </TableRow>
-          ) : (
-            nodes.map((n) => (
-              <NodeRow
-                key={n.id}
-                node={n}
-                selected={props.selectedId === n.id}
-                onSelect={() => props.onSelectNode?.(n)}
-                gated={gated}
-                gridTemplate={gridTemplate}
-                freshRule={props.freshRule ?? DEFAULT_FRESH_RULE}
+  return (
+    <div data-testid="node-table" className="flex flex-col flex-1 min-h-0">
+      <ResponsiveRecordList
+        items={nodes}
+        getKey={(n) => n.id}
+        label="Nodes table"
+        bodyTestId="node-table-body"
+        loading={isLoading}
+        loadingMessage="· loading nodes…"
+        error={error}
+        errorMessage="· nodes failed to load"
+        emptyMessage="· no nodes match the current filters"
+        sortOptions={sortOptions}
+        sortBy={sortBy}
+        sortDir={sortDir}
+        onSortChange={handleSort}
+        onSortDirToggle={() => setSortDir((d) => (d === "asc" ? "desc" : "asc"))}
+        desktopHeader={
+          <div
+            className={cn(
+              "grid gap-[14px] px-[14px] py-[9px] border-b border-border",
+              gridTemplate,
+            )}
+          >
+            {columns.map((col) => (
+              <HeaderCell
+                key={col.key}
+                col={col}
+                sortBy={sortBy}
+                sortDir={sortDir}
+                onSort={handleSort}
               />
-            ))
-          )}
-        </div>
-      </ResponsiveTableShell>
+            ))}
+          </div>
+        }
+        renderDesktopRow={(n) => (
+          <NodeRow
+            node={n}
+            selected={props.selectedId === n.id}
+            onSelect={() => props.onSelectNode?.(n)}
+            gated={gated}
+            gridTemplate={gridTemplate}
+            freshRule={props.freshRule ?? DEFAULT_FRESH_RULE}
+          />
+        )}
+        renderMobileCard={(n) => (
+          <NodeCard
+            node={n}
+            selected={props.selectedId === n.id}
+            onSelect={() => props.onSelectNode?.(n)}
+            gated={gated}
+            freshRule={props.freshRule ?? DEFAULT_FRESH_RULE}
+          />
+        )}
+      />
 
       {!hasInjected ? (
         <Pagination

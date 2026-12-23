@@ -8,6 +8,8 @@ export interface StatTileProps {
   delta?: { value: string; direction: DeltaDirection };
   /** Optional muted sub-label rendered under the value (e.g. "303 / 1067 resolved"). */
   hint?: string;
+  /** Render label and value on a single horizontal row below `md` to save vertical space. */
+  compactRow?: boolean;
   className?: string;
 }
 
@@ -18,7 +20,7 @@ export interface StatTileProps {
  * OK is good → use `ok`. The caller declares the direction; the tile colours
  * accordingly. There is no "auto-sign" detection: meaning is data-domain.
  */
-export function StatTile({ label, value, delta, hint, className }: StatTileProps) {
+export function StatTile({ label, value, delta, hint, compactRow, className }: StatTileProps) {
   const deltaClass =
     !delta
       ? ""
@@ -29,9 +31,15 @@ export function StatTile({ label, value, delta, hint, className }: StatTileProps
           : "text-muted";
 
   return (
-    <div className={cn("bg-bg px-[14px] py-[10px]", className)}>
+    <div
+      className={cn(
+        "bg-bg px-[10px] py-[6px] md:px-[14px] md:py-[10px]",
+        compactRow && "flex items-center justify-between md:block",
+        className,
+      )}
+    >
       <div className="text-label uppercase text-dim tracking-[0.5px]">{label}</div>
-      <div className="mt-[3px] text-mono-num">
+      <div className={cn(compactRow ? "md:mt-[3px]" : "mt-[2px] md:mt-[3px]", "text-mono-num")}>
         <span className="text-text">{value}</span>
         {delta ? (
           <span className={cn("ml-[4px] text-label", deltaClass)}>{delta.value}</span>

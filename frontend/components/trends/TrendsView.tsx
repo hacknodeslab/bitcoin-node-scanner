@@ -415,33 +415,38 @@ function CveExposureCard() {
             : undefined
       }
       actions={
-        <div className="flex flex-wrap items-center gap-x-[8px] gap-y-[6px]">
+        <div
+          className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-x-[8px] gap-y-[6px]"
+          data-testid="cve-exposure-actions"
+        >
           <select
             aria-label="split lines by"
             data-testid="cve-split"
-            className="bg-surface-2 border border-border text-text text-meta px-[6px] py-[2px] max-w-full"
+            className="bg-surface-2 border border-border text-text text-meta px-[6px] py-[4px] sm:py-[2px] w-full sm:w-auto max-w-full"
             value={split}
             onChange={(e) => setSplitParam(e.target.value === "impl" ? "impl" : null)}
           >
             <option value="network">by network</option>
             <option value="impl">by implementation</option>
           </select>
-          <label htmlFor="cve-select" className="text-meta text-dim uppercase">
-            cve
-          </label>
-          <select
-            id="cve-select"
-            data-testid="cve-select"
-            className="bg-surface-2 border border-border text-text text-meta px-[6px] py-[2px] max-w-full"
-            value={cve ?? ""}
-            onChange={(e) => setUrlCve(e.target.value)}
-          >
-            {advisoryItems.map((item) => (
-              <option key={item.cve_id} value={item.cve_id}>
-                {item.cve_id}
-              </option>
-            ))}
-          </select>
+          <div className="flex items-center gap-[8px] w-full sm:w-auto min-w-0">
+            <label htmlFor="cve-select" className="text-meta text-dim uppercase shrink-0">
+              cve
+            </label>
+            <select
+              id="cve-select"
+              data-testid="cve-select"
+              className="bg-surface-2 border border-border text-text text-meta px-[6px] py-[4px] sm:py-[2px] flex-1 sm:flex-initial w-full sm:w-auto min-w-0 max-w-full"
+              value={cve ?? ""}
+              onChange={(e) => setUrlCve(e.target.value)}
+            >
+              {advisoryItems.map((item) => (
+                <option key={item.cve_id} value={item.cve_id}>
+                  {item.cve_id}
+                </option>
+              ))}
+            </select>
+          </div>
           {exposure?.warning && (
             <span className="text-meta text-warn" data-testid="cve-warning">
               {exposure.warning}
@@ -455,7 +460,7 @@ function CveExposureCard() {
         </div>
       }
     >
-      <div className="flex flex-wrap items-end justify-between gap-x-[16px] gap-y-[6px] pb-[8px]">
+      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-end sm:justify-between gap-x-[16px] gap-y-[8px] pb-[8px]">
         <div>
           <div className="text-[22px] leading-none" data-testid="cve-current">
             {latest ? `${latest.affected_pct}%` : "—"}
@@ -486,31 +491,36 @@ function CveExposureCard() {
             </div>
           )}
         </div>
-        <div className="text-meta text-dim sm:text-right max-w-full">
-          <div className="flex flex-wrap items-center sm:justify-end gap-x-[8px] gap-y-[6px]">
-            {severity && <Pill kind="CVE" severity={severity} />}
-            {catalogItem && (
-              <span className="uppercase" data-testid="cve-severity">
-                {catalogItem.severity}
-              </span>
-            )}
-            {catalogItem?.cvss_score != null && <span>cvss {catalogItem.cvss_score}</span>}
-            {exposure && <span>{exposure.source}</span>}
-            {exposure?.published && <span>disclosed {exposure.published.slice(0, 10)}</span>}
-            {exposure?.advisory_url && (
-              <a
-                href={exposure.advisory_url}
-                target="_blank"
-                rel="noreferrer"
-                className="underline hover:text-text"
-              >
-                advisory ↗
-              </a>
-            )}
+        <div className="text-meta text-dim sm:text-right w-full sm:w-auto max-w-full">
+          <div
+            className="flex flex-col sm:flex-row sm:flex-wrap items-start sm:items-center sm:justify-end gap-x-[8px] gap-y-[6px]"
+            data-testid="cve-exposure-meta"
+          >
+            <div className="flex flex-wrap items-center gap-x-[8px] gap-y-[4px]">
+              {severity && <Pill kind="CVE" severity={severity} />}
+              {catalogItem && (
+                <span className="uppercase" data-testid="cve-severity">
+                  {catalogItem.severity}
+                </span>
+              )}
+              {catalogItem?.cvss_score != null && <span>cvss {catalogItem.cvss_score}</span>}
+              {exposure && <span>{exposure.source}</span>}
+              {exposure?.published && <span>disclosed {exposure.published.slice(0, 10)}</span>}
+              {exposure?.advisory_url && (
+                <a
+                  href={exposure.advisory_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="underline hover:text-text"
+                >
+                  advisory ↗
+                </a>
+              )}
+            </div>
             <button
               type="button"
               data-testid="cve-csv"
-              className="bg-surface-2 border border-border text-text-dim text-meta px-[6px] py-[2px] hover:text-text"
+              className="bg-surface-2 border border-border text-text-dim text-meta px-[6px] py-[4px] sm:py-[2px] w-full sm:w-auto text-center hover:text-text"
               onClick={() =>
                 downloadCsv(
                   `${(displayedCve ?? "cve").toLowerCase()}-exposure.csv`,

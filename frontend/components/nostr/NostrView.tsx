@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { Pagination } from "@/components/ui/Pagination";
 import { Pill } from "@/components/ui/Pill";
-import { ResponsiveTableShell } from "@/components/ui/ResponsiveTableShell";
+import { RecordCard, ResponsiveRecordList } from "@/components/ui/ResponsiveRecordList";
 import { StatTile } from "@/components/ui/StatTile";
 import { TableRow } from "@/components/ui/TableRow";
 import { useNostrRelays, useNostrStats } from "@/lib/hooks";
@@ -66,16 +66,16 @@ function FilterBar({
 }) {
   return (
     <div
-      className="flex flex-wrap items-center gap-x-[12px] gap-y-[6px] px-[14px] py-[8px] border-b border-border text-meta"
+      className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-x-[12px] gap-y-[8px] px-[14px] py-[8px] border-b border-border text-meta"
       data-testid="nostr-filters"
     >
-      <label className="flex items-center gap-[6px] max-w-full min-w-0">
+      <label className="flex items-center justify-between sm:justify-start gap-[8px] w-full sm:w-auto max-w-full min-w-0">
         <span className="text-dim uppercase tracking-[0.5px] shrink-0">provider</span>
         <select
           data-testid="filter-provider"
           value={filters.provider ?? ""}
           onChange={(e) => onChange({ ...filters, provider: e.target.value || undefined })}
-          className="bg-surface-2 text-text-dim border border-border px-[6px] py-[2px] text-meta cursor-pointer max-w-full"
+          className="bg-surface-2 text-text-dim border border-border px-[6px] py-[4px] sm:py-[2px] text-meta cursor-pointer flex-1 sm:flex-initial w-full sm:w-auto min-w-0 max-w-full"
         >
           <option value="">all</option>
           {PROVIDERS.map((p) => (
@@ -86,13 +86,13 @@ function FilterBar({
         </select>
       </label>
 
-      <label className="flex items-center gap-[6px] max-w-full min-w-0">
+      <label className="flex items-center justify-between sm:justify-start gap-[8px] w-full sm:w-auto max-w-full min-w-0">
         <span className="text-dim uppercase tracking-[0.5px] shrink-0">verdict</span>
         <select
           data-testid="filter-verdict"
           value={filters.verdict ?? ""}
           onChange={(e) => onChange({ ...filters, verdict: e.target.value || undefined })}
-          className="bg-surface-2 text-text-dim border border-border px-[6px] py-[2px] text-meta cursor-pointer max-w-full"
+          className="bg-surface-2 text-text-dim border border-border px-[6px] py-[4px] sm:py-[2px] text-meta cursor-pointer flex-1 sm:flex-initial w-full sm:w-auto min-w-0 max-w-full"
         >
           <option value="">all</option>
           {verdictOptions.map((v) => (
@@ -103,7 +103,7 @@ function FilterBar({
         </select>
       </label>
 
-      <label className="flex items-center gap-[6px] cursor-pointer">
+      <label className="flex items-center gap-[6px] cursor-pointer w-full sm:w-auto">
         <input
           data-testid="filter-behind-cdn"
           type="checkbox"
@@ -118,7 +118,7 @@ function FilterBar({
           type="button"
           data-testid="filter-clear"
           onClick={() => onChange({})}
-          className="ml-auto text-text-dim hover:text-text cursor-pointer"
+          className="self-start sm:self-auto sm:ml-auto text-text-dim hover:text-text cursor-pointer"
         >
           clear
         </button>
@@ -213,55 +213,78 @@ export function NostrView(props: NostrViewProps = {}) {
         <>
           <FilterBar filters={filters} verdictOptions={verdictOptions} onChange={updateFilters} />
 
-          <ResponsiveTableShell minWidthClassName="min-w-[640px]" label="Nostr relays table">
-            <div
-              className={cn("grid gap-[14px] px-[14px] py-[9px] border-b border-border", GRID_TEMPLATE)}
-            >
-              <div className="text-label uppercase text-dim tracking-[0.5px]">HOST</div>
-              <div className="text-label uppercase text-dim tracking-[0.5px]">VERDICT</div>
-              <div className="text-label uppercase text-dim tracking-[0.5px]">PROVIDERS</div>
-              <div className="text-label uppercase text-dim tracking-[0.5px]">IPS</div>
-            </div>
-
-            <div className="flex-1 min-h-0 overflow-y-auto" data-testid="nostr-body">
-              {error ? (
-                <TableRow>
-                  <span role="alert" className="text-body-sm text-alert">
-                    · relay list failed to load
-                  </span>
-                </TableRow>
-              ) : isLoading || (stats === undefined && !statsError) || !relays ? (
-                <TableRow>
-                  <span className="text-body-sm text-muted">· loading relays…</span>
-                </TableRow>
-              ) : relays.length === 0 ? (
-                <TableRow>
-                  <span className="text-body-sm text-muted">· no relays match these filters</span>
-                </TableRow>
-              ) : (
-                relays.map((r) => (
-                  <TableRow
-                    key={r.host}
-                    className={cn("grid gap-[14px]", GRID_TEMPLATE)}
-                    data-testid={`relay-row-${r.host}`}
-                  >
-                    <span className="text-body-sm text-text truncate" title={r.host}>
+          <ResponsiveRecordList
+            items={relays}
+            getKey={(r) => r.host}
+            label="Nostr relays table"
+            bodyTestId="nostr-body"
+            loading={isLoading || (stats === undefined && !statsError)}
+            loadingMessage="· loading relays…"
+            error={error}
+            errorMessage="· relay list failed to load"
+            emptyMessage="· no relays match these filters"
+            desktopHeader={
+              <div
+                className={cn(
+                  "grid gap-[14px] px-[14px] py-[9px] border-b border-border",
+                  GRID_TEMPLATE,
+                )}
+              >
+                <div className="text-label uppercase text-dim tracking-[0.5px]">HOST</div>
+                <div className="text-label uppercase text-dim tracking-[0.5px]">VERDICT</div>
+                <div className="text-label uppercase text-dim tracking-[0.5px]">PROVIDERS</div>
+                <div className="text-label uppercase text-dim tracking-[0.5px]">IPS</div>
+              </div>
+            }
+            renderDesktopRow={(r) => (
+              <TableRow
+                className={cn("grid gap-[14px]", GRID_TEMPLATE)}
+                data-testid={`relay-row-${r.host}`}
+              >
+                <span className="text-body-sm text-text truncate" title={r.host}>
+                  {r.host}
+                </span>
+                <span className="flex items-center">
+                  <Pill kind="CDN" verdict={r.verdict} />
+                </span>
+                <span className="text-body-sm text-text-dim truncate">
+                  {r.providers.length ? r.providers.join(", ") : "—"}
+                </span>
+                <span className="text-body-sm text-text-dim truncate" title={r.ips.join(", ")}>
+                  {r.ips.length ? r.ips.join(", ") : r.error ?? "—"}
+                </span>
+              </TableRow>
+            )}
+            renderMobileCard={(r) => (
+              <RecordCard
+                testId={`relay-card-${r.host}`}
+                header={
+                  <div className="flex items-center justify-between gap-[8px]">
+                    <span
+                      className="text-body-sm font-medium text-text break-all min-w-0"
+                      title={r.host}
+                    >
                       {r.host}
                     </span>
-                    <span className="flex items-center">
+                    <span className="shrink-0">
                       <Pill kind="CDN" verdict={r.verdict} />
                     </span>
-                    <span className="text-body-sm text-text-dim truncate">
-                      {r.providers.length ? r.providers.join(", ") : "—"}
-                    </span>
-                    <span className="text-body-sm text-text-dim truncate" title={r.ips.join(", ")}>
-                      {r.ips.length ? r.ips.join(", ") : r.error ?? "—"}
-                    </span>
-                  </TableRow>
-                ))
-              )}
-            </div>
-          </ResponsiveTableShell>
+                  </div>
+                }
+                fields={[
+                  {
+                    label: "PROVIDERS",
+                    value: r.providers.length ? r.providers.join(", ") : "—",
+                  },
+                  {
+                    label: "IPS",
+                    value: r.ips.length ? r.ips.join(", ") : r.error ?? "—",
+                    valueClassName: "break-all",
+                  },
+                ]}
+              />
+            )}
+          />
 
           {!injected && total > 0 ? (
             <Pagination

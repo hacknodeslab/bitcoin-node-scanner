@@ -5,7 +5,7 @@ import { useMemo, useState } from "react";
 import { Glyph } from "@/components/ui/Glyph";
 import { Pagination } from "@/components/ui/Pagination";
 import { Pill, type CveSeverity } from "@/components/ui/Pill";
-import { ResponsiveTableShell } from "@/components/ui/ResponsiveTableShell";
+import { RecordCard, ResponsiveRecordList } from "@/components/ui/ResponsiveRecordList";
 import { TableExpandedRow, TableRow, TableRowTrigger } from "@/components/ui/TableRow";
 import { useAffectedNodes, useVulnerabilities } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
@@ -200,10 +200,10 @@ function AffectedNodesPanel({ cveId }: { cveId: string }) {
       </div>
       <ul className="flex flex-col gap-[2px]">
         {affected.nodes.map((n) => (
-          <li key={n.id} className="text-body-sm">
+          <li key={n.id} className="text-body-sm break-words">
             <Link
               href={`/?node=${n.id}`}
-              className="text-text-dim hover:text-text"
+              className="text-text-dim hover:text-text break-all"
               data-testid={`affected-node-${n.ip}`}
             >
               {n.ip}:{n.port}
@@ -275,127 +275,208 @@ export function VulnerabilitiesView(props: VulnerabilitiesViewProps = {}) {
     }
   }
 
+  const sortOptions = COLUMNS.filter(
+    (c): c is ColumnDef & { sortKey: SortKey } => c.sortKey !== null,
+  ).map((c) => ({ key: c.sortKey, label: c.label }));
+
   return (
     <main className="flex-1 min-h-0 flex flex-col" data-testid="vulnerabilities-view">
-      <ResponsiveTableShell minWidthClassName="min-w-[720px]" label="Vulnerabilities table">
-        <div
-          className={cn(
-            "grid gap-[14px] px-[14px] py-[9px] border-b border-border",
-            GRID_TEMPLATE,
-          )}
-        >
-          {COLUMNS.map((col) => (
-            <HeaderCell
-              key={col.key}
-              col={col}
-              sortBy={sortBy}
-              sortDir={sortDir}
-              onSort={handleSort}
-            />
-          ))}
-        </div>
-
-        <div className="flex-1 min-h-0 overflow-y-auto" data-testid="vulnerabilities-body">
-          {error ? (
-            <TableRow>
-              <span role="alert" className="text-body-sm text-alert">
-                · CVE catalog failed to load
-              </span>
-            </TableRow>
-          ) : isLoading || !pageItems ? (
-            <TableRow>
-              <span className="text-body-sm text-muted">· loading CVEs…</span>
-            </TableRow>
-          ) : pageItems.length === 0 ? (
-            <TableRow>
-              <span className="text-body-sm text-muted">· no CVEs in the catalog</span>
-            </TableRow>
-          ) : (
-            pageItems.map((e) => {
-              const isOpen = expanded === e.cve_id;
-              const panelId = `cve-panel-${e.cve_id}`;
-              const toggleExpanded = () => setExpanded(isOpen ? null : e.cve_id);
-              return (
-                <div key={e.cve_id}>
-                  <TableRow
-                    onActivate={toggleExpanded}
-                    selected={isOpen}
-                    className={cn(`grid ${GRID_TEMPLATE} gap-[14px]`)}
-                    data-testid={`cve-row-${e.cve_id}`}
+      <ResponsiveRecordList
+        items={pageItems}
+        getKey={(e) => e.cve_id}
+        label="Vulnerabilities table"
+        bodyTestId="vulnerabilities-body"
+        loading={isLoading}
+        loadingMessage="· loading CVEs…"
+        error={error}
+        errorMessage="· CVE catalog failed to load"
+        emptyMessage="· no CVEs in the catalog"
+        sortOptions={sortOptions}
+        sortBy={sortBy}
+        sortDir={sortDir}
+        onSortChange={(k) => handleSort(k as SortKey)}
+        onSortDirToggle={() => setSortDir((d) => (d === "asc" ? "desc" : "asc"))}
+        desktopHeader={
+          <div
+            className={cn(
+              "grid gap-[14px] px-[14px] py-[9px] border-b border-border",
+              GRID_TEMPLATE,
+            )}
+          >
+            {COLUMNS.map((col) => (
+              <HeaderCell
+                key={col.key}
+                col={col}
+                sortBy={sortBy}
+                sortDir={sortDir}
+                onSort={handleSort}
+              />
+            ))}
+          </div>
+        }
+        renderDesktopRow={(e) => {
+          const isOpen = expanded === e.cve_id;
+          const panelId = `cve-panel-${e.cve_id}`;
+          const toggleExpanded = () => setExpanded(isOpen ? null : e.cve_id);
+          return (
+            <TableRow
+              onActivate={toggleExpanded}
+              selected={isOpen}
+              className={cn(`grid ${GRID_TEMPLATE} gap-[14px]`)}
+              data-testid={`cve-row-${e.cve_id}`}
+            >
+              <span className="flex items-center">{severityPill(e.severity)}</span>
+              <span className="flex items-center gap-[6px] text-body-sm">
+                <TableRowTrigger
+                  onClick={toggleExpanded}
+                  aria-expanded={isOpen}
+                  aria-controls={panelId}
+                  aria-label={`${e.cve_id} details`}
+                  className="shrink-0"
+                  data-testid={`cve-toggle-${e.cve_id}`}
+                >
+                  <Glyph
+                    name="chevron"
+                    className={cn("text-dim", isOpen ? "rotate-90" : "")}
+                  />
+                </TableRowTrigger>
+                {/* Advisory-sourced CVEs may have no NVD entry yet — link
+                    the advisory, which always has content. */}
+                <a
+                  href={e.advisory_url ?? nvdHref(e.cve_id)}
+                  target="_blank"
+                  rel="noreferrer"
+                  onClick={(ev) => ev.stopPropagation()}
+                  className="hover:text-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[2px] focus-visible:outline-text"
+                  data-testid={`cve-link-${e.cve_id}`}
+                >
+                  {e.cve_id}
+                </a>
+                {isSyntheticId(e.cve_id) && (
+                  <span
+                    className="text-meta text-dim uppercase tracking-[0.3px]"
+                    title="Bitcoin Core security advisory with no CVE assigned. The id is ours; the advisory page on bitcoincore.org describes the issue."
+                    data-testid={`cve-no-cve-${e.cve_id}`}
                   >
-                    <span className="flex items-center">{severityPill(e.severity)}</span>
-                    <span className="flex items-center gap-[6px] text-body-sm">
-                      <TableRowTrigger
-                        onClick={toggleExpanded}
-                        aria-expanded={isOpen}
-                        aria-controls={panelId}
-                        aria-label={`${e.cve_id} details`}
-                        className="shrink-0"
-                        data-testid={`cve-toggle-${e.cve_id}`}
+                    no CVE
+                  </span>
+                )}
+                {e.advisory_url && e.source === "both" && (
+                  <a
+                    href={nvdHref(e.cve_id)}
+                    target="_blank"
+                    rel="noreferrer"
+                    onClick={(ev) => ev.stopPropagation()}
+                    className="text-meta text-dim hover:text-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[2px] focus-visible:outline-text"
+                    data-testid={`cve-nvd-link-${e.cve_id}`}
+                  >
+                    nvd ↗
+                  </a>
+                )}
+              </span>
+              <span className="text-body-sm text-text">
+                {e.cvss_score !== null ? e.cvss_score.toFixed(1) : "—"}
+              </span>
+              <span className="text-body-sm text-text-dim">{formatDate(e.published)}</span>
+              <span className="text-body-sm text-text-dim truncate">
+                {affectedVersionsLabel(e.affected_versions)}
+              </span>
+              <span className="text-body-sm text-text">{e.affected_node_count}</span>
+            </TableRow>
+          );
+        }}
+        renderMobileCard={(e) => {
+          const isOpen = expanded === e.cve_id;
+          const panelId = `cve-panel-${e.cve_id}`;
+          const toggleExpanded = () => setExpanded(isOpen ? null : e.cve_id);
+          return (
+            <RecordCard
+              testId={`cve-card-${e.cve_id}`}
+              selected={isOpen}
+              onClick={toggleExpanded}
+              header={
+                <div className="flex items-center justify-between gap-[8px]">
+                  <div className="flex flex-wrap items-center gap-[6px] min-w-0 text-body-sm">
+                    <button
+                      type="button"
+                      aria-expanded={isOpen}
+                      aria-controls={panelId}
+                      aria-label={`Toggle details for ${e.cve_id}`}
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        toggleExpanded();
+                      }}
+                      className="text-dim hover:text-text focus-visible:outline focus-visible:outline-1 focus-visible:outline-primary"
+                    >
+                      <Glyph
+                        name="chevron"
+                        className={cn("text-dim", isOpen ? "rotate-90" : "")}
+                      />
+                    </button>
+                    <a
+                      href={e.advisory_url ?? nvdHref(e.cve_id)}
+                      target="_blank"
+                      rel="noreferrer"
+                      onClick={(ev) => ev.stopPropagation()}
+                      className="text-text hover:underline break-all"
+                      data-testid={`cve-card-link-${e.cve_id}`}
+                    >
+                      {e.cve_id}
+                    </a>
+                    {isSyntheticId(e.cve_id) && (
+                      <span
+                        className="text-meta text-dim uppercase tracking-[0.3px]"
+                        title="Bitcoin Core security advisory with no CVE assigned. The id is ours; the advisory page on bitcoincore.org describes the issue."
+                        data-testid={`cve-card-no-cve-${e.cve_id}`}
                       >
-                        <Glyph
-                          name="chevron"
-                          className={cn("text-dim", isOpen ? "rotate-90" : "")}
-                        />
-                      </TableRowTrigger>
-                      {/* Advisory-sourced CVEs may have no NVD entry yet — link
-                          the advisory, which always has content. */}
+                        no CVE
+                      </span>
+                    )}
+                    {e.advisory_url && e.source === "both" && (
                       <a
-                        href={e.advisory_url ?? nvdHref(e.cve_id)}
+                        href={nvdHref(e.cve_id)}
                         target="_blank"
                         rel="noreferrer"
                         onClick={(ev) => ev.stopPropagation()}
-                        className="hover:text-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[2px] focus-visible:outline-text"
-                        data-testid={`cve-link-${e.cve_id}`}
+                        className="text-meta text-dim hover:text-text"
+                        data-testid={`cve-card-nvd-link-${e.cve_id}`}
                       >
-                        {e.cve_id}
+                        nvd ↗
                       </a>
-                      {isSyntheticId(e.cve_id) && (
-                        <span
-                          className="text-meta text-dim uppercase tracking-[0.3px]"
-                          title="Bitcoin Core security advisory with no CVE assigned. The id is ours; the advisory page on bitcoincore.org describes the issue."
-                          data-testid={`cve-no-cve-${e.cve_id}`}
-                        >
-                          no CVE
-                        </span>
-                      )}
-                      {e.advisory_url && e.source === "both" && (
-                        <a
-                          href={nvdHref(e.cve_id)}
-                          target="_blank"
-                          rel="noreferrer"
-                          onClick={(ev) => ev.stopPropagation()}
-                          className="text-meta text-dim hover:text-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[2px] focus-visible:outline-text"
-                          data-testid={`cve-nvd-link-${e.cve_id}`}
-                        >
-                          nvd ↗
-                        </a>
-                      )}
-                    </span>
-                    <span className="text-body-sm text-text">
-                      {e.cvss_score !== null ? e.cvss_score.toFixed(1) : "—"}
-                    </span>
-                    <span className="text-body-sm text-text-dim">{formatDate(e.published)}</span>
-                    <span className="text-body-sm text-text-dim truncate">
-                      {affectedVersionsLabel(e.affected_versions)}
-                    </span>
-                    <span className="text-body-sm text-text">{e.affected_node_count}</span>
-                  </TableRow>
-                  {isOpen ? (
-                    <TableExpandedRow
-                      id={panelId}
-                      state={SEVERITY_RANK[e.severity?.toUpperCase() ?? ""] >= 3 ? "alert" : "warn"}
-                    >
-                      <CveDetails entry={e} />
-                      <AffectedNodesPanel cveId={e.cve_id} />
-                    </TableExpandedRow>
-                  ) : null}
+                    )}
+                  </div>
+                  <span className="shrink-0">{severityPill(e.severity)}</span>
                 </div>
-              );
-            })
-          )}
-        </div>
-      </ResponsiveTableShell>
+              }
+              fields={[
+                {
+                  label: "CVSS",
+                  value: e.cvss_score !== null ? e.cvss_score.toFixed(1) : "—",
+                  valueClassName: "text-text",
+                },
+                { label: "PUBLISHED", value: formatDate(e.published) },
+                { label: "AFFECTS", value: affectedVersionsLabel(e.affected_versions) },
+                {
+                  label: "NODES",
+                  value: e.affected_node_count,
+                  valueClassName: "text-text",
+                },
+              ]}
+            />
+          );
+        }}
+        renderExpanded={(e) =>
+          expanded === e.cve_id ? (
+            <TableExpandedRow
+              id={`cve-panel-${e.cve_id}`}
+              state={SEVERITY_RANK[e.severity?.toUpperCase() ?? ""] >= 3 ? "alert" : "warn"}
+            >
+              <CveDetails entry={e} />
+              <AffectedNodesPanel cveId={e.cve_id} />
+            </TableExpandedRow>
+          ) : null
+        }
+      />
 
       {!hasInjected && total > 0 ? (
         <Pagination

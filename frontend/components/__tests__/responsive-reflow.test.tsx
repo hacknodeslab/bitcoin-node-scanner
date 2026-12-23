@@ -1,25 +1,30 @@
 /**
- * Unit tests for WCAG 2.2 SC 1.4.10 Reflow primitives and responsive class
- * contracts across PageShell, ResponsiveTableShell, TopNav, StatsStrip,
- * Drawer, VulnerabilitiesView, and NostrView.
+ * Unit tests for WCAG 2.2 SC 1.4.10 Reflow primitives and mobile-first
+ * collapsible navigation, stacked card views, and drawer visited-nodes
+ * disclosure across PageShell, ResponsiveRecordList, TopNav, StatsStrip,
+ * Drawer, Tabs, NodeTable, VulnerabilitiesView, and NostrView.
  */
 import { describe, it, expect, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 
 import { PageShell } from "../ui/PageShell";
 import { ResponsiveTableShell } from "../ui/ResponsiveTableShell";
+import { RecordCard, ResponsiveRecordList } from "../ui/ResponsiveRecordList";
 import { Drawer, DrawerTitle, DrawerDescription } from "../ui/Drawer";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "../ui/Tabs";
 import { TopNav } from "../explorer/TopNav";
 import { StatsStrip } from "../explorer/StatsStrip";
+import { NodeTable } from "../explorer/NodeTable";
 import { ThemeProvider } from "../providers/ThemeProvider";
 import { VulnerabilitiesView } from "../vulnerabilities/VulnerabilitiesView";
 import { NostrView } from "../nostr/NostrView";
-import type { StatsOut } from "@/lib/api/types";
+import type { NodeOut, StatsOut } from "@/lib/api/types";
 
 vi.mock("@/lib/hooks", async () => {
   const actual = await vi.importActual<typeof import("@/lib/hooks")>("@/lib/hooks");
   return {
     ...actual,
+    useNodes: () => ({ nodes: [], total: 0, error: null, isLoading: false }),
     useVulnerabilities: () => ({
       catalog: undefined,
       error: null,
@@ -48,6 +53,44 @@ const STATS_FIXTURE: StatsOut = {
   fresh_rule: { reachable_hours: 48, scanned_days: 7 },
 };
 
+const NODE_FIXTURE: NodeOut = {
+  id: 1,
+  ip: "203.0.113.42",
+  port: 8333,
+  version: "/Satoshi:27.0.0/",
+  user_agent: "/Satoshi:27.0.0/",
+  protocol_version: 70016,
+  services: null,
+  risk_level: "LOW",
+  is_vulnerable: false,
+  has_exposed_rpc: true,
+  is_dev_version: false,
+  is_example: false,
+  country_code: "DE",
+  country_name: "Germany",
+  city: null,
+  subdivision: null,
+  asn: null,
+  asn_name: null,
+  geo_country_code: null,
+  geo_country_name: null,
+  first_seen: "2026-12-01T00:00:00Z",
+  last_seen: "2026-12-17T12:00:00Z",
+  hostname: null,
+  os_info: null,
+  isp: null,
+  org: null,
+  open_ports: null,
+  vulns: null,
+  tags: null,
+  cpe: null,
+  cve_count: 0,
+  top_cve: null,
+  banner: null,
+  latitude: null,
+  longitude: null,
+};
+
 describe("PageShell", () => {
   it("uses min-h-[100dvh] below lg and h-[100dvh] at lg+", () => {
     render(<PageShell>content</PageShell>);
@@ -73,82 +116,129 @@ describe("ResponsiveTableShell", () => {
   });
 });
 
-describe("TopNav responsive wrapping", () => {
-  it("applies flex-wrap to header, brand-and-links group, and nav", () => {
+describe("TopNav collapsible mobile navigation", () => {
+  it("toggles the mobile menu panel, supports Esc-to-close, and returns focus to the button", () => {
     render(
       <ThemeProvider>
         <TopNav current="explorer" />
       </ThemeProvider>,
     );
-    const header = screen.getByTestId("top-nav");
-    const nav = screen.getByTestId("top-nav-links");
-    expect(header.className).toContain("flex-wrap");
-    expect(nav.parentElement?.className).toContain("flex-wrap");
-    expect(nav.className).toContain("flex-wrap");
+    const toggle = screen.getByTestId("top-nav-menu-toggle");
+    const menu = screen.getByTestId("top-nav-menu");
+
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.getAttribute("aria-controls")).toBe(menu.id);
+    expect(menu.className).toContain("hidden");
+    expect(menu.className).toContain("md:flex");
+
+    // Open menu
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(menu.className).toContain("flex-col");
+    expect(within(menu).getByTestId("top-nav-links")).toBeTruthy();
+    expect(within(menu).getByTestId("theme-toggle")).toBeTruthy();
+    expect(menu.textContent?.toLowerCase()).toContain("palette");
+
+    // Press Escape to close and return focus to toggle button
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(menu.className).toContain("hidden");
+    expect(document.activeElement).toBe(toggle);
   });
 });
 
-describe("StatsStrip responsive grid", () => {
-  it("uses grid-cols-2 sm:grid-cols-3 md:grid-cols-5 in both loading and loaded states", () => {
+describe("StatsStrip compact responsive grid", () => {
+  it("uses grid-cols-2 md:grid-cols-5 in both loading and loaded states", () => {
     const { rerender } = render(<StatsStrip loading />);
     const loadingGrid = screen.getByTestId("stats-strip-loading");
     expect(loadingGrid.className).toContain("grid-cols-2");
-    expect(loadingGrid.className).toContain("sm:grid-cols-3");
     expect(loadingGrid.className).toContain("md:grid-cols-5");
 
     rerender(<StatsStrip data={STATS_FIXTURE} onToggleScope={() => {}} />);
     const totalTile = screen.getByTestId("stat-tile-TOTAL");
     const loadedGrid = totalTile.parentElement!;
     expect(loadedGrid.className).toContain("grid-cols-2");
-    expect(loadedGrid.className).toContain("sm:grid-cols-3");
     expect(loadedGrid.className).toContain("md:grid-cols-5");
     expect(screen.getByTestId("stat-tile-OK").className).toContain("col-span-2");
+    expect(screen.getByTestId("stat-tile-OK").className).toContain("md:col-span-1");
   });
 });
 
-describe("Drawer responsive stacking", () => {
-  it("stacks vertically below md with a full-width horizontal sliver strip", () => {
+describe("ResponsiveRecordList and stacked card views", () => {
+  it("renders mobile stacked cards below md and desktop table at md+", () => {
+    const onSortChange = vi.fn();
+    const onSortDirToggle = vi.fn();
     render(
-      <Drawer
-        open
-        onOpenChange={() => {}}
-        sliverLabel="VISITED"
-        sliverItems={[
-          { id: "1", label: "203.0.113.1:8333", active: true },
-          { id: "2", label: "198.51.100.2:8333", active: false },
-        ]}
-      >
-        <DrawerTitle>Detail</DrawerTitle>
-        <DrawerDescription>Desc</DrawerDescription>
-        <div>body</div>
-      </Drawer>,
+      <ResponsiveRecordList
+        items={[{ id: "1", name: "alpha" }]}
+        getKey={(i) => i.id}
+        label="Demo list"
+        loadingMessage="loading"
+        errorMessage="error"
+        emptyMessage="empty"
+        sortOptions={[{ key: "name", label: "NAME" }]}
+        sortBy="name"
+        sortDir="asc"
+        onSortChange={onSortChange}
+        onSortDirToggle={onSortDirToggle}
+        desktopHeader={<div>header</div>}
+        renderDesktopRow={(i) => <div data-testid={`desktop-${i.id}`}>{i.name}</div>}
+        renderMobileCard={(i) => (
+          <RecordCard
+            testId={`card-${i.id}`}
+            header={<span>{i.name}</span>}
+            fields={[{ label: "ID", value: i.id }]}
+          />
+        )}
+      />,
     );
-    const dialog = screen.getByRole("dialog");
-    expect(dialog.className).toContain("flex-col");
-    expect(dialog.className).toContain("md:flex-row");
-
-    const aside = dialog.querySelector("aside");
-    expect(aside?.className).toContain("w-full");
-    expect(aside?.className).toContain("md:w-[180px]");
-    expect(aside?.className).toContain("border-b");
-    expect(aside?.className).toContain("md:border-r");
-
-    const list = aside?.querySelector("ul");
-    expect(list?.className).toContain("overflow-x-auto");
-    expect(list?.className).toContain("flex-row");
-    expect(list?.className).toContain("md:flex-col");
-  });
-});
-
-describe("VulnerabilitiesView and NostrView table shells and filters", () => {
-  it("wraps VulnerabilitiesView grid in a keyboard-scrollable ResponsiveTableShell", () => {
-    render(<VulnerabilitiesView items={[]} />);
-    const region = screen.getByRole("region", { name: "Vulnerabilities table" });
-    expect(region.getAttribute("tabindex")).toBe("0");
-    expect(region.className).toContain("overflow-x-auto");
+    expect(screen.getByTestId("desktop-1").parentElement?.className).toContain("hidden md:block");
+    expect(screen.getByTestId("card-1").parentElement?.className).toContain("md:hidden");
+    fireEvent.click(screen.getByTestId("mobile-sort-dir"));
+    expect(onSortDirToggle).toHaveBeenCalledTimes(1);
   });
 
-  it("wraps NostrView filter bar and relay grid for 320px reflow", () => {
+  it("renders stacked node cards in NodeTable and invokes onSelectNode", () => {
+    const onSelect = vi.fn();
+    render(<NodeTable nodes={[NODE_FIXTURE]} onSelectNode={onSelect} />);
+    const card = screen.getByTestId("node-card-203.0.113.42");
+    expect(card.textContent).toContain("203.0.113.42");
+    expect(card.textContent).toContain("8333");
+    expect(card.textContent).toContain("VERSION");
+    expect(card.textContent).toContain("COUNTRY");
+    fireEvent.click(card);
+    expect(onSelect).toHaveBeenCalledWith(NODE_FIXTURE);
+  });
+
+  it("renders stacked CVE cards in VulnerabilitiesView with row expansion parity", () => {
+    render(
+      <VulnerabilitiesView
+        items={[
+          {
+            cve_id: "CVE-2025-0001",
+            published: "2025-05-01T00:00:00Z",
+            last_modified: null,
+            severity: "HIGH",
+            cvss_score: 7.5,
+            description: "Test advisory",
+            affected_versions: ["< 28.0"],
+            fetched_at: "2026-01-01T00:00:00Z",
+            affected_node_count: 12,
+            source: "nvd",
+            advisory_url: null,
+          },
+        ]}
+      />,
+    );
+    const card = screen.getByTestId("cve-card-CVE-2025-0001");
+    expect(card.textContent).toContain("CVE-2025-0001");
+    expect(card.textContent).toContain("CVSS");
+    expect(card.textContent).toContain("7.5");
+    fireEvent.click(card);
+    expect(screen.getByTestId("cve-details-CVE-2025-0001")).toBeTruthy();
+  });
+
+  it("stacks NostrView FilterBar vertically below sm and renders stacked relay cards", () => {
     render(
       <NostrView
         stats={{
@@ -173,12 +263,76 @@ describe("VulnerabilitiesView and NostrView table shells and filters", () => {
       />,
     );
     const filterBar = screen.getByTestId("nostr-filters");
-    expect(filterBar.className).toContain("flex-wrap");
-    expect(screen.getByTestId("filter-provider").className).toContain("max-w-full");
-    expect(screen.getByTestId("filter-verdict").className).toContain("max-w-full");
+    expect(filterBar.className).toContain("flex-col");
+    expect(filterBar.className).toContain("sm:flex-row");
+    expect(screen.getByTestId("filter-provider").className).toContain("w-full");
+    expect(screen.getByTestId("filter-verdict").className).toContain("w-full");
 
-    const region = screen.getByRole("region", { name: "Nostr relays table" });
-    expect(region.getAttribute("tabindex")).toBe("0");
-    expect(region.className).toContain("overflow-x-auto");
+    const card = screen.getByTestId("relay-card-relay.example.com");
+    expect(card.textContent).toContain("relay.example.com");
+    expect(card.textContent).toContain("PROVIDERS");
+    expect(card.textContent).toContain("104.16.0.1");
   });
 });
+
+describe("Drawer visited-nodes disclosure and Tabs wrapping", () => {
+  it("hides the 180px aside below md and exposes a collapsible visited-nodes switcher", () => {
+    const onActivateSecond = vi.fn();
+    const onOpenChange = vi.fn();
+    render(
+      <Drawer
+        open
+        onOpenChange={onOpenChange}
+        sliverLabel="VISITED"
+        sliverItems={[
+          { id: "1", label: "203.0.113.1:8333", active: true },
+          { id: "2", label: "198.51.100.2:8333", active: false, onActivate: onActivateSecond },
+        ]}
+      >
+        <DrawerTitle>Detail</DrawerTitle>
+        <DrawerDescription>Desc</DrawerDescription>
+        <Tabs defaultValue="a">
+          <TabsList data-testid="drawer-tabs-list">
+            <TabsTrigger value="a">ports</TabsTrigger>
+            <TabsTrigger value="b">vulnerabilities</TabsTrigger>
+          </TabsList>
+          <TabsContent value="a">body</TabsContent>
+        </Tabs>
+      </Drawer>,
+    );
+
+    const dialog = screen.getByRole("dialog");
+    const aside = dialog.querySelector("aside");
+    expect(aside?.className).toContain("hidden");
+    expect(aside?.className).toContain("md:block");
+    expect(aside?.className).toContain("md:w-[180px]");
+
+    // TabsList wraps cleanly inside 320px
+    expect(screen.getByTestId("drawer-tabs-list").className).toContain("flex-wrap");
+
+    // Mobile visited-nodes disclosure
+    const toggle = screen.getByTestId("drawer-visited-toggle");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByTestId("drawer-visited-panel")).toBeNull();
+
+    // Expand and switch node
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const panel = screen.getByTestId("drawer-visited-panel");
+    expect(toggle.getAttribute("aria-controls")).toBe(panel.id);
+
+    fireEvent.click(screen.getByTestId("drawer-visited-item-2"));
+    expect(onActivateSecond).toHaveBeenCalledTimes(1);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(toggle);
+
+    // Esc closes disclosure first without closing the drawer
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(toggle);
+  });
+});
+

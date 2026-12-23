@@ -91,18 +91,21 @@ export function StatsStrip(props: StatsStripProps = {}) {
     const placeholders = ["TOTAL", "EXPOSED", "STALE", "TOR", "OK"];
     return (
       <div
-        className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-[1px] bg-border"
+        className="grid grid-cols-2 md:grid-cols-5 gap-[1px] bg-border"
         data-testid="stats-strip-loading"
       >
-        {placeholders.map((label, i) => (
-          <div
-            key={label}
-            data-testid={`stat-tile-${label}`}
-            className={i === placeholders.length - 1 ? "col-span-2 sm:col-span-1" : undefined}
-          >
-            <StatTile label={label} value="…" className="h-full" />
-          </div>
-        ))}
+        {placeholders.map((label, i) => {
+          const isLast = i === placeholders.length - 1;
+          return (
+            <div
+              key={label}
+              data-testid={`stat-tile-${label}`}
+              className={isLast ? "col-span-2 md:col-span-1" : undefined}
+            >
+              <StatTile label={label} value="…" compactRow={isLast} className="h-full" />
+            </div>
+          );
+        })}
       </div>
     );
   }
@@ -114,9 +117,10 @@ export function StatsStrip(props: StatsStripProps = {}) {
     (data.commit ? ` · build ${data.commit}` : "");
   return (
     <section aria-label="Stats strip">
-      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-[1px] bg-border">
-        {tiles.map((t, i) =>
-          t.key === "STALE" && toggle ? (
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-[1px] bg-border">
+        {tiles.map((t, i) => {
+          const isLast = i === tiles.length - 1;
+          return t.key === "STALE" && toggle ? (
             <button
               key={t.key}
               type="button"
@@ -137,14 +141,23 @@ export function StatsStrip(props: StatsStripProps = {}) {
             <div
               key={t.key}
               data-testid={`stat-tile-${t.key}`}
-              className={i === tiles.length - 1 ? "col-span-2 sm:col-span-1" : undefined}
+              className={isLast ? "col-span-2 md:col-span-1" : undefined}
             >
-              <StatTile label={t.label} value={t.value} hint={t.hint} className="h-full" />
+              <StatTile
+                label={t.label}
+                value={t.value}
+                hint={t.hint}
+                compactRow={isLast}
+                className="h-full"
+              />
             </div>
-          ),
-        )}
+          );
+        })}
       </div>
-      <div className="text-meta text-muted px-[14px] py-[6px]" data-testid="stats-strip-footer">
+      <div
+        className="text-meta text-muted px-[10px] py-[4px] md:px-[14px] md:py-[6px]"
+        data-testid="stats-strip-footer"
+      >
         {footer}
       </div>
     </section>
