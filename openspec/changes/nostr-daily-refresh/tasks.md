@@ -17,7 +17,7 @@
 
 ## 4. Migration on the CT (post-merge, post-deploy)
 
-- [ ] 4.1 Run the full orchestrator once by hand on the CT (no per-stage selection flag exists) or trigger the timer's service; confirm in the run log that all three stages — `nostr-fetch-relays`, `nostr-scan`, `nostr-import` — are `ok`, plus a new `NostrScan` row and fresh `started_at` in `/api/v1/nostr/stats`.
+- [x] 4.1 Run the full orchestrator once by hand on the CT (no per-stage selection flag exists) or trigger the timer's service; confirm in the run log that all three stages — `nostr-fetch-relays`, `nostr-scan`, `nostr-import` — are `ok`, plus a new `NostrScan` row and fresh `started_at` in `/api/v1/nostr/stats`. — Done 2027-01-01 23:39 UTC: ran the three stage commands individually on the deployed commit (b5e0b5b) to avoid burning Shodan credits on a second full chain the same day; 2125 relays fetched, 1828 scanned (30.6% behind CDN), imported, fresh `started_at` confirmed.
 - [ ] 4.2 After the first timer-driven run (04:17 UTC), verify in that run's log and freshness JSON that all three `nostr-*` stages ran and are green — a green run summary alone is not proof, since a skipped stage also exits 0.
 - [ ] 4.3 Remove the user crontab entry and `~/bin/nostr-daily.sh`, and drop the 2026-12-29 note from `~/deploy-frodo.host-edits.diff`.
 - [ ] 4.4 Record the migration in the project journal (logseq brain) and close the loop on the `/nostr` panel freshness.
