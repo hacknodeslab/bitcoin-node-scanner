@@ -97,4 +97,19 @@ describe("NostrView", () => {
     expect(body.querySelector("[tabindex]")).toBeNull();
     expect(body.querySelector('[role="button"]')).toBeNull();
   });
+
+  it("exposes a semantic table with HOST, VERDICT, PROVIDERS, and IPS <th scope='col'> headers without aria-sort", () => {
+    render(<NostrView />);
+    const table = screen.getByRole("table", { name: "Nostr relays table" });
+    const headers = within(table).getAllByRole("columnheader");
+    expect(headers.map((h) => h.textContent)).toEqual(["HOST", "VERDICT", "PROVIDERS", "IPS"]);
+    for (const h of headers) {
+      expect(h.tagName).toBe("TH");
+      expect(h.getAttribute("scope")).toBe("col");
+      expect(h.getAttribute("aria-sort")).toBeNull();
+    }
+    const row = screen.getByTestId("relay-row-cf.relay");
+    expect(row.tagName).toBe("TR");
+    expect(row.querySelectorAll("td")).toHaveLength(4);
+  });
 });

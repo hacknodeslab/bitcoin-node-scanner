@@ -181,8 +181,16 @@ describe("ResponsiveRecordList and stacked card views", () => {
         sortDir="asc"
         onSortChange={onSortChange}
         onSortDirToggle={onSortDirToggle}
-        desktopHeader={<div>header</div>}
-        renderDesktopRow={(i) => <div data-testid={`desktop-${i.id}`}>{i.name}</div>}
+        desktopHeader={
+          <tr>
+            <th scope="col">header</th>
+          </tr>
+        }
+        renderDesktopRow={(i) => (
+          <tr data-testid={`desktop-${i.id}`}>
+            <td>{i.name}</td>
+          </tr>
+        )}
         renderMobileCard={(i) => (
           <RecordCard
             testId={`card-${i.id}`}
@@ -192,8 +200,10 @@ describe("ResponsiveRecordList and stacked card views", () => {
         )}
       />,
     );
-    expect(screen.getByTestId("desktop-1").parentElement?.className).toContain("hidden md:block");
-    expect(screen.getByTestId("card-1").parentElement?.className).toContain("md:hidden");
+    expect(screen.getByTestId("desktop-1").closest("table")?.parentElement?.className).toContain(
+      "hidden md:block",
+    );
+    expect(screen.getByTestId("card-1").closest(".md\\:hidden")).toBeTruthy();
     fireEvent.click(screen.getByTestId("mobile-sort-dir"));
     expect(onSortDirToggle).toHaveBeenCalledTimes(1);
   });
