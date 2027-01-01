@@ -21,6 +21,7 @@ collapse to their real location) and then must sit inside the root.
 from __future__ import annotations
 
 import os
+import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -99,14 +100,18 @@ def safe_input_write(path: str) -> Path:
 def safe_input_write_atomic(path: str):
     """Yield a temp path under INPUT_DIR; on clean exit rename it over ``path``.
 
-    The temp file lives in the same directory as the target, so the final
-    ``os.replace`` is atomic on the same filesystem. If the body raises, the
-    temp file is removed and the previous file is left byte-identical.
+    The temp file is created uniquely and exclusively in the target's
+    directory, so the final ``os.replace`` is atomic on the same filesystem
+    and a pre-seeded ``<name>.tmp`` symlink cannot redirect the write. If the
+    body raises, the temp file is removed and the previous file is left
+    byte-identical.
     """
     target = _writable(path, input_root(), INPUT_DIR_ENV)
     target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_name(target.name + ".tmp")
+    fd, tmp_name = tempfile.mkstemp(dir=target.parent, prefix=target.name + ".")
+    tmp = Path(tmp_name)
     try:
+        os.close(fd)
         yield tmp
     except BaseException:
         tmp.unlink(missing_ok=True)

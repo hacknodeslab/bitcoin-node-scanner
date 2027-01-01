@@ -14,8 +14,9 @@ FIXTURE = Path(__file__).parent / "fixtures" / "nostr_watch_online.json"
 
 
 class _Resp:
-    def __init__(self, body: bytes):
+    def __init__(self, body: bytes, status: int = 200):
         self._body = body
+        self.status = status
 
     def __enter__(self):
         return self
@@ -27,8 +28,8 @@ class _Resp:
         return self._body[:n]
 
 
-def _patch_urlopen(body: bytes):
-    return patch("urllib.request.urlopen", return_value=_Resp(body))
+def _patch_urlopen(body: bytes, status: int = 200):
+    return patch("urllib.request.urlopen", return_value=_Resp(body, status))
 
 
 class TestFetchOnlineRelays:
@@ -67,6 +68,12 @@ class TestFetchOnlineRelays:
         with patch("urllib.request.urlopen", side_effect=AssertionError("must not open")):
             with pytest.raises(fetch_relays.FetchError, match="https"):
                 fetch_relays.fetch_online_relays(url="file:///etc/passwd")
+
+    def test_non_200_2xx_rejected(self):
+        body = json.dumps({"relays": ["wss://a.example"]}).encode()
+        with _patch_urlopen(body, status=206):
+            with pytest.raises(fetch_relays.FetchError, match="HTTP 206"):
+                fetch_relays.fetch_online_relays()
 
     def test_oversized_response(self):
         body = b"x" * 101

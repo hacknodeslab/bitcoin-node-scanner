@@ -173,6 +173,12 @@ def _has_entries(path: Path) -> bool:
         return False
 
 
+def _input_path(name: str) -> Path:
+    """A path inside INPUT_DIR, with ~ expanded like src.safe_paths does."""
+    root = Path(os.getenv("INPUT_DIR", "data")).expanduser()
+    return root / name if root.is_absolute() else REPO / root / name
+
+
 def _addr_gossip_configured() -> bool:
     """An addr-gossip source exists: ADDR_GOSSIP_DIR or an s3:// peer-observer prefix."""
     if (os.getenv("ADDR_GOSSIP_DIR") or "").strip():
@@ -248,7 +254,7 @@ def run(dry_run: bool = False, full: bool = False, now=None) -> int:
 
         # 1. fetch every peer source; keep only fresh sightings
         fetch_ok = stage("fetch-peers", _py("-m", "src.peers.fetch", "peers"))
-        peers_dir = REPO / os.getenv("INPUT_DIR", "data") / "peers"
+        peers_dir = _input_path("peers")
         sightings_file = peers_dir / "sightings.jsonl"
         ips_file = peers_dir / "shodan-candidates.txt"
 
@@ -333,7 +339,7 @@ def run(dry_run: bool = False, full: bool = False, now=None) -> int:
         # are downgraded to skipped so the exit code is unaffected. A failed
         # fetch falls back to yesterday's list when one exists; with no list
         # at all the scan/import sub-stages are skipped.
-        relays_file = REPO / os.getenv("INPUT_DIR", "data") / "relays.txt"
+        relays_file = _input_path("relays.txt")
         nostr_fetch_ok = stage("nostr-fetch-relays", _py("-m", "src.nostr.fetch_relays"))
         if not nostr_fetch_ok:
             results[-1].skipped = True
@@ -349,6 +355,9 @@ def run(dry_run: bool = False, full: bool = False, now=None) -> int:
             _py("-m", "src.nostr.scanner", str(relays_file),
                 "--workers", "100", "--timeout", "4"),
             None if nostr_list_ok else "no relay list to scan",
+            # ~90 s observed for ~1.8k hosts; the bound keeps a hung resolver
+            # from stalling the freshness report.
+            timeout=20 * 60,
         )
         if nostr_list_ok and not nostr_scan_ok:
             results[-1].skipped = True

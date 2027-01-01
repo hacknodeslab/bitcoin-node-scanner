@@ -17,7 +17,7 @@
 
 ## 4. Migration on the CT (post-merge, post-deploy)
 
-- [ ] 4.1 Run the full orchestrator once by hand on the CT (no per-stage selection flag exists) or trigger the timer's service; confirm in the run log that `nostr-refresh` is `ok`, plus a new `NostrScan` row and fresh `started_at` in `/api/v1/nostr/stats`.
-- [ ] 4.2 After the first timer-driven run (04:17 UTC), verify in that run's log and freshness JSON that `nostr-refresh` ran and is green — a green run summary alone is not proof, since a skipped stage also exits 0.
+- [ ] 4.1 Run the full orchestrator once by hand on the CT (no per-stage selection flag exists) or trigger the timer's service; confirm in the run log that all three stages — `nostr-fetch-relays`, `nostr-scan`, `nostr-import` — are `ok`, plus a new `NostrScan` row and fresh `started_at` in `/api/v1/nostr/stats`.
+- [ ] 4.2 After the first timer-driven run (04:17 UTC), verify in that run's log and freshness JSON that all three `nostr-*` stages ran and are green — a green run summary alone is not proof, since a skipped stage also exits 0.
 - [ ] 4.3 Remove the user crontab entry and `~/bin/nostr-daily.sh`, and drop the 2026-12-29 note from `~/deploy-frodo.host-edits.diff`.
 - [ ] 4.4 Record the migration in the project journal (logseq brain) and close the loop on the `/nostr` panel freshness.

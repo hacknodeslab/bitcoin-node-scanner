@@ -51,8 +51,8 @@ Current pieces this design reuses untouched:
 ## Migration Plan
 
 1. Merge the change (module + helper + stage + tests + docs). CI deploy puts it on the CT.
-2. On the CT, run the full orchestrator once by hand (`scripts/run_ingestion.py`; it has no per-stage selection flag) or trigger the timer's service, and confirm in the run log that `nostr-refresh` is `ok`, plus a new `NostrScan` row and fresh `started_at` in `/api/v1/nostr/stats`.
-3. Let one timer-driven run (04:17 UTC) complete; verify in that run's freshness JSON and log that `nostr-refresh` ran and is green (a green run summary alone is not proof — a skipped stage also exits 0).
+2. On the CT, run the full orchestrator once by hand (`scripts/run_ingestion.py`; it has no per-stage selection flag) or trigger the timer's service, and confirm in the run log that all three Nostr stages — `nostr-fetch-relays`, `nostr-scan`, `nostr-import` — are `ok`, plus a new `NostrScan` row and fresh `started_at` in `/api/v1/nostr/stats`.
+3. Let one timer-driven run (04:17 UTC) complete; verify in that run's freshness JSON and log that all three `nostr-*` stages ran and are green (a green run summary alone is not proof — a skipped stage also exits 0).
 4. Remove the crontab entry and `~/bin/nostr-daily.sh`; drop the 2026-12-29 note from `deploy-frodo.host-edits.diff`.
 5. Rollback if needed: the stage is additive — reverting the merge restores the previous chain, and the host script can be re-created from the diff note until step 4.
 

@@ -67,6 +67,8 @@ def fetch_online_relays(
     )
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310 - scheme restricted to https above
+            if resp.status != 200:
+                raise FetchError(f"HTTP {resp.status} from {url}")
             body = _read_capped(resp, max_bytes)
     except urllib.error.HTTPError as exc:
         raise FetchError(f"HTTP {exc.code} from {url}") from exc
