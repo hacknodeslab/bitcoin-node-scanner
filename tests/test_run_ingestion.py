@@ -27,6 +27,9 @@ def env(tmp_path, monkeypatch):
     raw.mkdir()
     monkeypatch.setattr(run_ingestion, "LOG_DIR", logs)
     monkeypatch.setattr(run_ingestion, "RAW_DIR", raw)
+    nostr_out = tmp_path / "nostr_out"
+    nostr_out.mkdir()
+    monkeypatch.setattr(run_ingestion, "NOSTR_OUT_DIR", nostr_out)
     monkeypatch.setattr(run_ingestion, "BACKUP_DIR", tmp_path / "backups")
     monkeypatch.setattr(run_ingestion, "LOCK_FILE", logs / ".ingestion.lock")
     # Never touch the repo's real SQLite DB during tests.
@@ -37,7 +40,8 @@ def env(tmp_path, monkeypatch):
     return tmp_path
 
 
-def make_fake(calls, fail_markers=(), raw_dir=None, candidates=("1.2.3.4:8333",)):
+def make_fake(calls, fail_markers=(), raw_dir=None, candidates=("1.2.3.4:8333",),
+              nostr_dir=None):
     """subprocess.run stand-in: records calls, fails on marker commands.
     A successful fetch-peers writes the Shodan candidate list."""
     def fake_run(cmd, **kwargs):
@@ -51,7 +55,9 @@ def make_fake(calls, fail_markers=(), raw_dir=None, candidates=("1.2.3.4:8333",)
             (out / "shodan-candidates.txt").write_text(
                 "# header\n" + "".join(c + "\n" for c in candidates)
             )
-        if "src.scanner" in joined and raw_dir is not None:
+        if "src.nostr.scanner" in joined and nostr_dir is not None:
+            (nostr_dir / "nostr_relays_fake.json").write_text("{}")
+        elif "src.scanner" in joined and raw_dir is not None:
             (raw_dir / "nodes_fake.json").write_text("[]")
         return FakeProc(returncode=rc)
     return fake_run
@@ -107,7 +113,12 @@ class TestSequencing:
         assert run_ingestion.run() == 1
         summary = _summary(capsys)
         assert summary["failed"] == ["fetch-peers"]
-        assert set(summary["skipped"]) == {"import-sightings", "import-addr-gossip", "scan-ips", "db-import"}
+        assert set(summary["skipped"]) == {
+            "import-sightings", "import-addr-gossip", "scan-ips", "db-import",
+            # nostr fetch "succeeds" (not a fail marker) but writes no list,
+            # so the nostr scan runs against nothing and finds no dump.
+            "nostr-import",
+        }
         cmds = [" ".join(c) for c in calls]
         # independent stages still run on the existing data
         assert any("db-reclassify" in c for c in cmds)
@@ -125,7 +136,9 @@ class TestSequencing:
         assert run_ingestion.run() == 1
         summary = _summary(capsys)
         assert summary["failed"] == ["scan-ips"]
-        assert summary["skipped"] == ["import-addr-gossip", "db-import"]
+        # The nostr scan is unaffected (the marker doesn't match its module);
+        # its fake run succeeds but writes no dump, so only nostr-import skips.
+        assert summary["skipped"] == ["import-addr-gossip", "db-import", "nostr-import"]
         # Shodan down: the sightings still landed, DB-side stages still ran
         cmds = [" ".join(c) for c in calls]
         assert any("db-import-sightings" in c for c in cmds)
@@ -181,6 +194,90 @@ class TestSequencing:
         cmds = [" ".join(c) for c in calls]
         assert any("db-enrich-ips" in c for c in cmds)
         assert any("freshness_report.py" in c for c in cmds)
+
+
+class TestNostrRefresh:
+    def test_nostr_stages_after_snapshot_before_freshness(self, env, monkeypatch, capsys):
+        calls = []
+        monkeypatch.setattr(
+            run_ingestion.subprocess, "run",
+            make_fake(calls, raw_dir=env / "raw"),
+        )
+        assert run_ingestion.run() == 0
+        cmds = [" ".join(c) for c in calls]
+        idx = {
+            name: next(i for i, c in enumerate(cmds) if needle in c)
+            for name, needle in (
+                ("snapshot", "db-snapshot"),
+                ("fetch", "src.nostr.fetch_relays"),
+                ("scan", "src.nostr.scanner"),
+                ("freshness", "freshness_report.py"),
+            )
+        }
+        assert idx["snapshot"] < idx["fetch"] < idx["scan"] < idx["freshness"]
+
+    def test_fetch_failure_falls_back_to_previous_list(self, env, monkeypatch, capsys):
+        (env / "data").mkdir()
+        (env / "data" / "relays.txt").write_text("wss://relay.example\n")
+        calls = []
+        monkeypatch.setattr(
+            run_ingestion.subprocess, "run",
+            make_fake(calls, fail_markers=("src.nostr.fetch_relays",)),
+        )
+        assert run_ingestion.run() == 0  # non-fatal: exit code unaffected
+        summary = _summary(capsys)
+        assert summary["failed"] == []
+        assert "nostr-fetch-relays" in summary["skipped"]
+        # the scan still runs, against the previous list
+        cmds = [" ".join(c) for c in calls]
+        assert any("src.nostr.scanner" in c and "relays.txt" in c for c in cmds)
+        assert any("freshness_report.py" in c for c in cmds)
+
+    def test_fetch_failure_without_previous_list_skips_stage(self, env, monkeypatch, capsys):
+        calls = []
+        monkeypatch.setattr(
+            run_ingestion.subprocess, "run",
+            make_fake(calls, fail_markers=("src.nostr.fetch_relays",)),
+        )
+        assert run_ingestion.run() == 0
+        summary = _summary(capsys)
+        assert summary["failed"] == []
+        assert "nostr-scan" in summary["skipped"]
+        assert "nostr-import" in summary["skipped"]
+        cmds = [" ".join(c) for c in calls]
+        assert not any("src.nostr.scanner" in c for c in cmds)
+        assert not any("db-import-nostr" in c for c in cmds)
+
+    def test_scan_failure_skips_import(self, env, monkeypatch, capsys):
+        calls = []
+        monkeypatch.setattr(
+            run_ingestion.subprocess, "run",
+            make_fake(calls, fail_markers=("src.nostr.scanner",)),
+        )
+        assert run_ingestion.run() == 0  # non-fatal
+        summary = _summary(capsys)
+        assert summary["failed"] == []
+        assert "nostr-scan" in summary["skipped"]
+        assert "nostr-import" in summary["skipped"]
+        cmds = [" ".join(c) for c in calls]
+        assert not any("db-import-nostr" in c for c in cmds)
+        # Bitcoin stages completed normally
+        assert any("db-link-cves" in c for c in cmds)
+
+    def test_success_imports_new_dump(self, env, monkeypatch, capsys):
+        calls = []
+        monkeypatch.setattr(
+            run_ingestion.subprocess, "run",
+            make_fake(calls, raw_dir=env / "raw",
+                      nostr_dir=run_ingestion.NOSTR_OUT_DIR),
+        )
+        assert run_ingestion.run() == 0
+        summary = _summary(capsys)
+        assert summary["failed"] == []
+        assert "nostr-import" not in summary["skipped"]
+        cmds = [" ".join(c) for c in calls]
+        dump = run_ingestion.NOSTR_OUT_DIR / "nostr_relays_fake.json"
+        assert any(c.endswith(f"db-import-nostr {dump}") for c in cmds)
 
     def test_dry_run_runs_nothing(self, env, monkeypatch):
         calls = []

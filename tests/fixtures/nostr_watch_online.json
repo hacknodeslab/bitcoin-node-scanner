@@ -1,0 +1,9 @@
+{
+  "relays": [
+    "wss://search.nos.today",
+    "wss://nosflare-leefcore.leefcore.workers.dev",
+    "wss://relay.artiostr.ch",
+    "wss://strfry.throwawayaccount.com",
+    "wss://relay.terlaos.com"
+  ]
+}
