@@ -63,6 +63,11 @@ class TestFetchOnlineRelays:
             with pytest.raises(fetch_relays.FetchError):
                 fetch_relays.fetch_online_relays()
 
+    def test_non_https_url_refused(self):
+        with patch("urllib.request.urlopen", side_effect=AssertionError("must not open")):
+            with pytest.raises(fetch_relays.FetchError, match="https"):
+                fetch_relays.fetch_online_relays(url="file:///etc/passwd")
+
     def test_oversized_response(self):
         body = b"x" * 101
         with _patch_urlopen(body):

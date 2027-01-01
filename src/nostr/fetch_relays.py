@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import List
 
@@ -59,15 +60,17 @@ def fetch_online_relays(
     max_bytes: int = MAX_RESPONSE_BYTES,
 ) -> List[str]:
     """Fetch, validate and deduplicate the online relay list."""
+    if urllib.parse.urlparse(url).scheme != "https":
+        raise FetchError(f"refusing non-https URL: {url}")
     req = urllib.request.Request(
         url, data=b"{}", headers={"Content-Type": "application/json"}, method="POST"
     )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310 - scheme restricted to https above
             body = _read_capped(resp, max_bytes)
     except urllib.error.HTTPError as exc:
         raise FetchError(f"HTTP {exc.code} from {url}") from exc
-    except (urllib.error.URLError, OSError) as exc:
+    except OSError as exc:
         raise FetchError(f"failed to reach {url}: {exc}") from exc
     try:
         payload = json.loads(body)
@@ -84,7 +87,7 @@ def write_relay_list(relays: List[str], path: str | None = None) -> str:
     return target
 
 
-def main(argv: List[str] | None = None) -> int:
+def main() -> int:
     relays = fetch_online_relays()
     out = write_relay_list(relays)
     print(f"{len(relays)} relays fetched -> {out}")
