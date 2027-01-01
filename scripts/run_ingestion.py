@@ -156,8 +156,9 @@ def _new_nostr_dump(started: datetime) -> Optional[Path]:
     """The nostr_relays_*.json written by the nostr-scan stage after `started`."""
     if not NOSTR_OUT_DIR.is_dir():
         return None
-    dumps = sorted(NOSTR_OUT_DIR.glob("nostr_relays_*.json"), key=lambda p: p.stat().st_mtime)
-    for path in reversed(dumps):
+    dumps = sorted(NOSTR_OUT_DIR.glob("nostr_relays_*.json"),
+                   key=lambda p: p.stat().st_mtime, reverse=True)
+    for path in dumps:
         if _mtime_utc(path) >= started - DUMP_MTIME_SLACK:
             return path
     return None
