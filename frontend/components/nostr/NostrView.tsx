@@ -5,7 +5,7 @@ import { Pagination } from "@/components/ui/Pagination";
 import { Pill } from "@/components/ui/Pill";
 import { RecordCard, ResponsiveRecordList } from "@/components/ui/ResponsiveRecordList";
 import { StatTile } from "@/components/ui/StatTile";
-import { TableRow } from "@/components/ui/TableRow";
+import { TableCell, TableHeaderCell, TableRow } from "@/components/ui/TableRow";
 import { useNostrRelays, useNostrStats } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 import type { NostrRelayOut, NostrStatsOut } from "@/lib/api/types";
@@ -17,6 +17,7 @@ const DEFAULT_PAGE_SIZE: PageSize = 50;
 // CDNs with a public IP list (the only ones the scanner can classify).
 const PROVIDERS = ["cloudflare", "cloudfront", "fastly"] as const;
 
+const COLUMNS = ["HOST", "VERDICT", "PROVIDERS", "IPS"] as const;
 const GRID_TEMPLATE = "grid-cols-[1fr_140px_160px_1fr]";
 
 function SummaryCards({ stats }: { stats: NostrStatsOut }) {
@@ -217,6 +218,7 @@ export function NostrView(props: NostrViewProps = {}) {
             items={relays}
             getKey={(r) => r.host}
             label="Nostr relays table"
+            columnCount={COLUMNS.length}
             bodyTestId="nostr-body"
             loading={isLoading || (stats === undefined && !statsError)}
             loadingMessage="· loading relays…"
@@ -224,35 +226,29 @@ export function NostrView(props: NostrViewProps = {}) {
             errorMessage="· relay list failed to load"
             emptyMessage="· no relays match these filters"
             desktopHeader={
-              <div
-                className={cn(
-                  "grid gap-[14px] px-[14px] py-[9px] border-b border-border",
-                  GRID_TEMPLATE,
-                )}
-              >
-                <div className="text-label uppercase text-dim tracking-[0.5px]">HOST</div>
-                <div className="text-label uppercase text-dim tracking-[0.5px]">VERDICT</div>
-                <div className="text-label uppercase text-dim tracking-[0.5px]">PROVIDERS</div>
-                <div className="text-label uppercase text-dim tracking-[0.5px]">IPS</div>
-              </div>
+              <TableRow className={cn("grid gap-[14px] border-border last:border-b", GRID_TEMPLATE)}>
+                {COLUMNS.map((label) => (
+                  <TableHeaderCell key={label}>{label}</TableHeaderCell>
+                ))}
+              </TableRow>
             }
             renderDesktopRow={(r) => (
               <TableRow
                 className={cn("grid gap-[14px]", GRID_TEMPLATE)}
                 data-testid={`relay-row-${r.host}`}
               >
-                <span className="text-body-sm text-text truncate" title={r.host}>
+                <TableCell className="text-body-sm text-text truncate" title={r.host}>
                   {r.host}
-                </span>
-                <span className="flex items-center">
+                </TableCell>
+                <TableCell className="flex items-center">
                   <Pill kind="CDN" verdict={r.verdict} />
-                </span>
-                <span className="text-body-sm text-text-dim truncate">
+                </TableCell>
+                <TableCell className="text-body-sm text-text-dim truncate">
                   {r.providers.length ? r.providers.join(", ") : "—"}
-                </span>
-                <span className="text-body-sm text-text-dim truncate" title={r.ips.join(", ")}>
+                </TableCell>
+                <TableCell className="text-body-sm text-text-dim truncate" title={r.ips.join(", ")}>
                   {r.ips.length ? r.ips.join(", ") : r.error ?? "—"}
-                </span>
+                </TableCell>
               </TableRow>
             )}
             renderMobileCard={(r) => (

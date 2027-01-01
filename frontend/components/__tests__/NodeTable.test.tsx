@@ -332,6 +332,47 @@ describe("NodeTable", () => {
     render(<NodeTable nodes={[NODE_LOW]} />);
     expect(screen.queryByTestId("pagination")).toBeNull();
   });
+
+  it("exposes a complete ARIA table hierarchy with dynamic aria-colcount and aria-sort", () => {
+    const { unmount } = render(<NodeTable nodes={[NODE_LOW]} />);
+    const table = screen.getByRole("table", { name: "Nodes table" });
+    expect(table.getAttribute("aria-colcount")).toBe("5");
+
+    const rowgroups = table.querySelectorAll('[role="rowgroup"]');
+    expect(rowgroups).toHaveLength(2);
+
+    const headers = table.querySelectorAll('[role="columnheader"]');
+    expect(headers).toHaveLength(5);
+    // FLAGS is non-sortable and must omit aria-sort.
+    expect(headers[4].textContent).toBe("FLAGS");
+    expect(headers[4].getAttribute("aria-sort")).toBeNull();
+    expect(headers[0].getAttribute("aria-sort")).toBe("none");
+
+    const row = screen.getByTestId("node-row-1.1.1.1");
+    expect(row.getAttribute("role")).toBe("row");
+    expect(row.querySelectorAll('[role="cell"]')).toHaveLength(5);
+    unmount();
+
+    // With risk token, gated RISK and CVES columns expand aria-colcount to 7.
+    setRiskToken("risk-token");
+    render(<NodeTable nodes={[NODE_LOW]} />);
+    const gatedTable = screen.getByRole("table", { name: "Nodes table" });
+    expect(gatedTable.getAttribute("aria-colcount")).toBe("7");
+    expect(gatedTable.querySelectorAll('[role="columnheader"]')).toHaveLength(7);
+    expect(screen.getByTestId("node-row-1.1.1.1").querySelectorAll('[role="cell"]')).toHaveLength(7);
+  });
+
+  it("wraps empty and error rows in a spanning ARIA cell matching column count", () => {
+    const { rerender } = render(<NodeTable nodes={[]} />);
+    const body = screen.getByTestId("node-table-body");
+    expect(body.getAttribute("role")).toBe("rowgroup");
+    const emptyCell = body.querySelector('[role="row"] > [role="cell"]');
+    expect(emptyCell?.getAttribute("aria-colspan")).toBe("5");
+
+    rerender(<NodeTable error={new Error("boom")} />);
+    const errorCell = screen.getByTestId("node-table-body").querySelector('[role="row"] > [role="cell"]');
+    expect(errorCell?.getAttribute("aria-colspan")).toBe("5");
+  });
 });
 
 describe("NodeTable pagination (live SWR)", () => {

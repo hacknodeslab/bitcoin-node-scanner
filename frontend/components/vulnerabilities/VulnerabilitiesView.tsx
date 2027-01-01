@@ -6,7 +6,13 @@ import { Glyph } from "@/components/ui/Glyph";
 import { Pagination } from "@/components/ui/Pagination";
 import { Pill, type CveSeverity } from "@/components/ui/Pill";
 import { RecordCard, ResponsiveRecordList } from "@/components/ui/ResponsiveRecordList";
-import { TableExpandedRow, TableRow, TableRowTrigger } from "@/components/ui/TableRow";
+import {
+  TableCell,
+  TableExpandedRow,
+  TableHeaderCell,
+  TableRow,
+  TableRowTrigger,
+} from "@/components/ui/TableRow";
 import { useAffectedNodes, useVulnerabilities } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
 import type { CVEEntryOut } from "@/lib/api/types";
@@ -132,51 +138,6 @@ function nvdHref(cveId: string): string {
   return `https://nvd.nist.gov/vuln/detail/${encodeURIComponent(cveId)}`;
 }
 
-function HeaderCell({
-  col,
-  sortBy,
-  sortDir,
-  onSort,
-}: {
-  col: ColumnDef;
-  sortBy: SortKey;
-  sortDir: SortDir;
-  onSort: (k: SortKey) => void;
-}) {
-  if (col.sortKey === null) {
-    return (
-      <div role="columnheader" className="text-label uppercase text-dim tracking-[0.5px]">
-        {col.label}
-      </div>
-    );
-  }
-  const active = sortBy === col.sortKey;
-  return (
-    <div
-      role="columnheader"
-      aria-sort={active ? (sortDir === "asc" ? "ascending" : "descending") : "none"}
-    >
-      <button
-        type="button"
-        onClick={() => onSort(col.sortKey as SortKey)}
-        className={cn(
-          "flex items-center text-label uppercase tracking-[0.5px] text-left",
-          active ? "text-text" : "text-dim",
-        )}
-        data-testid={`sort-${col.key}`}
-      >
-        {col.label}
-        {active ? (
-          <Glyph
-            name="caret"
-            className={cn("ml-[4px] text-muted", sortDir === "asc" ? "rotate-180" : "")}
-          />
-        ) : null}
-      </button>
-    </div>
-  );
-}
-
 function AffectedNodesPanel({ cveId }: { cveId: string }) {
   const { affected, error, isLoading } = useAffectedNodes(cveId);
 
@@ -285,6 +246,7 @@ export function VulnerabilitiesView(props: VulnerabilitiesViewProps = {}) {
         items={pageItems}
         getKey={(e) => e.cve_id}
         label="Vulnerabilities table"
+        columnCount={COLUMNS.length}
         bodyTestId="vulnerabilities-body"
         loading={isLoading}
         loadingMessage="· loading CVEs…"
@@ -297,22 +259,18 @@ export function VulnerabilitiesView(props: VulnerabilitiesViewProps = {}) {
         onSortChange={(k) => handleSort(k as SortKey)}
         onSortDirToggle={() => setSortDir((d) => (d === "asc" ? "desc" : "asc"))}
         desktopHeader={
-          <div
-            className={cn(
-              "grid gap-[14px] px-[14px] py-[9px] border-b border-border",
-              GRID_TEMPLATE,
-            )}
-          >
+          <TableRow className={cn("grid gap-[14px] border-border last:border-b", GRID_TEMPLATE)}>
             {COLUMNS.map((col) => (
-              <HeaderCell
+              <TableHeaderCell
                 key={col.key}
-                col={col}
-                sortBy={sortBy}
-                sortDir={sortDir}
-                onSort={handleSort}
-              />
+                sortDirection={col.sortKey ? (sortBy === col.sortKey ? sortDir : null) : undefined}
+                onSort={col.sortKey ? () => handleSort(col.sortKey as SortKey) : undefined}
+                sortButtonTestId={col.sortKey ? `sort-${col.key}` : undefined}
+              >
+                {col.label}
+              </TableHeaderCell>
             ))}
-          </div>
+          </TableRow>
         }
         renderDesktopRow={(e) => {
           const isOpen = expanded === e.cve_id;
@@ -325,8 +283,8 @@ export function VulnerabilitiesView(props: VulnerabilitiesViewProps = {}) {
               className={cn(`grid ${GRID_TEMPLATE} gap-[14px]`)}
               data-testid={`cve-row-${e.cve_id}`}
             >
-              <span className="flex items-center">{severityPill(e.severity)}</span>
-              <span className="flex items-center gap-[6px] text-body-sm">
+              <TableCell className="flex items-center">{severityPill(e.severity)}</TableCell>
+              <TableCell className="flex items-center gap-[6px] text-body-sm">
                 <TableRowTrigger
                   onClick={toggleExpanded}
                   aria-expanded={isOpen}
@@ -373,15 +331,15 @@ export function VulnerabilitiesView(props: VulnerabilitiesViewProps = {}) {
                     nvd ↗
                   </a>
                 )}
-              </span>
-              <span className="text-body-sm text-text">
+              </TableCell>
+              <TableCell className="text-body-sm text-text">
                 {e.cvss_score !== null ? e.cvss_score.toFixed(1) : "—"}
-              </span>
-              <span className="text-body-sm text-text-dim">{formatDate(e.published)}</span>
-              <span className="text-body-sm text-text-dim truncate">
+              </TableCell>
+              <TableCell className="text-body-sm text-text-dim">{formatDate(e.published)}</TableCell>
+              <TableCell className="text-body-sm text-text-dim truncate">
                 {affectedVersionsLabel(e.affected_versions)}
-              </span>
-              <span className="text-body-sm text-text">{e.affected_node_count}</span>
+              </TableCell>
+              <TableCell className="text-body-sm text-text">{e.affected_node_count}</TableCell>
             </TableRow>
           );
         }}
@@ -470,6 +428,7 @@ export function VulnerabilitiesView(props: VulnerabilitiesViewProps = {}) {
             <TableExpandedRow
               id={`cve-panel-${e.cve_id}`}
               state={SEVERITY_RANK[e.severity?.toUpperCase() ?? ""] >= 3 ? "alert" : "warn"}
+              colSpan={COLUMNS.length}
             >
               <CveDetails entry={e} />
               <AffectedNodesPanel cveId={e.cve_id} />

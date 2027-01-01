@@ -97,4 +97,23 @@ describe("NostrView", () => {
     expect(body.querySelector("[tabindex]")).toBeNull();
     expect(body.querySelector('[role="button"]')).toBeNull();
   });
+
+  it("exposes a complete ARIA table hierarchy for HOST, VERDICT, PROVIDERS, and IPS", () => {
+    render(<NostrView />);
+    const table = screen.getByRole("table", { name: "Nostr relays table" });
+    expect(table.getAttribute("aria-colcount")).toBe("4");
+
+    const rowgroups = table.querySelectorAll('[role="rowgroup"]');
+    expect(rowgroups).toHaveLength(2);
+
+    const headers = Array.from(table.querySelectorAll('[role="columnheader"]'));
+    expect(headers.map((h) => h.textContent)).toEqual(["HOST", "VERDICT", "PROVIDERS", "IPS"]);
+    for (const h of headers) {
+      expect(h.getAttribute("aria-sort")).toBeNull();
+    }
+
+    const row = screen.getByTestId("relay-row-cf.relay");
+    expect(row.getAttribute("role")).toBe("row");
+    expect(row.querySelectorAll('[role="cell"]')).toHaveLength(4);
+  });
 });
