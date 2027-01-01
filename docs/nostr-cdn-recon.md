@@ -49,8 +49,23 @@ even fully offline.
 The flow mirrors the Bitcoin scanner: the scanner writes a JSON dump to `output/`;
 persistence is a separate step. **The scanner never writes to the database directly.**
 
+**Automated refresh (production).** The daily ingestion timer
+(`scripts/run_ingestion.py`, see [deploy-frodo](deploy-frodo.md)) runs a
+`nostr-refresh` stage after `daily-snapshot`: it fetches the current online
+relay list from the nostr.watch API **v2** (`POST /relays/online` — the v1
+endpoint is deprecated and returns 502), rewrites `data/relays.txt`
+atomically, scans it, and imports the dump. The stage is non-fatal: if the
+fetch fails the scan runs on yesterday's list (or is skipped entirely on a
+fresh host with no list), and the degradation is recorded in the run log and
+freshness JSON. Note that "online" is nostr.watch's combined answer from its
+own monitor set — a single external source for the input list (see
+[METHODOLOGY](METHODOLOGY.md)).
+
 ```bash
-# 1. (optional) Derive a host list from a nostr.watch xlsx export
+# 1a. Automated source: fetch the online relay list from nostr.watch API v2
+python -m src.nostr.fetch_relays     # rewrites data/relays.txt, prints the count
+
+# 1b. Manual fallback: derive a host list from a nostr.watch xlsx export
 python -m src.nostr.extract_relays data/nw-relays.xlsx data/relays.txt --online --clearnet
 #   --online    keep only relays in active rotation (in_rstate=true)
 #   --clearnet  drop tor/i2p relays

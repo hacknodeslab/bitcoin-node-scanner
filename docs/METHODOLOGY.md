@@ -28,7 +28,7 @@ All collection runs unattended on the production host via systemd timers
 
 | Cadence | Chain |
 |---------|-------|
-| Daily 04:17 UTC | peer sightings fetch (alt-bitnodes, bitnod.es, peer-observer; last 48 h only) → import-sightings → db-import-addr-gossip → Shodan `--ips` host lookups of fresh clearnet addresses not checked in 7 days → db-import → db-reclassify → db-link-cves → enrich-geo → db-enrich-ips → freshness report |
+| Daily 04:17 UTC | peer sightings fetch (alt-bitnodes, bitnod.es, peer-observer; last 48 h only) → import-sightings → db-import-addr-gossip → Shodan `--ips` host lookups of fresh clearnet addresses not checked in 7 days → db-import → db-reclassify → db-link-cves → enrich-geo → db-enrich-ips → daily-snapshot → nostr-refresh (fetch online relay list from nostr.watch API v2 → scan → db-import-nostr) → freshness report |
 | Weekly (Sun 05:23 UTC) | GeoLite2 download + re-enrich + guaranteed NVD/advisories refresh |
 
 Sources:
@@ -122,6 +122,13 @@ IPv6, 12,140 onion, 4,244 I2P). Consequences:
   guessed; port 9333 is not a leak — Umbrel's Knots app intentionally listens
   there to coexist with a Core app on 8333. Counts are distinct gossiped
   addresses, not reachable nodes.
+- **Nostr CDN-recon relay list** (§2, `docs/nostr-cdn-recon.md`): the input
+  list comes from a **single external source** — the nostr.watch API v2 —
+  and "online" is their combined answer across their own monitor set, not a
+  guarantee the relay answers us right now. The classification itself is
+  done live (DNS + CDN CIDR match), so dead entries surface as `dns_error`;
+  a prolonged nostr.watch outage degrades us to scanning an aging list,
+  recorded as a degraded stage in the run log and freshness JSON.
 
 ## 4. Evidence-based classification
 
@@ -173,6 +180,10 @@ relink excluded **1,189 non-Core nodes** and resolved 3,606 wrong links.
   crawler; peer-observer's connectivity-check does not try overlay networks.
 - Addr-gossip vantage (§3): fleet metrics are a single-peer view of the
   gossip stream; a second vantage would be needed to bound the bias.
+- Nostr relay-list source (§3): the CDN-recon input list rests on one
+  external API (nostr.watch v2); its monitor coverage and "online" window
+  define which relays we measure, and an outage leaves us scanning an
+  increasingly stale list with no second source to bound the drift.
 - A bitnod.es row is dated, not timed: a node seen at 23:59 counts from
   00:00 that day, so the 48 h window drops some live nodes rather than
   admitting stale ones.

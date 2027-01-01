@@ -438,6 +438,7 @@ values was worth bringing over.
 | Frontend logs | `journalctl -u bitcoin-scanner-frontend -f` |
 | Run a scan | `set -a; source .env; set +a; venv/bin/python -m src.scanner --quick` then `venv/bin/python -m src.db.cli db-import output/raw_data/nodes_<ts>.json` |
 | DB backup | `sqlite3 bitcoin_scanner.db ".backup backups/bns-$(date +%F).db"` — cron it and copy the folder off the container |
+| Nostr CDN-recon refresh | Runs inside the daily 04:17 UTC ingest timer (non-fatal `nostr-*` stages; see `docs/ingestion.md`). Manual: `venv/bin/python -m src.nostr.fetch_relays` → `venv/bin/python -m src.nostr.scanner data/relays.txt` → `venv/bin/python -m src.db.cli db-import-nostr output/nostr_relays_<ts>.json`. No host-side cron remains. |
 | Rollback code | `git checkout <sha> && bash scripts/deploy.sh --no-pull` |
 | Rollback DB | stop backend, copy backup over `bitcoin_scanner.db`, start |
 | Snapshot before risky changes | on frodo: `pct snapshot 113 pre-<what>` (and `pct rollback 113 pre-<what>`) |

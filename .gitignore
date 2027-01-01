@@ -57,6 +57,7 @@ Thumbs.db
 !config/*.json
 !frontend/**/*.json
 !openspec/**/*.json
+!tests/fixtures/**/*.json
 !requirements.txt
 
 # SonarCloud

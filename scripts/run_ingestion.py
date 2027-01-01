@@ -5,7 +5,8 @@ sightings within PEER_FRESH_HOURS) → backup → import-sightings (nodes straig
 from P2P handshakes, overlay networks included, no Shodan) → Shodan --ips scan
 of the fresh clearnet candidates (source tag peer-sightings) → db-import →
 db-reclassify → refresh-cves → db-link-cves → enrich-geo → db-enrich-ips → daily-snapshot →
-freshness report (openspec peer-observer-altbitnodes-merge,
+nostr-refresh (fetch the online relay list from nostr.watch v2, scan it,
+import it) → freshness report (openspec peer-observer-altbitnodes-merge,
 add-aggregated-time-series). Each stage logs its outcome;
 dependents are skipped when their input stage failed, independent stages
 always run, and the process exits non-zero if any required stage failed. A
@@ -44,6 +45,7 @@ from typing import List, Optional
 REPO = Path(__file__).resolve().parent.parent
 LOG_DIR = REPO / "output" / "logs"
 RAW_DIR = REPO / "output" / "raw_data"
+NOSTR_OUT_DIR = REPO / os.getenv("OUTPUT_DIR", "output")
 BACKUP_DIR = REPO / "backups"
 LOCK_FILE = LOG_DIR / ".ingestion.lock"
 # The weekly geoip job holds LOCK_FILE for a few minutes; after downtime both
@@ -150,6 +152,18 @@ def _new_scan_dump(started: datetime) -> Optional[Path]:
     return None
 
 
+def _new_nostr_dump(started: datetime) -> Optional[Path]:
+    """The nostr_relays_*.json written by the nostr-scan stage after `started`."""
+    if not NOSTR_OUT_DIR.is_dir():
+        return None
+    dumps = sorted(NOSTR_OUT_DIR.glob("nostr_relays_*.json"),
+                   key=lambda p: p.stat().st_mtime, reverse=True)
+    for path in dumps:
+        if _mtime_utc(path) >= started - DUMP_MTIME_SLACK:
+            return path
+    return None
+
+
 def _has_entries(path: Path) -> bool:
     """True when an --ips list holds at least one non-comment line."""
     try:
@@ -157,6 +171,12 @@ def _has_entries(path: Path) -> bool:
             return any(ln.strip() and not ln.startswith("#") for ln in fh)
     except OSError:
         return False
+
+
+def _input_path(name: str) -> Path:
+    """A path inside INPUT_DIR, with ~ expanded like src.safe_paths does."""
+    root = Path(os.getenv("INPUT_DIR", "data")).expanduser()
+    return root / name if root.is_absolute() else REPO / root / name
 
 
 def _addr_gossip_configured() -> bool:
@@ -234,7 +254,7 @@ def run(dry_run: bool = False, full: bool = False, now=None) -> int:
 
         # 1. fetch every peer source; keep only fresh sightings
         fetch_ok = stage("fetch-peers", _py("-m", "src.peers.fetch", "peers"))
-        peers_dir = REPO / os.getenv("INPUT_DIR", "data") / "peers"
+        peers_dir = _input_path("peers")
         sightings_file = peers_dir / "sightings.jsonl"
         ips_file = peers_dir / "shodan-candidates.txt"
 
@@ -308,11 +328,56 @@ def run(dry_run: bool = False, full: bool = False, now=None) -> int:
         stage("db-enrich-ips", _py("-m", DB_CLI, "db-enrich-ips"))
 
         # 8. daily aggregate snapshot (openspec add-aggregated-time-series):
-        # last stage before the freshness report so it captures the final
-        # state of the day; its date is reported in the freshness JSON.
+        # after the DB-side stages so it captures the final state of the day;
+        # its date is reported in the freshness JSON. It deliberately excludes
+        # Nostr data, so nostr-refresh runs after it.
         stage("daily-snapshot", _py("-m", DB_CLI, "db-snapshot"))
 
-        # 8. freshness report: the verification surface of the run
+        # 9. Nostr relay CDN-recon refresh (openspec nostr-daily-refresh):
+        # fetch the online relay list (nostr.watch API v2), scan it, import
+        # the dump. Non-fatal like import-addr-gossip/refresh-cves: failures
+        # are downgraded to skipped so the exit code is unaffected. A failed
+        # fetch falls back to yesterday's list when one exists; with no list
+        # at all the scan/import sub-stages are skipped.
+        relays_file = _input_path("relays.txt")
+        nostr_fetch_ok = stage("nostr-fetch-relays", _py("-m", "src.nostr.fetch_relays"))
+        if not nostr_fetch_ok:
+            results[-1].skipped = True
+            logger.warning(
+                "nostr relay-list fetch failed; %s",
+                "scanning the previous list (degraded)" if _has_entries(relays_file)
+                else "no previous relay list exists",
+            )
+        nostr_list_ok = nostr_fetch_ok or _has_entries(relays_file)
+        nostr_scan_started = _now()
+        nostr_scan_ok = stage(
+            "nostr-scan",
+            _py("-m", "src.nostr.scanner", str(relays_file),
+                "--workers", "100", "--timeout", "4"),
+            None if nostr_list_ok else "no relay list to scan",
+            # ~90 s observed for ~1.8k hosts; the bound keeps a hung resolver
+            # from stalling the freshness report.
+            timeout=20 * 60,
+        )
+        if nostr_list_ok and not nostr_scan_ok:
+            results[-1].skipped = True
+            logger.warning("nostr scan failed; continuing (non-fatal)")
+        nostr_dump = _new_nostr_dump(nostr_scan_started) if nostr_scan_ok else None
+        if nostr_scan_ok and nostr_dump:
+            nostr_import_ok = stage(
+                "nostr-import", _py("-m", DB_CLI, "db-import-nostr", str(nostr_dump)))
+            if not nostr_import_ok:
+                results[-1].skipped = True
+                logger.warning("nostr import failed; continuing (non-fatal)")
+        elif nostr_scan_ok:
+            logger.warning("nostr scan ok but no new dump found; skipping import")
+            results.append(StageResult("nostr-import", ok=False, skipped=True,
+                                       detail="no new dump"))
+        else:
+            stage("nostr-import", _py("-m", DB_CLI, "db-import-nostr", "?"),
+                  skip_reason="nostr-scan did not run")
+
+        # 10. freshness report: the verification surface of the run
         freshness_path = LOG_DIR / f"ingestion-{ts}-freshness.json"
         if dry_run:
             logger.info("stage freshness dry-run → %s", freshness_path)
