@@ -7,7 +7,7 @@ The db-reclassify stage SHALL recompute the persisted classification (`risk_leve
 
 import-sightings SHALL depend only on fetch-peers. The Shodan scan SHALL depend on fetch-peers and SHALL be skipped when the candidate list is empty. The SQLite backup SHALL be taken before import-sightings.
 
-The nostr-refresh stage SHALL run after daily-snapshot and before the freshness report (the snapshot deliberately excludes Nostr data). It SHALL fetch the online relay list (nostr.watch API v2), run the Nostr CDN-recon scanner over it, and import the dump via `db-import-nostr`. It SHALL be non-fatal in the orchestrator's established sense: any failure in fetch, scan, or import downgrades the stage outcome to **skipped** with the reason logged, so the run exit code is unaffected and the failure remains visible in the run log and freshness JSON — the same semantics as `import-addr-gossip` and `refresh-cves`. When the fetch fails but a previous `data/relays.txt` exists, the scan and import sub-steps SHALL still run against that previous list and the degradation SHALL be recorded. When the fetch fails and no previous list exists, the whole stage SHALL be skipped with a clear reason. When the scan fails, no import SHALL be attempted. No Nostr failure SHALL affect any Bitcoin stage, and no Bitcoin stage failure SHALL affect the Nostr stage.
+The nostr-refresh stage SHALL run after daily-snapshot and before the freshness report (the snapshot deliberately excludes Nostr data). It SHALL fetch the online relay list (nostr.watch API v2), run the Nostr CDN-recon scanner over it, and import the dump via `db-import-nostr`. It SHALL be non-fatal in the orchestrator's established sense: any failure in fetch, scan, or import downgrades the stage outcome to **skipped** with the reason logged, so the run exit code is unaffected and the failure remains visible in the run log and the run summary JSON — the same semantics as `import-addr-gossip` and `refresh-cves`. When the fetch fails but a previous `data/relays.txt` exists, the scan and import sub-steps SHALL still run against that previous list and the degradation SHALL be recorded. When the fetch fails and no previous list exists, the whole stage SHALL be skipped with a clear reason. When the scan fails, no import SHALL be attempted. No Nostr failure SHALL affect any Bitcoin stage, and no Bitcoin stage failure SHALL affect the Nostr stage.
 
 #### Scenario: Daily timer fires
 - **WHEN** the ingestion systemd timer fires
@@ -23,7 +23,7 @@ The nostr-refresh stage SHALL run after daily-snapshot and before the freshness 
 
 #### Scenario: nostr.watch API down, yesterday's list scanned
 - **WHEN** the relay-list fetch fails during a timer run and a previous `data/relays.txt` exists
-- **THEN** the scanner and import run against the previous list, the stage records the degraded fetch in the log and freshness JSON, every Bitcoin stage completes normally, and the run exit code is unaffected by the Nostr degradation
+- **THEN** the scanner and import run against the previous list, the stage records the degraded fetch in the run log and the run summary JSON, every Bitcoin stage completes normally, and the run exit code is unaffected by the Nostr degradation
 
 #### Scenario: Fresh host, no list to fall back to
 - **WHEN** the relay-list fetch fails and no previous `data/relays.txt` exists
